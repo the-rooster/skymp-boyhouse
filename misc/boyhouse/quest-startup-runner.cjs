@@ -373,7 +373,7 @@ async function main(args) {
   if (report.summary.error) process.exitCode = 1;
 }
 
-module.exports = { selectQuests, verifySources, attempt };
+module.exports = { selectQuests, verifySources, selectFixture, attempt };
 if (require.main === module) {
   if (process.send && process.argv[2] === "--worker") {
     process.once("message", config => work(config).then(() => process.exit(0)).catch(async error => {
