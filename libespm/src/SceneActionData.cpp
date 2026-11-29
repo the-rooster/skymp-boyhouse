@@ -2,6 +2,7 @@
 #include "libespm/CTDA.h"
 #include "libespm/CombineBrowser.h"
 #include "libespm/RecordHeaderAccess.h"
+#include <algorithm>
 #include <cstring>
 #include <set>
 #include <stdexcept>
@@ -128,6 +129,8 @@ SceneActionData SceneActionData::Read(const CombineBrowser& browser,
   Action* action = nullptr;
   Actor* actor = nullptr;
   unsigned section = 0;
+  bool awaitingLegacyQuest = false, usedLegacySlot = false;
+  uint32_t legacyQuest = 0;
   Fields topFields, actionFields, actorFields;
   std::set<uint32_t> indices, actorIds;
   RecordHeaderAccess::IterateFields(
@@ -136,6 +139,31 @@ SceneActionData SceneActionData::Read(const CombineBrowser& browser,
       const std::string_view tag(name, 4);
       if (tag == "XXXX")
         return;
+      // Older editors emitted unused SCHR/QNAM pairs in the scene and
+      // phase begin/end slots (TES5Edit wbDefinitionsTES5, SCEN). Accept
+      // only the observed empty header and a link to this scene's quest.
+      // Bytecode, text, references and nonempty headers remain unsupported.
+      if (awaitingLegacyQuest) {
+        awaitingLegacyQuest = false;
+        if (tag == "QNAM" && size == sizeof(uint32_t)) {
+          const auto id = Form(record, bytes, size);
+          if (!id || (legacyQuest && legacyQuest != id))
+            scene.unknownFields = true;
+          legacyQuest = id;
+          return;
+        }
+        scene.unknownFields = true;
+      }
+      if (tag == "HNAM" || tag == "NEXT")
+        usedLegacySlot = false;
+      const bool legacySlot = !action && (phase ? section > 0 :
+        !topFields.count("PNAM") && !scene.actions.empty());
+      if (tag == "SCHR" && legacySlot && !usedLegacySlot && size == 20 &&
+          std::all_of(bytes, bytes + 18, [](char byte) { return byte == 0; }) &&
+          bytes[18] == 1 && bytes[19] == 0) {
+        usedLegacySlot = awaitingLegacyQuest = true;
+        return;
+      }
       if (tag == "ANAM") {
         if (phase || bool(action) != (size == 0))
           throw std::runtime_error("Invalid SCEN action boundary");
@@ -204,6 +232,8 @@ SceneActionData SceneActionData::Read(const CombineBrowser& browser,
       }
     },
     browser.GetCache());
+  if (awaitingLegacyQuest || (legacyQuest && legacyQuest != scene.questId))
+    scene.unknownFields = true;
   if (phase || action || !topFields.count("PNAM"))
     throw std::runtime_error("Incomplete SCEN record");
   for (const auto& row : scene.actions) {
