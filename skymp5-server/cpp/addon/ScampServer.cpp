@@ -2066,9 +2066,19 @@ Napi::Value ScampServer::StartCampaignActorDialogue(
   const Napi::CallbackInfo& info)
 {
   try {
-    if (info.Length() != 4 || !info[3].IsNumber())
+    if ((info.Length() != 4 && info.Length() != 5) || !info[3].IsNumber())
       throw std::invalid_argument(
         "Expected campaign owner, two NPCs and game hours");
+    std::optional<uint64_t> expectedRevision;
+    if (info.Length() == 5) {
+      if (!info[4].IsNumber())
+        throw std::invalid_argument("Invalid captured story revision");
+      const double revision = info[4].As<Napi::Number>().DoubleValue();
+      if (!(revision >= 0 && revision <= 9007199254740991.0 &&
+            std::floor(revision) == revision))
+        throw std::invalid_argument("Invalid captured story revision");
+      expectedRevision = static_cast<uint64_t>(revision);
+    }
     const auto id = ProbeFormId(info[0]);
     if (!StorySaveReady(id))
       throw std::runtime_error("Campaign story save is pending");
@@ -2094,7 +2104,7 @@ Napi::Value ScampServer::StartCampaignActorDialogue(
     try {
       auto start = QuestScriptRuntime::StartActorDialogue(
         *owner, dialogue, *startupScenes, *startupScripts,
-        info[3].As<Napi::Number>().DoubleValue());
+        info[3].As<Napi::Number>().DoubleValue(), expectedRevision);
       if (start.receipt)
         storySaves.at(id) = std::move(start.receipt);
       else
@@ -2126,10 +2136,7 @@ Napi::Value ScampServer::GetCampaignStoryHandoff(
     if (!owner)
       throw std::invalid_argument("Missing campaign owner");
     return NapiHelper::ParseJson(
-      info.Env(),
-      nlohmann::json{ { "status", "ready" },
-                      { "handoff", QuestScriptRuntime::StoryHandoff(*owner) } }
-        .dump());
+      info.Env(), QuestScriptRuntime::StoryHandoff(*owner).dump());
   } catch (const std::exception& e) {
     throw Napi::Error::New(info.Env(), e.what());
   }

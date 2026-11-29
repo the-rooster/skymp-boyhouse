@@ -82,7 +82,8 @@ public:
   static StoryStart StartActorDialogue(
     MpActor& owner, const ActorDialogue& dialogue,
     const espm::QuestStartSceneIndex& scenes,
-    const std::vector<PexScript::Lazy>& scripts, double gameHours);
+    const std::vector<PexScript::Lazy>& scripts, double gameHours,
+    std::optional<uint64_t> expectedRevision = {});
   static nlohmann::json StoryHandoff(MpActor& owner);
   static std::shared_ptr<const SaveReceipt> AcknowledgeStoryHandoff(
     MpActor& owner, uint64_t sequence);

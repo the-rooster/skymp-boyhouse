@@ -53,7 +53,9 @@ async function exercise(mode, dir) {
     server.set(outsider, enabled, [key(quest)]);
     assert.throws(() => server.startCampaignActorDialogue(owner, speakers(outsider)[0], speakers(owner)[1], 100), /phase|campaign|cell/);
     assert.deepEqual(ledger(owner), initial);
-    const result = start(owner, 100);
+    const captured = server.getCampaignStoryHandoff(owner);
+    assert.deepEqual(captured, {status:"ready", revision:0, handoff:null});
+    const result = server.startCampaignActorDialogue(owner, ...speakers(owner), 100, captured.revision);
     assert.equal(result.status, "submitted", JSON.stringify(result));
     assert.equal(result.storySelection.questId, quest);
     assert.equal(result.storySelection.nodeId, 0x18955);
@@ -89,11 +91,15 @@ async function exercise(mode, dir) {
       assert.deepEqual(ledger(owner), expected.saved);
       server.acknowledgeCampaignStoryHandoff(owner, 1);
       assert.equal(await durable(owner), null);
+      const delayed = server.startCampaignActorDialogue(owner, ...speakers(owner), 124, 0);
+      assert.equal(delayed.blocker.code, "story.stale-event");
       assert.deepEqual(ledger(owner).story.schedule, expected.saved.story.schedule);
       assert.equal(ledger(owner).quests[key(quest)].running, true);
       assert.equal((await durable(outsider)).sequence, 1);
     } else {
       assert.equal(await durable(owner), null);
+      const delayed = server.startCampaignActorDialogue(owner, ...speakers(owner), 124, 0);
+      assert.equal(delayed.blocker.code, "story.stale-event");
       assert.deepEqual(ledger(owner).story.schedule, expected.saved.story.schedule);
       assert.equal(ledger(owner).quests[key(quest)].running, true);
       assert.equal((await durable(outsider)).sequence, 1);
