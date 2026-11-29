@@ -45,6 +45,7 @@ struct Browser::Impl
   std::unordered_map<const RecordHeader*, const GroupStack*>
     groupStackByRecordPtr;
   std::vector<const RecordHeader*> objectReferences;
+  std::vector<const RecordHeader*> placedActors;
   std::vector<const RecordHeader*> constructibleObjects;
   std::vector<const RecordHeader*> keywords;
   std::vector<const RecordHeader*> locations;
@@ -125,6 +126,8 @@ const std::vector<const RecordHeader*>& Browser::GetRecordsByType(
   if (!std::strcmp(type, espm::REFR::kType)) {
     return pImpl->objectReferences;
   }
+  if (!std::strcmp(type, espm::ACHR::kType))
+    return pImpl->placedActors;
   if (!std::strcmp(type, espm::COBJ::kType)) {
     return pImpl->constructibleObjects;
   }
@@ -181,7 +184,7 @@ const std::vector<const RecordHeader*>& Browser::GetRecordsByType(
   if (!std::strcmp(type, "LVSP"))
     return pImpl->leveledSpells;
   throw std::runtime_error(
-    "GetRecordsByType currently supports only REFR, "
+    "GetRecordsByType currently supports only REFR, ACHR, "
     "COBJ, KYWD, LCTN, FACT, QUST, SCEN, INFO, SMEN, SMBN, SMQN, WRLD, CELL, LVLI, LVLN and LVSP "
     "records");
 }
@@ -282,6 +285,8 @@ bool Browser::ReadAny(const GroupStack* parentGrStack)
       pImpl->leveledSpells.push_back(recHeader);
     if (utils::Is<espm::REFR>(t) || utils::Is<espm::ACHR>(t)) {
       pImpl->objectReferences.push_back(recHeader);
+      if (utils::Is<espm::ACHR>(t))
+        pImpl->placedActors.push_back(recHeader);
       const auto refr = reinterpret_cast<const REFR*>(recHeader);
 
       CompressedFieldsCache dummyCache;

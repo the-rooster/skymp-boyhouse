@@ -41,6 +41,14 @@ public:
 
   const CombineBrowser& GetBrowser() const noexcept;
 
+  // Winning, nondeleted ACHR original IDs in load-order traversal order.
+  // Read-only placements live with this immutable load order.
+  const std::vector<uint32_t>& GetPlacedActorsByBase(uint32_t base) const;
+
+  // Decode the required NAME with this record's plugin ID mapping.
+  static uint32_t GetReferenceBase(const LookupResult& record,
+                                   CompressedFieldsCache& cache);
+
   std::vector<std::string> GetFileNames() const noexcept;
 
   struct FileInfo
@@ -85,6 +93,8 @@ private:
   std::unique_ptr<CombineBrowser> combineBrowser;
   std::vector<fs::path> filePaths;
   BufferType bufferType;
+  mutable std::once_flag placedActorsOnce;
+  mutable std::map<uint32_t, std::vector<uint32_t>> placedActorsByBase;
   mutable std::once_flag contentHashesOnce;
   mutable std::vector<FileContentHash> contentHashes;
 };

@@ -24,10 +24,11 @@ std::string Field(const char* name, const std::string& value)
 {
   return std::string(name, 4) + Bytes(uint32_t(value.size()), 2) + value;
 }
-std::string Record(const char* name, uint32_t id, const std::string& fields)
+std::string Record(const char* name, uint32_t id, const std::string& fields,
+                   uint32_t flags = 0)
 {
   return std::string(name, 4) + Bytes(uint32_t(fields.size()), 4) +
-    Bytes(0, 4) + Bytes(id, 4) + std::string(8, '\0') + fields;
+    Bytes(flags, 4) + Bytes(id, 4) + std::string(8, '\0') + fields;
 }
 std::string QuestFields(uint8_t complete = 0, uint32_t condition = 1)
 {
@@ -494,4 +495,48 @@ TEST_CASE(
   {
     REQUIRE_THROWS(QuestJobContent::Environment(world, std::string(64, 'g')));
   }
+}
+
+TEST_CASE(
+  "Placed actor indexes retain only live winners in their own load order",
+  "[PlacedActorIndex]")
+{
+  const auto base = [](uint32_t id) { return Field("NAME", Bytes(id, 4)); };
+  const auto header = Record("TES4", 0, "");
+  ContentFiles master(header + Record("ACHR", 0x10, base(0x20)) +
+                        Record("ACHR", 0x11, base(0x20)) +
+                        Record("ACHR", 0x12, base(0x20)) +
+                        Record("ACHR", 0x13, base(0x20)),
+                      "Placement.esm");
+  const auto patchHeader =
+    Record("TES4", 0, Field("MAST", std::string("Placement.esm\0", 14)));
+  ContentFiles patch(patchHeader + Record("ACHR", 0x11, base(0x21)) +
+                       Record("ACHR", 0x12, "", 0x20) +
+                       Record("REFR", 0x13, base(0x20)) +
+                       Record("ACHR", 0x01000014, base(0x01000021)),
+                     "Patch.esp");
+  espm::Loader original({ master.File() }, nullptr,
+                        espm::Loader::BufferType::AllocatedBuffer);
+  espm::Loader combined({ master.File(), patch.File() }, nullptr,
+                        espm::Loader::BufferType::AllocatedBuffer);
+  auto cold = std::async(
+    std::launch::async, [&] { return &combined.GetPlacedActorsByBase(0x20); });
+  const auto& winners = combined.GetPlacedActorsByBase(0x20);
+  REQUIRE(cold.get() == &winners);
+  REQUIRE(winners == std::vector<uint32_t>{ 0x10 });
+  REQUIRE(combined.GetPlacedActorsByBase(0x21) ==
+          std::vector<uint32_t>{ 0x11 });
+  REQUIRE(combined.GetPlacedActorsByBase(0x01000021) ==
+          std::vector<uint32_t>{ 0x01000014 });
+  REQUIRE(combined.GetPlacedActorsByBase(0x22).empty());
+  REQUIRE(original.GetPlacedActorsByBase(0x20) ==
+          std::vector<uint32_t>{ 0x10, 0x11, 0x12, 0x13 });
+
+  patch.Write(patchHeader + Record("ACHR", 0x11, base(0x20) + base(0x21)));
+  espm::Loader malformed({ master.File(), patch.File() }, nullptr,
+                         espm::Loader::BufferType::AllocatedBuffer);
+  for (auto query : { 0x20, 0x21 })
+    REQUIRE_THROWS_WITH(malformed.GetPlacedActorsByBase(query),
+                        "Malformed reference base record");
+  REQUIRE(&combined.GetPlacedActorsByBase(0x20) == &winners);
 }
