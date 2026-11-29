@@ -52,6 +52,13 @@ async function exercise(server, owner, roles, adapters, sourceQuests) {
   if (copies.some(row => row.disabled || row.deleted || server.get(row.copy, "isDead")))
     return {...base, status:"unavailable-private-participant"};
   server.set(owner, "private.boyhouse.questAdapters", adapters);
+  // Keep the original quest draw identical when comparing two implementations.
+  // Only the two PRNG words of a fresh disposable profile are controlled.
+  const fresh = server.get(owner, journal);
+  assert.deepEqual(fresh.quests, {});
+  assert.equal(fresh.story.schedule.revision, 0);
+  fresh.story.schedule.random = [...originals];
+  server.set(owner, journal, fresh);
   const before = server.get(owner, journal);
   assert.deepEqual(server.getCampaignStoryHandoff(owner), {status:"ready", revision:0, handoff:null});
   const started = server.startCampaignActorDialogue(owner, copies[0].copy, copies[1].copy, 100, 0);
@@ -86,14 +93,15 @@ async function exercise(server, owner, roles, adapters, sourceQuests) {
 
 async function main() {
   const {values} = parseArgs({options:{fixtures:{type:"string"},catalog:{type:"string"},out:{type:"string"},
-    "data-dir":{type:"string",default:"/game-data"}}});
+    "data-dir":{type:"string",default:"/game-data"},
+    addon:{type:"string",default:path.resolve(__dirname,"../../build/dist/server/scam_native.node")}}});
   const fixtures = JSON.parse(fs.readFileSync(values.fixtures)), catalog = JSON.parse(fs.readFileSync(values.catalog));
   const out = path.resolve(values.out), dataDir = path.resolve(values["data-dir"]);
   const {sources, loadOrder, archives} = await verifySources(catalog, dataDir);
   assert.equal(fixtures.kind, "adia-unique-speaker-replay-fixtures");
   assert.deepEqual(fixtures.masters.map(({name,sha256})=>({file:name,sha256})), sources.slice(0,loadOrder.length));
   const {pairs, excluded} = collectEncounters(fixtures);
-  const addon = path.resolve(__dirname, "../../build/dist/server/scam_native.node");
+  const addon = path.resolve(values.addon), fixtureFile = path.resolve(values.fixtures);
   const {ScampServer} = require(addon);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "skymp-story-encounters-"));
   const prior = process.cwd();
@@ -123,11 +131,23 @@ async function main() {
     assert.equal(rows.length, pairs.length*2);
     const started = rows.filter(r=>r.status === "started");
     assert.ok(started.length);
+    const knownMasters = require("./content-baseline.json").sources;
+    if (fixtures.masters.every((m, i) => m.sha256 === knownMasters[i]?.sha256)) {
+      // Both orders currently admit this same authored quest independently.
+      for (const first of [0x1a66e, 0x1a671]) {
+        const match = rows.find(r => r.originals[0] === first &&
+          r.originals[1] === (first === 0x1a66e ? 0x1a671 : 0x1a66e));
+        assert.equal(match?.quest, 0x17f32);
+        assert.equal(match.scene, 0x17f33);
+        assert.equal(match.topics, 6);
+      }
+    }
     const summary = {sourceScenes:fixtures.scenes.length, excluded, pairs:pairs.length, orderedEncounters:rows.length,
       outcomes, distinctStartedQuests:new Set(started.map(r=>r.quest)).size};
     const digest = file => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
     fs.writeFileSync(out, JSON.stringify({kind:"trusted-actor-dialogue-encounters",schemaVersion:1,
-      sources,addonSha256:digest(addon),summary,rows},null,2)+"\n");
+      sources, fixturesSha256:digest(fixtureFile), addonSha256:digest(addon),
+      seedPolicy:"one fresh campaign per encounter, PRNG words are the ordered original actor IDs",summary,rows},null,2)+"\n");
     console.log(JSON.stringify(summary));
   } finally {
     process.chdir(prior);
