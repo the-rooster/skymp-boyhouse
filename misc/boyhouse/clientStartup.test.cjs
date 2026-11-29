@@ -28,6 +28,7 @@ function equipmentHarness() {
   const dependencies = {
     './clientListener': { ClientListener: class {} },
     './singlePlayerService': {}, './playerLoadoutService': {},
+    './ownedReferenceService': {}, '../../campaign/ownedReferenceLifetime': require('../../skymp5-client/src/campaign/ownedReferenceLifetime.ts'),
     '../../messages': { MsgType: { UpdateEquipment: 5, UpdateAppearance: 4, OnEquip: 29 } },
     '../../sync/movementGet': {}, '../../view/worldViewMisc': {}, '../../sync/animation': {},
     skyrimPlatform: { FormType: { Book: 27, Potion: 46, Ingredient: 30 } },
@@ -47,7 +48,7 @@ function equipmentHarness() {
     lookupListener: () => ({ blocksEquipmentInput: blocked, pendingAppearance: pending }),
   });
   const changed = () => events.emit('equip', { actor: player, baseObj: { getType: () => 26, getFormID: () => 0x12e46 } });
-  return { service, emitter, changed, setCount(value) { count = value; },
+  return { service, dependencies, emitter, changed, setCount(value) { count = value; },
     setBlocked(value) { blocked = value; }, setMenuOpen(value) { menuOpen = value; },
     setPending(value) { pending = value; },
     send: () => service.sendEquipment(), appearance: () => service.sendAppearance() };
@@ -145,4 +146,26 @@ for (const direct of [true, false]) test(`manifest uses ${direct ? 'explicit ser
     base: direct ? 'http://127.0.0.1:17778' : 'http://master.test',
     route: direct ? '/manifest.json' : '/api/servers/test-realm/manifest.json',
   }]);
+});
+
+test('hosted movement sends ordinary yaw and refuses a stale private actor or model', () => {
+  const {service, dependencies, emitter} = equipmentHarness();
+  const copy=0xff001000, local=0xff002000, model={refrId:copy};
+  const ref={id:local,handle:7,sceneFacing:{copy,model,ordinaryYaw:25,yaw:90}};
+  const owned={state:{references:new Map([[local,ref]])},isCurrent: r=>!r.retired};
+  service.controller.lookupListener=()=>({references:owned});
+  service.sp.getReferenceHandle=()=>7;
+  service.getInputOwner=()=>({getFormID:()=>local});
+  dependencies['../../sync/movementGet'].getMovement=()=>({
+    rot:[1,2,90],direction:15,runMode:'Walking',pos:[16,25,45]
+  });
+  const sent=[];
+  emitter.on('sendMessageWithRefrId', e=>sent.push(e.message.data));
+  const send=(id,form)=>{ service.lastSendMovementMoment.clear(); service.sendMovement(id,form); };
+  send(copy,model);
+  assert.deepEqual(sent,[{rot:[1,2,25],direction:80,runMode:'Walking',pos:[16,25,45]}]);
+  send(copy+1,model); send(copy,undefined); send(copy,{...model});
+  service.sp.getReferenceHandle=()=>8; send(copy,model);
+  service.sp.getReferenceHandle=()=>7; ref.retired=true; send(copy,model);
+  assert.equal(sent.length,1);
 });

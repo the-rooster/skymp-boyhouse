@@ -1,6 +1,8 @@
 import { ProjectionEngine, ProjectionProgress } from '../../campaign/worldProjectionCoordinator';
 import { ProjectedReference, WorldBaseline, WorldProjection } from '../../campaign/worldProjection';
+import type { FormModel } from '../../view/model';
 import type { Actor } from 'skyrimPlatform';
+import { ordinarySceneYaw } from '../../campaign/ownedReferenceLifetime';
 import type { OwnedReference } from '../../campaign/ownedReferenceLifetime';
 import type { SceneDialogueCue, ScenePhaseCue } from './campaignProjectionService';
 import { WorldView } from '../../view/worldView';
@@ -21,10 +23,16 @@ interface ControlLease { version: 1; enabled?: boolean[]; }
 // Engine adapter for experimental projection connections. Network callbacks
 // only retire/reset models or dispatch baselines; native work runs on update.
 export class NativeWorldProjectionService extends ClientListener implements ProjectionEngine {
+    get supportsSceneFacing(): boolean {
+        return this.sp.settings['skymp5-client']['campaign-scene-body-facing'] === true &&
+            typeof this.sp.setSceneActorYaw === 'function';
+    }
+
     private target?: WorldProjection;
     private copies = new Map<number, ProjectedReference>();
     private sceneActors?: Map<number, OwnedReference>;
     private nextSceneCheck = 0;
+    private pendingSceneRestore = new Set<OwnedReference>();
     private packetEpoch = '';
     private references: ProjectedReference[] = [];
     private spawnGeneration = 0;
@@ -62,6 +70,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         // retired below; their native disposal runs on the next engine update.
         this.sceneActors?.forEach(ref => { delete ref.sceneLook; });
         this.sceneActors = undefined;
+        this.pendingSceneRestore.clear();
         this.copies.clear();
         this.blocked = true; this.target = undefined; this.packetEpoch = ''; this.references = []; this.acquired = 0; this.installed = false;
         this.error = undefined;
@@ -202,11 +211,27 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         const scene = this.sp.Scene.from(this.sp.Game.getFormEx(cue.sceneId));
         const topic = this.sp.Topic.from(this.sp.Game.getFormEx(cue.topicId));
         if (!scene || !topic) return 'ineligible';
+        const models = new Map<number, FormModel>();
+        if (cue.looks.some(look => look.faceTarget)) {
+            if (!this.supportsSceneFacing) return 'ineligible';
+            const forms = this.controller.lookupListener(RemoteServer).getWorldModel().forms;
+            for (const form of forms) if (form?.refrId) models.set(form.refrId, form);
+            if (cue.looks.some(look => look.faceTarget && !models.has(look.actor))) return 'missing';
+        }
         this.sceneActors = references;
         this.nextSceneCheck = Date.now() + 100;
         for (const look of cue.looks) {
             const actor = actors.get(look.actor)!;
-            references.get(look.actor)!.sceneLook = true;
+            const ref = references.get(look.actor)!;
+            ref.sceneLook = true;
+            if (look.faceTarget) {
+                this.pendingSceneRestore.delete(ref);
+                const model = models.get(look.actor)!;
+                ref.sceneFacing = {copy: look.actor, target: look.target, yaw: look.yaw,
+                    ordinaryYaw: look.ordinaryYaw, model, movement: model.movement};
+                if (!this.sp.setSceneActorYaw(ref.id, ref.handle, look.yaw))
+                    throw Error('Private actor body heading became unavailable');
+            }
             actor.setHeadTracking(true);
             actor.setLookAt(actors.get(look.target)!, false);
         }
@@ -234,6 +259,26 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         return true;
     }
 
+    updateSceneFacing(cue: ScenePhaseCue, changed: boolean): boolean {
+        for (const look of cue.looks) {
+            if (!look.faceTarget) continue;
+            const ref = this.sceneActors?.get(look.actor);
+            const facing = ref?.sceneFacing;
+            if (!ref || !facing || !this.owned.isCurrent(ref) || facing.copy !== look.actor ||
+                facing.target !== look.target || this.sp.getReferenceHandle(ref.id) !== ref.handle) return false;
+            if (changed) {
+                facing.yaw = look.yaw;
+                if (facing.model.movement !== facing.movement) ordinarySceneYaw(facing);
+                else facing.ordinaryYaw = look.ordinaryYaw;
+            }
+            const actor = this.sp.Actor.from(this.sp.Game.getFormEx(ref.id));
+            if (!actor || actor.isDead() || actor.isDisabled() || !actor.is3DLoaded()) return false;
+            const delta = Math.abs(((actor.getAngleZ() - facing.yaw + 540) % 360) - 180);
+            if (delta >= 0.25 && !this.sp.setSceneActorYaw(ref.id, ref.handle, facing.yaw)) return false;
+        }
+        return true;
+    }
+
     clearSceneLooks(): void {
         const actors = this.sceneActors;
         this.sceneActors = undefined;
@@ -241,6 +286,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
             if (!ref.sceneLook) return;
             delete ref.sceneLook;
             try {
+                if (ref.sceneFacing) this.restoreSceneFacing(ref);
                 if (this.loading || !this.owned.isCurrent(ref) || this.sp.getReferenceHandle(ref.id) !== ref.handle) return;
                 const actor = this.sp.Actor.from(this.sp.Game.getFormEx(ref.id));
                 if (!actor || actor.isDeleted()) return;
@@ -255,12 +301,34 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         });
     }
 
+    private restoreSceneFacing(ref: OwnedReference): void {
+        const facing = ref.sceneFacing;
+        if (!facing || !this.owned.isCurrent(ref) || this.sp.getReferenceHandle(ref.id) !== ref.handle) {
+            this.pendingSceneRestore.delete(ref);
+            delete ref.sceneFacing;
+            return;
+        }
+        // Keep hosted samples masked until an unloaded actor can actually be
+        // restored. A reused handle must never receive the previous actor's yaw.
+        this.pendingSceneRestore.add(ref);
+        if (this.loading || !this.sp.setSceneActorYaw(ref.id, ref.handle, ordinarySceneYaw(facing))) return;
+        this.pendingSceneRestore.delete(ref);
+        delete ref.sceneFacing;
+        const movement = facing.model.movement;
+        if (facing.restoreOffset && movement && facing.model.isHostedByOther) {
+            const actor = this.sp.Actor.from(this.sp.Game.getFormEx(ref.id));
+            if (actor) facing.restoreOffset(actor, movement, false);
+        }
+    }
+
     disconnect(): void {
         this.cancel(); this.blocked = false;
         this.controller.lookupListener(WorldCleanerService).setProjectionMode(false);
     }
 
     private update(): void {
+        if (!this.loading && this.pendingSceneRestore.size)
+            this.pendingSceneRestore.forEach(ref => this.restoreSceneFacing(ref));
         if (this.loading || (!this.blocked && !this.controls.enabled && !this.target &&
             !this.loadout.blocksGameplayInput && !this.factions.blocksGameplayInput)) return;
         try {

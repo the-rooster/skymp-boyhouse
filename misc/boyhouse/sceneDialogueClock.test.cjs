@@ -160,3 +160,21 @@ test("large measured durations are chunked without early delivery", async () => 
   run.cancel();
   assert.equal(await run.finished, "cancelled");
 });
+
+test("moving targets refresh within the authored slot without extending its deadline or repeating a line", async () => {
+  const f=setup(); let refreshes=0;
+  f.cursor.tracksFacing=true;
+  f.cursor.refreshFacing=()=>{++refreshes;};
+  const run=f.play();
+  assert.equal([...f.timers.values()][0].deadline,200);
+  for (let i=0;i<8;++i) f.wake(200);
+  assert.equal(refreshes,8);
+  assert.equal(f.sent.length,1);
+  assert.equal([...f.timers.values()][0].deadline,1700);
+  f.cursor.tracksFacing=false;
+  f.wake(100);
+  assert.deepEqual(f.sent.at(-1),{action:2,time:1700,durationMs:2800});
+  assert.equal([...f.timers.values()][0].deadline,4500);
+  run.cancel(); await run.finished;
+  assert.equal(f.timers.size,0);
+});

@@ -98,7 +98,7 @@ class ProjectionFeed {
     const { references, ...metadata } = manifest;
     if (state.sequence >= Number.MAX_SAFE_INTEGER) throw Error("Projection sequence exhausted");
     ++state.sequence;
-    const pending = { token, actor, encoded, scenePhaseVersion: state.scenePhaseVersion, attempt: captured?.attempt, proof: captured?.proof };
+    const pending = { token, actor, encoded, scenePhaseVersion: state.scenePhaseVersion, sceneFacingVersion: state.sceneFacingVersion, attempt: captured?.attempt, proof: captured?.proof };
     state.released = null;
     state.pending = pending;
     state.context = this.context(user);
@@ -143,11 +143,12 @@ class ProjectionFeed {
     return sequence;
   }
 
-  sendScenePhase(user, release, body) {
-    if (release.scenePhaseVersion !== 2 || !this.isReleased(user, release))
+  sendScenePhase(user, release, body, version = 2) {
+    if ((version !== 2 && !(version === 3 && release.sceneFacingVersion === 1)) ||
+        release.scenePhaseVersion !== 2 || !this.isReleased(user, release))
       throw Error("No compatible released scene projection");
     this.adapter.send(user, { ...body, customPacketType: "boyhouse.scenePhase",
-      protocolVersion: 2, packetEpoch: release.token, sequence: this.nextDialogueSequence(release) });
+      protocolVersion: version, packetEpoch: release.token, sequence: this.nextDialogueSequence(release) });
   }
 
   sendSceneLine(user, release, sceneId, line, slotMs) {
@@ -280,6 +281,7 @@ class ProjectionFeed {
         if (state.session && state.session !== packet.sessionId) return;
         if (state.session) return; // Reliable transport; repeats cannot extend the deadline.
         state.scenePhaseVersion = packet.scenePhaseVersion === 2 ? 2 : 0;
+        state.sceneFacingVersion = state.scenePhaseVersion === 2 && packet.sceneFacingVersion === 1 ? 1 : 0;
         state.session = packet.sessionId;
         this.publish(user, state);
         return;

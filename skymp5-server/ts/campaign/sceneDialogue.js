@@ -39,6 +39,7 @@ class CampaignSceneDialogue {
     const original = JSON.stringify(plan);
     const phase = phased ? new ScenePhaseDelivery(this.projection, this.adapter,
       sceneId, ++this.lastRunId, plan) : null;
+    if (phase && !phase.compatible(host.release)) throw Error("Unsupported listener body facing for owner");
     const run = {};
     this.active.set(host.release, run);
     let next = 0;
@@ -54,6 +55,12 @@ class CampaignSceneDialogue {
     };
     return {
       assertCurrent,
+      get tracksFacing() { return !!phase?.headings?.length; },
+      refreshFacing: () => {
+        if (this.active.get(host.release) !== run || !this.projection.isReleased(hostUser, host.release))
+          throw Error("Dialogue owner changed during scene");
+        phase?.refresh(actor => this.view(actor, owner), owner, assertCurrent);
+      },
       get topicIds() { return plan.lines.map(line => line.topicId); },
       get nextTopicId() { return plan.lines[next]?.topicId ?? null; },
       get nextActionIndex() { return plan.lines[next]?.index ?? null; },
@@ -67,6 +74,7 @@ class CampaignSceneDialogue {
         publishing = true;
         try {
           assertCurrent();
+          phase?.prepare(line);
           const actors = new Set([owner, ...this.authority.snapshot(owner).members]);
           let delivered = 0;
           for (const actor of actors) {

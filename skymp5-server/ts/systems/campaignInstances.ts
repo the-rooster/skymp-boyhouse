@@ -101,6 +101,8 @@ export class CampaignInstances implements System {
         user: (actor: number) => ctx.svr.getUserByActor(actor),
         plan: (owner: number, quest: number, scene: number) => ctx.svr.getCampaignSceneDialoguePlan(owner, quest, scene),
         planPhases: (owner: number, quest: number, scene: number) => api.getCampaignSceneDialoguePlanV2(owner, quest, scene),
+        position: (actor: number) => api.getActorPos(actor),
+        yaw: (actor: number) => api.get(actor, "angle")[2],
         inSameSceneCell: (viewer: number, participants: Set<number>) => {
           const frame = api.getActorCellOrWorld(viewer);
           const type = api.lookupEspmRecordById(frame)?.record?.type;

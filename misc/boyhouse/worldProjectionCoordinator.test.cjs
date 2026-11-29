@@ -6,7 +6,7 @@ const { ProjectionFeed } = require('../../skymp5-server/ts/campaign/projectionFe
 const { WorldProjectionReplica } = require('../../skymp5-client/src/campaign/worldProjection.ts');
 const { CampaignPacketChannel } = require('../../skymp5-client/src/campaign/campaignPacketChannel.ts');
 const { NativeReferenceOperations } = require('../../skymp5-client/src/campaign/nativeReferenceOperations.ts');
-const { OwnedReferenceLifetime } = require('../../skymp5-client/src/campaign/ownedReferenceLifetime.ts');
+const { OwnedReferenceLifetime, ordinarySceneYaw, maskHostedSceneYaw } = require('../../skymp5-client/src/campaign/ownedReferenceLifetime.ts');
 const { ReferenceSuppression } = require('../../skymp5-client/src/campaign/referenceSuppression.ts');
 const { QuestJournalReplica } = require('../../skymp5-client/src/campaign/questJournalReplica.ts');
 const root = path.resolve(__dirname, '../../skymp5-client');
@@ -36,9 +36,10 @@ function bindingFixture(enabled = true, initiallyConnected = false) {
   const emitter = new EventEmitter(), events = new EventEmitter(), channel = new CampaignPacketChannel();
   const packets = [], sent = [], calls = [], storage = {};
   let now = Date.now();
+  let blocked = false;
   let connected = initiallyConnected, nonce = 0, epoch = '', data = manifest(), engineError;
   const feed = new ProjectionFeed({ connected: () => connected, actor: () => actor,
-    instance: () => data.instance, read: () => structuredClone(data), block() {},
+    instance: () => data.instance, read: () => structuredClone(data), block: (_user, value) => { blocked = value; }, blocked: () => blocked,
     beginEpoch: () => (epoch = (++nonce).toString(16).padStart(32, '0')), epoch: () => epoch,
     baseline: (_user, token) => baseline(token), send: (_user, packet) => packets.push(packet),
     close() { assert.fail('Unexpected server close'); },
@@ -78,7 +79,7 @@ function bindingFixture(enabled = true, initiallyConnected = false) {
   function deliver() {
     while (packets.length) emitter.emit('customPacketMessage', { message: { contentJsonDump: JSON.stringify(packets.shift()) } });
   }
-  return { emitter, events, sent, calls, channel, projection, journal, storage, engine, elapse(ms) { now += ms; },
+  return { emitter, events, sent, calls, channel, projection, journal, storage, engine, feed, packets, elapse(ms) { now += ms; },
     connect() { connected = true; feed.connect(0); emitter.emit('connectionAccepted', {}); },
     deliver, error(value) { engineError = value; },
     release() { deliver(); events.emit('tick'); events.emit('update'); deliver(); events.emit('update'); },
@@ -364,6 +365,7 @@ function engineFixture(options = {}) {
       isDead() { valid(); return !!state.dead; }, is3DLoaded() { valid(); return !!state.loaded; },
       getParentCell() { valid(); return { getFormID: () => state.cell ?? 81 }; },
       getWorldSpace() { valid(); return state.world ? { getFormID: () => state.world } : null; },
+      getAngleZ() { valid(); return state.yaw ?? 0; },
       getPositionX() { valid(); return state.x || 0; }, getPositionY() { valid(); return state.y || 0; },
       clearLookAt() { valid(); calls.push(['clear-look', id]); },
       getCombatTarget() { valid(); return null; },
@@ -375,7 +377,7 @@ function engineFixture(options = {}) {
       delete: () => job('delete', () => { state.deleted = true; }),
     };
   };
-  const sp = { storage: options.storage || {}, ObjectReference: { from: value => value },
+  const sp = { settings: {'skymp5-client':{}}, storage: options.storage || {}, ObjectReference: { from: value => value },
     Actor: { from: value => value?.actor ? value : null },
     Scene: { from: value => value?.kind === 'SCEN' ? value : null }, Topic: { from: value => value?.kind === 'DIAL' ? value : null },
     getReferenceHandle: id => forms.get(id)?.deleted ? 0 : forms.get(id)?.handle || 0,
@@ -393,7 +395,7 @@ function engineFixture(options = {}) {
   const dependencies = {
     './clientListener': { ClientListener: class {} }, '../../logging': { logError: (...args) => errors.push(args) },
     '../../campaign/nativeReferenceOperations': { NativeReferenceOperations },
-    '../../campaign/ownedReferenceLifetime': { OwnedReferenceLifetime },
+    '../../campaign/ownedReferenceLifetime': { OwnedReferenceLifetime, ordinarySceneYaw },
     '../../campaign/referenceSuppression': { ReferenceSuppression }, './ownedReferenceService': { OwnedReferenceService: OwnedToken },
     './worldCleanerService': { WorldCleanerService }, '../../view/worldView': { WorldView },
     './remoteServer': { RemoteServer }, './playerSpawnService': { PlayerSpawnService }, './networkingService': { NetworkingService },
@@ -435,7 +437,7 @@ function engineFixture(options = {}) {
   suppression = new ReferenceSuppressionService(sp, controller);
   const projection = { ...manifest(), instance: `campaign:${actor}:room`, identity: 'a'.repeat(32),
     references: [{ original: 0x100, copy: 0xff001000, baseId: 123, kind: 'actor', disabled: false, deleted: false }] };
-  return { engine, native, owned, suppression, view, projection, pending, forms, flags, errors, calls, sp, loadout, factions, events, emitter,
+  return { engine, native, owned, suppression, view, projection, pending, forms, remote, flags, errors, calls, sp, loadout, factions, events, emitter,
     update() { ++frame; events.emit('update'); },
     async drain(limit = 24) { for (let i = 0; i < limit; ++i) {
       if (pending.length) pending.shift().finish(); await Promise.resolve(); await Promise.resolve(); this.update();
@@ -683,4 +685,89 @@ test('a voiced phase waits for every exact private copy and releases only its pi
   f.forms.get(listener).handle = 32;
   assert.equal(say(), 'submitted'); f.owned.references.retire(retained); assert.equal(f.engine.sceneActorsCurrent(), false);
   const after = gestures().length; f.engine.cancel(); f.engine.clearSceneLooks(); assert.equal(gestures().length, after);
+});
+
+test('facing refresh updates one pending or presented phase without replaying its topic', () => {
+  const f = bindingFixture(), calls = [];
+  f.engine.supportsSceneFacing = true;
+  f.events.emit('tick'); f.connect(); f.release();
+  assert.equal(f.sent.find(p=>p.action === 'hello').sceneFacingVersion,1);
+  const epoch = f.projection.coordinator.replica.packetEpoch;
+  const emit = packet => f.emitter.emit('customPacketMessage', {message:{contentJsonDump:JSON.stringify(packet)}});
+  const look = {actor:0xff001001,target:0xff001000,faceTarget:true,yaw:45,ordinaryYaw:33};
+  const phase = phaseCue(epoch, 1, {protocolVersion:3,looks:[look]});
+  f.engine.presentScenePhase = cue => {calls.push(['say',cue.looks[0].yaw]); return 'submitted';};
+  f.engine.sceneActorsCurrent = () => true;
+  f.engine.updateSceneFacing = (cue, changed) => {if(changed) calls.push(['turn',cue.looks[0].yaw]); return true;};
+  f.engine.clearSceneLooks = () => calls.push(['clear']);
+  const update = (sequence, yaw, changes={}) => ({...phase,op:'facing',sequence,headings:[{...look,yaw}],...changes});
+  emit(phase); emit(update(2, 70)); f.events.emit('update');
+  emit(update(3, 120, {phaseIndex:5})); emit(update(4, 120, {headings:[{...look,target:0xff002222}]}));
+  emit(update(5, 360)); f.events.emit('update');
+  emit(update(6, 145)); f.events.emit('update');
+  emit({...phase,sequence:7,op:'stop'}); f.events.emit('update');
+  emit(update(8, 80)); f.events.emit('update');
+  assert.deepEqual(calls,[['say',70],['turn',145],['clear']]);
+});
+
+test('native body yaw follows the pinned actor, masks hosted echoes and restores the most recent ordinary motion', async () => {
+  const f=engineFixture(), epoch='a'.repeat(32), copy=0xff001000, remoteTarget=0xff001001;
+  const local=0xff009001, target=0xff009002;
+  const look={actor:copy,target:remoteTarget,faceTarget:true,yaw:90,ordinaryYaw:25};
+  const cue=phaseCue(epoch,1,{protocolVersion:3,looks:[look]});
+  f.sp.settings['skymp5-client']['campaign-scene-body-facing']=true;
+  assert.equal(f.engine.supportsSceneFacing,false);
+  f.sp.setSceneActorYaw=(id,handle,degrees)=>{
+    const state=f.forms.get(id);
+    if (state?.handle !== handle || !state.loaded) return false;
+    state.yaw=degrees; return true;
+  };
+  assert.equal(f.engine.supportsSceneFacing,true);
+  f.projection.references.push({original:0x101,copy:remoteTarget,baseId:124,kind:'actor',disabled:false,deleted:false});
+  f.forms.set(0x101,{handle:11,base:124,actor:true,disabled:false,blocked:false});
+  f.forms.set(cue.sceneId,{kind:'SCEN'}); f.forms.set(cue.topicId,{kind:'DIAL'});
+  f.view.getProjectedLocalRefrId=id=>id===0x100?local:id===0x101?target:0;
+  f.view.getRemoteRefrId=id=>id===local?copy:id===target?remoteTarget:0;
+  f.begin(); f.playerReady(); f.viewsReady(); await f.drain(); f.engine.release();
+  for (const [id,handle] of [[local,31],[target,32]]) {
+    f.forms.set(id,{actor:true,loaded:true,handle,yaw:25,x:16,y:50}); f.owned.references.claim(id);
+  }
+  const model={refrId:copy,movement:{rot:[0,0,10]},isHostedByOther:true};
+  f.remote.getWorldModel().forms.push(model);
+  const state=f.forms.get(local), ref=f.owned.references.state.references.get(local);
+  assert.equal(f.engine.presentScenePhase(cue),'submitted');
+  assert.equal(state.yaw,90);
+  state.x=123; state.y=456;
+  const move={pos:[123,456,789],rot:[3,4,90],runMode:'Walking',direction:15,speed:35};
+  maskHostedSceneYaw(move,ref.sceneFacing);
+  assert.deepEqual(move,{pos:[123,456,789],rot:[3,4,25],runMode:'Walking',direction:80,speed:35});
+  look.yaw=135; look.ordinaryYaw=30; assert.equal(f.engine.updateSceneFacing(cue,true),true);
+  assert.equal(state.yaw,135);
+  model.movement={rot:[1,2,200]};
+  const restores=[]; ref.sceneFacing.restoreOffset=(_actor,motion,active)=>restores.push([motion.rot[2],active]);
+  state.loaded=false; f.engine.clearSceneLooks(); assert.ok(ref.sceneFacing);
+  state.loaded=true; f.update();
+  assert.deepEqual([state.x,state.y,state.yaw],[123,456,200]);
+  assert.deepEqual(restores,[[200,false]]);
+  assert.equal(ref.sceneFacing,undefined);
+  assert.equal(f.engine.presentScenePhase(cue),'submitted');
+  state.handle=200; state.yaw=321; f.engine.clearSceneLooks();
+  assert.equal(state.yaw,321);
+});
+
+test('projection release negotiates body capability exactly and keeps headtracking packets at v2', () => {
+  for (const supported of [true,false]) {
+    const f=bindingFixture(); f.engine.supportsSceneFacing=supported;
+    f.events.emit('tick'); f.connect(); f.release();
+    const release=f.feed.releasedProjection(0).release;
+    assert.equal(release.sceneFacingVersion,supported?1:0);
+    const packet={op:'stop',runId:1,sceneId:2};
+    f.feed.sendScenePhase(0,release,packet);
+    assert.equal(f.packets.at(-1).protocolVersion,2);
+    if (supported) {
+      f.feed.sendScenePhase(0,release,packet,3);
+      assert.equal(f.packets.at(-1).protocolVersion,3);
+    } else assert.throws(()=>f.feed.sendScenePhase(0,release,packet,3),/compatible/);
+    assert.throws(()=>f.feed.sendScenePhase(0,release,packet,4),/compatible/);
+  }
 });
