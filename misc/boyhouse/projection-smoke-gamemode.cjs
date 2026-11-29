@@ -6,7 +6,8 @@ const { WorldProjectionReplica } = require("../../skymp5-client/src/campaign/wor
 const server = globalThis.mp;
 const community = process.env.BOYHOUSE_PROTOCOL_COMMUNITY === "1";
 const guestRestart = process.env.BOYHOUSE_GUEST_RESTART;
-const polls = community || guestRestart || process.env.BOYHOUSE_SCENE_GROUP ? 400 : 80;
+const phases = process.env.BOYHOUSE_PROTOCOL_SCENE_PHASES === "1";
+const polls = community || guestRestart || phases || process.env.BOYHOUSE_SCENE_GROUP ? 400 : 80;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const packet = (bot, content) => bot.send({ t: 1, contentJsonDump: JSON.stringify(content) });
 const scope = p => server.get(p.actor, "worldInstance");
@@ -22,7 +23,7 @@ function receive(p) {
 async function prepared(p) {
   for (let i = 0; i < polls; ++i) {
     receive(p);
-    if (process.env.BOYHOUSE_SCENE_GROUP && (!server.isConnected(p.user) || server.getUserActor(p.user) !== p.actor))
+    if ((phases || process.env.BOYHOUSE_SCENE_GROUP) && (!server.isConnected(p.user) || server.getUserActor(p.user) !== p.actor))
       throw Error("The assigned character was detached during phase entry");
     if (p.replica.prepared()) {
       const baseline = p.replica.preparedBaseline();
@@ -52,12 +53,12 @@ async function acknowledge(p) {
   }
   throw Error("Projection acknowledgement was not released");
 }
-async function login(profile, session) {
+async function login(profile, session, scenePhaseVersion) {
   const bot = server.createBot(true); await sleep(50);
   const user = bot.getUserId();
   assert.equal(server.getGameplayBlocked(user), true, "Native gameplay gate starts before login");
   const replica = new WorldProjectionReplica(); replica.begin(session);
-  packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session });
+  packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session, scenePhaseVersion });
   packet(bot, { customPacketType: "loginWithSkympIo", gameData: { profileId: profile } });
   await sleep(300);
   const actor = server.getUserActor(user); assert.ok(actor);
@@ -94,7 +95,7 @@ async function finishCreation(p) {
     process.exit(0);
   }
   if (process.env.BOYHOUSE_PROTOCOL_DIALOGUE === "1") {
-    const run = process.env.BOYHOUSE_SCENE_GROUP
+    const run = phases ? require("./sarethi-phase-smoke-gamemode.cjs").run : process.env.BOYHOUSE_SCENE_GROUP
       ? require("./scene-catalog-network-gamemode.cjs") : require("./dialogue-smoke-gamemode.cjs");
     await run({ server, sleep, packet, prepared, acknowledge,
       login, command, finishCreation, scope, community });
