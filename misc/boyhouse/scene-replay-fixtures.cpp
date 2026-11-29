@@ -159,7 +159,8 @@ std::set<uint32_t> TopicsWithResponses(const espm::CombineBrowser& browser)
 {
   std::set<uint32_t> topics;
   for (const auto& info : browser.GetDistinctRecordsByType("INFO")) {
-    if (info.rec->IsDeleted())
+    const auto winner = browser.LookupById(info.ToGlobalId(info.rec->GetId()));
+    if (info.rec->IsDeleted() || winner.rec != info.rec)
       continue;
     for (const auto* group : browser.GetParentGroupsEnsured(info.rec)) {
       uint32_t raw;

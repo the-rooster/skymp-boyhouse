@@ -16,7 +16,9 @@
 #include "libespm/RecordHeader.h"
 #include "libespm/RefrKey.h"
 #include "libespm/WRLD.h"
+#include <algorithm>
 #include <cstring>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <unordered_map>
@@ -49,6 +51,8 @@ struct Browser::Impl
   std::vector<const RecordHeader*> factions;
   std::vector<const RecordHeader*> quests;
   std::vector<const RecordHeader*> scenes;
+  std::once_flag collectTopicInfos;
+  std::vector<const RecordHeader*> topicInfos;
   std::vector<const RecordHeader*> storyEvents, storyBranches, storyQuestNodes;
   std::vector<const RecordHeader*> worlds;
   std::vector<const RecordHeader*> cells;
@@ -142,6 +146,26 @@ const std::vector<const RecordHeader*>& Browser::GetRecordsByType(
     return pImpl->storyBranches;
   if (!std::strcmp(type, "SMQN"))
     return pImpl->storyQuestNodes;
+  if (!std::strcmp(type, "INFO")) {
+    // Ordinary world loads do not need a dialogue response index. Walk the
+    // already parsed topic groups only when a caller requests it.
+    std::call_once(pImpl->collectTopicInfos, [&] {
+      std::vector<const RecordHeader*> infos;
+      for (const auto& entry : pImpl->groupDataByGroupPtr) {
+        if (entry.first->GetGroupType() != GroupType::TOPIC_CHILDREN)
+          continue;
+        ForEachChildRecord(*this, entry.first, [&](const RecordHeader* rec) {
+          if (rec->GetType() == "INFO")
+            infos.push_back(rec);
+          return false;
+        });
+      }
+      // Match the file order of the other typed record lists.
+      std::sort(infos.begin(), infos.end(), std::less<const RecordHeader*>{});
+      pImpl->topicInfos = std::move(infos);
+    });
+    return pImpl->topicInfos;
+  }
   if (!std::strcmp(type, "SCEN"))
     return pImpl->scenes;
   if (!std::strcmp(type, espm::WRLD::kType)) {
@@ -158,7 +182,7 @@ const std::vector<const RecordHeader*>& Browser::GetRecordsByType(
     return pImpl->leveledSpells;
   throw std::runtime_error(
     "GetRecordsByType currently supports only REFR, "
-    "COBJ, KYWD, LCTN, FACT, QUST, SCEN, SMEN, SMBN, SMQN, WRLD, CELL, LVLI, LVLN and LVSP "
+    "COBJ, KYWD, LCTN, FACT, QUST, SCEN, INFO, SMEN, SMBN, SMQN, WRLD, CELL, LVLI, LVLN and LVSP "
     "records");
 }
 
