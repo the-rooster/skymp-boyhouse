@@ -4,6 +4,8 @@
 
 The five unmodified masters now route Hulda and Mikael to **WhiterunBanneredMareScenes** (Skyrim 0x018955) in both speaking orders. The server reads the two NPCs' voice records to exclude ineligible conversations, then reads the personal campaign's quest stage to evaluate the MainQuestPartyScenes branch. The Bannered Mare node requests random selection from six quest entries under its no-repeat rule. Starting and persisting that scheduling decision is the next step on this route.
 
+Across all 900 actor-dialogue records for this pair, 877 fail a story condition and 22 fail a required alias filter. The one remaining candidate is the original Bannered Mare quest (Skyrim 0x017F32). The selector must still account for its other quest entries, run history and reset times before starting a quest.
+
 The phase planner now orders actions by their authored start and end phases. Among the 738 auto-start scenes with unambiguous named speakers, **122** produced a native plan covering **491** dialogue actions. Eight of those scenes previously stopped at the layout check. Seventy of the 122 have speakers in different original cells. Fifty ran through their original English timing slots using a simulated clock (209 cues), and two same-cell scenes lack complete timings.
 
 **Party delivery across 22 original locations.** The host and invited guest each received 220 topic cues from 52 original scenes, in phase order. A third player standing at the same coordinates in a separate campaign received zero. Every speaker stayed at its authored position. The network test restored quest roles and explicitly advanced each dialogue action. The separate 32-connection Bannered Mare test below exercises the real-time clock.
