@@ -119,6 +119,9 @@ export class CampaignInstances implements System {
       });
       api.beginCampaignSceneDialogue = (owner: number, quest: number, scene: number) =>
         dialogue.begin(owner, quest, scene);
+      // Trusted drivers control the clock and must cancel after the last slot.
+      api.beginCampaignScenePhases = (owner: number, quest: number, scene: number) =>
+        dialogue.begin(owner, quest, scene, true, 2);
       if (config.dialogueTimingFile !== undefined) {
         const timings = await loadSceneTimingIndex(config.dialogueTimingFile, settings.allSettings,
           api.getEspmLoadOrder());
