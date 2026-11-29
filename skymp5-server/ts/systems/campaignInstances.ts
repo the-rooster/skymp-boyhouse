@@ -100,6 +100,22 @@ export class CampaignInstances implements System {
       const dialogue = new CampaignSceneDialogue(projection, this.authority, {
         user: (actor: number) => ctx.svr.getUserByActor(actor),
         plan: (owner: number, quest: number, scene: number) => ctx.svr.getCampaignSceneDialoguePlan(owner, quest, scene),
+        planPhases: (owner: number, quest: number, scene: number) => api.getCampaignSceneDialoguePlanV2(owner, quest, scene),
+        inSameSceneCell: (viewer: number, participants: Set<number>) => {
+          const frame = api.getActorCellOrWorld(viewer);
+          const type = api.lookupEspmRecordById(frame)?.record?.type;
+          if (type !== "CELL" && type !== "WRLD") return false;
+          const pos = api.getActorPos(viewer);
+          for (const actor of participants) {
+            if (api.getActorCellOrWorld(actor) !== frame) return false;
+            if (type === "WRLD") {
+              const other = api.getActorPos(actor);
+              if (Math.floor(pos[0] / 4096) !== Math.floor(other[0] / 4096) ||
+                  Math.floor(pos[1] / 4096) !== Math.floor(other[1] / 4096)) return false;
+            }
+          }
+          return true;
+        },
       });
       api.beginCampaignSceneDialogue = (owner: number, quest: number, scene: number) =>
         dialogue.begin(owner, quest, scene);
@@ -109,6 +125,9 @@ export class CampaignInstances implements System {
         api.playCampaignSceneDialogue = (owner: number, quest: number, scene: number) =>
           playTimedScene(dialogue.begin(owner, quest, scene, true), timings,
             (topic: number) => api.getDescFromId(topic));
+        api.playCampaignScenePhases = (owner: number, quest: number, scene: number) =>
+          playTimedScene(dialogue.begin(owner, quest, scene, true, 2), timings,
+            (id: number) => api.getDescFromId(id));
       }
       ctx.svr.setCampaignVisibilityCallbacks(
         (_owner, users) => projection.prepareVisibility(users),

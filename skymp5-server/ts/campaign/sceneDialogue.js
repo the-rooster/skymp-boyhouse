@@ -1,11 +1,14 @@
 "use strict";
 
+const { ScenePhaseDelivery } = require("./scenePhaseDelivery");
+
 class CampaignSceneDialogue {
   constructor(projection, authority, adapter) {
     this.projection = projection;
     this.authority = authority;
     this.adapter = adapter;
     this.active = new WeakMap();
+    this.lastRunId = 0;
   }
 
   view(actor, owner) {
@@ -16,13 +19,17 @@ class CampaignSceneDialogue {
 
   // The trusted quest/scene driver owns pacing. An incoming client packet can
   // neither create this handle nor advance it. A fresh projection invalidates it.
-  begin(owner, questId, sceneId, holdLastLine = false) {
+  begin(owner, questId, sceneId, holdLastLine = false, phaseVersion = 1) {
     const hostUser = this.adapter.user(owner);
     const host = this.view(owner, owner);
     if (!host) throw Error("Scene owner has no acknowledged private projection");
     if (this.active.has(host.release)) throw Error("A dialogue scene is already active");
+    const phased = phaseVersion === 2;
+    if (phased && (!holdLastLine || host.release.scenePhaseVersion !== 2))
+      throw Error("Scene choreography requires a compatible timed owner");
     const read = () => {
-      const { scenePlan, blocker } = this.adapter.plan(owner, questId, sceneId);
+      const { scenePlan, blocker } = phased
+        ? this.adapter.planPhases(owner, questId, sceneId) : this.adapter.plan(owner, questId, sceneId);
       if (!scenePlan) throw Error(blocker ? blocker.code + ": " + blocker.detail : "Missing dialogue plan");
       if (scenePlan.questId !== questId || scenePlan.sceneId !== sceneId || !scenePlan.lines.length)
         throw Error("Invalid dialogue plan");
@@ -30,12 +37,16 @@ class CampaignSceneDialogue {
     };
     const plan = read();
     const original = JSON.stringify(plan);
+    const phase = phased ? new ScenePhaseDelivery(this.projection, this.adapter,
+      sceneId, ++this.lastRunId, plan) : null;
     const run = {};
     this.active.set(host.release, run);
     let next = 0;
     let publishing = false;
     const cancel = () => {
-      if (this.active.get(host.release) === run) this.active.delete(host.release);
+      if (this.active.get(host.release) !== run) return;
+      this.active.delete(host.release);
+      phase?.stop();
     };
     const assertCurrent = () => {
       if (this.active.get(host.release) !== run || this.view(owner, owner)?.release !== host.release ||
@@ -68,7 +79,13 @@ class CampaignSceneDialogue {
               if (actor === owner) throw Error("Scene speaker is absent from the owner's projection");
               continue;
             }
-            this.projection.sendSceneLine(this.adapter.user(actor), target.release, sceneId, line, slotMs);
+            const user = this.adapter.user(actor);
+            if (phase) {
+              if (!phase.send(user, actor, target, line, slotMs)) {
+                if (actor === owner) throw Error("Scene participants are unavailable to the owner");
+                continue;
+              }
+            } else this.projection.sendSceneLine(user, target.release, sceneId, line, slotMs);
             ++delivered;
           }
           ++next;

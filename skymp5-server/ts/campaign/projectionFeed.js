@@ -98,7 +98,7 @@ class ProjectionFeed {
     const { references, ...metadata } = manifest;
     if (state.sequence >= Number.MAX_SAFE_INTEGER) throw Error("Projection sequence exhausted");
     ++state.sequence;
-    const pending = { token, actor, encoded, attempt: captured?.attempt, proof: captured?.proof };
+    const pending = { token, actor, encoded, scenePhaseVersion: state.scenePhaseVersion, attempt: captured?.attempt, proof: captured?.proof };
     state.released = null;
     state.pending = pending;
     state.context = this.context(user);
@@ -136,10 +136,22 @@ class ProjectionFeed {
     return { release, manifest };
   }
 
-  sendSceneLine(user, release, sceneId, line, slotMs) {
+  nextDialogueSequence(release) {
     const sequence = (release.dialogueSequence ?? 0) + 1;
     if (!Number.isSafeInteger(sequence)) throw Error("Dialogue sequence exhausted");
     release.dialogueSequence = sequence;
+    return sequence;
+  }
+
+  sendScenePhase(user, release, body) {
+    if (release.scenePhaseVersion !== 2 || !this.isReleased(user, release))
+      throw Error("No compatible released scene projection");
+    this.adapter.send(user, { ...body, customPacketType: "boyhouse.scenePhase",
+      protocolVersion: 2, packetEpoch: release.token, sequence: this.nextDialogueSequence(release) });
+  }
+
+  sendSceneLine(user, release, sceneId, line, slotMs) {
+    const sequence = this.nextDialogueSequence(release);
     this.adapter.send(user, { customPacketType: "boyhouse.sceneDialogue", protocolVersion: 1,
       packetEpoch: release.token, sequence, sceneId, actionIndex: line.index,
       speaker: line.speakerCopyId, topicId: line.topicId, ...(slotMs === undefined ? {} : { slotMs }) });
@@ -267,6 +279,7 @@ class ProjectionFeed {
         if (typeof packet.sessionId !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(packet.sessionId)) return;
         if (state.session && state.session !== packet.sessionId) return;
         if (state.session) return; // Reliable transport; repeats cannot extend the deadline.
+        state.scenePhaseVersion = packet.scenePhaseVersion === 2 ? 2 : 0;
         state.session = packet.sessionId;
         this.publish(user, state);
         return;
