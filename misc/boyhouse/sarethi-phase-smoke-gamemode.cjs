@@ -34,17 +34,28 @@ const deadMansDrink = {
   ],
 };
 
-const selectFixture = story => story ? deadMansDrink : sarethi;
+const sarethiFacing = {
+  ...sarethi, quest: 0x303f3, scene: 0x303f5, nodeId: 0x303f8,
+  phases: [
+    { action: 1, speaker: 2, topic: 0x303cd, looks: [[1, 2, 3, true], [5, 3, 2, true]] },
+    { action: 2, speaker: 3, topic: 0x303cc, looks: [] },
+    { action: 3, speaker: 2, topic: 0x303cb, looks: [] },
+    { action: 4, speaker: 3, topic: 0x303ca, looks: [] },
+  ],
+};
+
+const selectFixture = (story, body) => body ? sarethiFacing : story ? deadMansDrink : sarethi;
 
 async function run({ server, sleep, login, acknowledge, command, finishCreation, scope }) {
   const story = process.env.BOYHOUSE_STORY_PHASES === "1";
-  const fixture = selectFixture(story);
+  const body = process.env.BOYHOUSE_BODY_PHASES === "1";
+  const fixture = selectFixture(story, body);
   const { quest, scene, cell, phases } = fixture;
   const cast = new Map(fixture.roles.map(role => [role.alias, role]));
   const players = [];
   for (const [i, name] of ["scene-owner", "scene-visitor", "scene-outsider", "scene-legacy"].entries()) {
     // The fourth player still has normal projection/party capabilities.
-    const p = await login(6200 + i, name, i === 3 ? undefined : 2);
+    const p = await login(6200 + i, name, body || i !== 3 ? 2 : undefined, body && i !== 3 ? 1 : undefined);
     await acknowledge(p);
     await finishCreation(p);
     assert.equal(server.getActorCellOrWorld(p.actor), cell);
@@ -131,9 +142,9 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
   assert.deepEqual(native.scenePlan.lines, phases.map((phase, i) => ({
     index: phase.action, phase: i, speakerAliasId: phase.speaker, speakerFormId: cast.get(phase.speaker).original,
     speakerCopyId: shared.get(phase.speaker), topicId: phase.topic,
-    looks: phase.looks.map(([index, src, dst]) => ({ index, actorAliasId: src, actorFormId: cast.get(src).original,
+    looks: phase.looks.map(([index, src, dst, faceTarget = false]) => ({ index, actorAliasId: src, actorFormId: cast.get(src).original,
       actorCopyId: shared.get(src), targetAliasId: dst, targetFormId: cast.get(dst).original,
-      targetCopyId: shared.get(dst), faceTarget: false })),
+      targetCopyId: shared.get(dst), faceTarget })),
   })));
 
   if (story) assert.deepEqual(handoff.scenePlan, native.scenePlan);
@@ -142,6 +153,18 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
   assert.equal(timing.language, "en");
   const durations = phases.map(phase => timing.topics[server.getDescFromId(phase.topic)]);
   assert.ok(durations.every(ms => Number.isSafeInteger(ms) && ms > 0));
+  if (body) {
+    const play = () => story ? server.playCampaignStoryHandoff(host.actor, handoff.sequence)
+      : server.playCampaignScenePhases(host.actor, quest, scene);
+    try {
+      await require("./body-facing-network.cjs").exercise({server, sleep, players, shared, phases, scene, durations, play});
+      if (story) assert.equal(await durableHandoff(), null);
+    } finally {
+      if (!story) server.set(host.actor, "questCommand", {quest, op:"stop"});
+      server.set(host.actor, "private.boyhouse.questAdapters", []);
+    }
+    return;
+  }
   const total = durations.reduce((a, b) => a + b);
   const epochs = players.map(p => p.replica.packetEpoch);
   function drain(i) {

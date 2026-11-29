@@ -53,12 +53,12 @@ async function acknowledge(p) {
   }
   throw Error("Projection acknowledgement was not released");
 }
-async function login(profile, session, scenePhaseVersion) {
+async function login(profile, session, scenePhaseVersion, sceneFacingVersion) {
   const bot = server.createBot(true); await sleep(50);
   const user = bot.getUserId();
   assert.equal(server.getGameplayBlocked(user), true, "Native gameplay gate starts before login");
   const replica = new WorldProjectionReplica(); replica.begin(session);
-  packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session, scenePhaseVersion });
+  packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session, scenePhaseVersion, sceneFacingVersion });
   packet(bot, { customPacketType: "loginWithSkympIo", gameData: { profileId: profile } });
   await sleep(300);
   const actor = server.getUserActor(user); assert.ok(actor);
