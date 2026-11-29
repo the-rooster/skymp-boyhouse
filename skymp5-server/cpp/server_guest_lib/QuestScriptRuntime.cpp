@@ -953,15 +953,23 @@ StoryIndex::Selection SelectActorDialogue(
 }
 // A dialogue action references a topic, not a selected INFO or voice file.
 // Validate that the winning topic still belongs to this quest.
-bool IsSceneTopic(WorldState& world, uint32_t id, uint32_t questId)
+bool IsSceneTopic(WorldState& world, uint32_t id, uint32_t questId,
+                  bool requireResponses = false)
 {
   const auto topic = world.GetEspm().GetBrowser().LookupById(id);
   if (!topic.rec || topic.rec->GetType() != "DIAL" || topic.rec->IsDeleted())
     return false;
-  std::optional<uint32_t> quest;
+  std::optional<uint32_t> quest, responses;
   espm::RecordHeaderAccess::IterateFields(
     topic.rec,
     [&](const char* tag, uint32_t size, const char* data) {
+      if (requireResponses && !std::memcmp(tag, "TIFC", 4)) {
+        if (responses || size != sizeof(uint32_t))
+          throw std::runtime_error("Malformed dialogue response count");
+        uint32_t count;
+        std::memcpy(&count, data, sizeof(count));
+        responses = count;
+      }
       if (std::memcmp(tag, "QNAM", 4))
         return;
       if (quest || size != 4)
@@ -971,60 +979,12 @@ bool IsSceneTopic(WorldState& world, uint32_t id, uint32_t questId)
       quest = raw ? topic.ToGlobalId(raw) : 0;
     },
     world.GetEspmCache());
-  return quest == questId;
+  return quest == questId && (!requireResponses || responses.value_or(0));
 }
 
-Json BuildSceneDialoguePlan(MpActor& owner, uint32_t questId, uint32_t sceneId)
+using SceneActors = std::map<uint32_t, std::pair<uint32_t, uint32_t>>;
+void CheckScenePhaseConditions(const espm::SceneActionData& scene)
 {
-  auto* world = owner.GetParent();
-  const auto prefix = "campaign:" + std::to_string(owner.GetFormId()) + ":";
-  if (!world ||
-      world->LookupFormByIdNoLoad(owner.GetFormId()).get() != &owner ||
-      owner.IsDeleted() || !owner.GetWorldInstance().starts_with(prefix) ||
-      &QuestJournal::Owner(owner) != &owner)
-    throw std::invalid_argument(
-      "Scene planning requires a registered private campaign owner");
-  const auto& browser = world->GetEspm().GetBrowser();
-  const auto quest = browser.LookupById(questId);
-  const auto record = browser.LookupById(sceneId);
-  if (!quest.rec || quest.rec->IsDeleted() || quest.rec->GetType() != "QUST" ||
-      !record.rec || record.rec->IsDeleted() ||
-      record.rec->GetType() != "SCEN")
-    throw std::invalid_argument(
-      "Scene planning requires a live quest and scene");
-  const auto scene = espm::SceneActionData::Read(browser, sceneId);
-  if (scene.questId != questId)
-    throw StartupBlocked{ "scene.quest-owner",
-                          "Scene belongs to a different quest" };
-  if (QuestJournal::Get(owner, questId).at("running") != true)
-    throw StartupBlocked{ "scene.quest-not-running",
-                          "The owning quest is not running" };
-  try {
-    QuestJournal::RequireAdapter(owner, questId);
-  } catch (const std::runtime_error& error) {
-    throw StartupBlocked{ "scene.quest-adapter", error.what() };
-  }
-  if (scene.unknownFields || (scene.flags & ~uint32_t{ 7 }))
-    throw StartupBlocked{ "scene.fields",
-                          "Unsupported scene metadata or flags" };
-  if (scene.hasScripts || scene.conditionCount)
-    throw StartupBlocked{ "scene.conditions-or-scripts",
-                          "Scene has scripts or conditions" };
-  if (scene.duplicateActionIndices)
-    throw StartupBlocked{ "scene.action-index",
-                          "Scene action indices are not unique" };
-  if (scene.actions.empty())
-    throw StartupBlocked{ "scene.phase-layout", "Scene has no actions" };
-  // The action table may be grouped by actor. SNAM and ENAM determine when
-  // each action runs; INAM remains its identity for the network cursor.
-  std::vector<const espm::SceneActionData::Action*> byPhase(scene.phases.size());
-  for (const auto& action : scene.actions) {
-    if (action.startPhase != action.endPhase ||
-        action.startPhase >= byPhase.size() || byPhase[action.startPhase])
-      throw StartupBlocked{ "scene.phase-layout",
-                            "Scene needs simultaneous or multi-phase actions" };
-    byPhase[action.startPhase] = &action;
-  }
   for (size_t i = 0; i < scene.phases.size(); ++i) {
     const auto& phase = scene.phases[i];
     if (phase.unknownFields || phase.startConditionCount ||
@@ -1033,13 +993,19 @@ Json BuildSceneDialoguePlan(MpActor& owner, uint32_t questId, uint32_t sceneId)
                             "Phase " + std::to_string(i) +
                               " has unsupported conditions or fields" };
   }
+}
 
+SceneActors ResolveSceneActors(MpActor& owner, uint32_t questId,
+                               const espm::LookupResult& quest,
+                               const espm::SceneActionData& scene)
+{
+  auto* world = owner.GetParent();
   const auto aliases =
     espm::QuestAliasData::Read(quest.rec, world->GetEspmCache());
   const auto questKey =
     FormDesc::FromFormId(questId, world->espmFiles).ToString();
   const QuestVmState state(QuestJournal::ScriptState(owner), {}, {});
-  std::map<uint32_t, std::pair<uint32_t, uint32_t>> speakers;
+  SceneActors speakers;
   for (const auto& role : scene.actors) {
     const auto label = "Scene actor alias " + std::to_string(role.aliasId);
     if (role.flags || (role.behaviorFlags & ~uint32_t{ 0x1a }))
@@ -1083,6 +1049,170 @@ Json BuildSceneDialoguePlan(MpActor& owner, uint32_t questId, uint32_t sceneId)
            .second)
       throw StartupBlocked{ "scene.speaker-role", label + " is duplicated" };
   }
+  return speakers;
+}
+
+Json DirectedScenePlan(WorldState& world, const espm::SceneActionData& scene,
+                       const SceneActors& actors)
+{
+  using Action = espm::SceneActionData::Action;
+  struct Phase
+  {
+    const Action* voice = nullptr;
+    std::vector<const Action*> looks;
+  };
+  std::vector<Phase> phases(scene.phases.size());
+  constexpr uint32_t faceTarget = 1u << 15;
+  for (const auto& action : scene.actions) {
+    if (action.type != 0 || action.startPhase != action.endPhase ||
+        action.startPhase >= phases.size())
+      throw StartupBlocked{
+        "scene.phase-layout",
+        "Directed playback requires single-phase dialogue actions"
+      };
+    if (action.unknownFields || (action.flags & ~faceTarget) ||
+        !action.packageIds.empty() || action.timerSeconds ||
+        action.emotionType.value_or(0) || action.emotionValue.value_or(0) ||
+        !std::isfinite(action.loopMin.value_or(0)) ||
+        !std::isfinite(action.loopMax.value_or(0)))
+      throw StartupBlocked{ "scene.action-fields",
+                            "Unsupported directed dialogue action settings" };
+    if (action.actorAlias < 0 || !actors.count(action.actorAlias))
+      throw StartupBlocked{ "scene.speaker-role", "Unbound dialogue actor" };
+    auto& phase = phases[action.startPhase];
+    if (action.topicId) {
+      if (phase.voice)
+        throw StartupBlocked{ "scene.concurrent-dialogue",
+                              "Phase contains multiple dialogue topics" };
+      if (!IsSceneTopic(world, action.topicId, scene.questId, true))
+        throw StartupBlocked{
+          "scene.dialogue-topic",
+          "Directed dialogue needs an owned topic with responses"
+        };
+      phase.voice = &action;
+    }
+    if (action.headtrackActorAlias == -1 && action.topicId && !action.flags)
+      continue;
+    if (action.headtrackActorAlias < 0 ||
+        !actors.count(action.headtrackActorAlias))
+      throw StartupBlocked{ "scene.look-target",
+                            "Action needs an explicit bound look target" };
+    if (phase.looks.size() >= 64)
+      throw StartupBlocked{ "scene.look-limit",
+                            "Phase exceeds the look target limit" };
+    phase.looks.push_back(&action);
+  }
+
+  Json lines = Json::array();
+  for (auto& phase : phases) {
+    if (!phase.voice) {
+      if (phase.looks.empty())
+        continue; // Unconditional empty phase.
+      throw StartupBlocked{ "scene.silent-phase",
+                            "Silent direction has no voiced phase duration" };
+    }
+    // INAM orders the serialized directions, not their execution. Every
+    // direction in this array starts in the same authored phase.
+    std::sort(
+      phase.looks.begin(), phase.looks.end(),
+      [](const auto* a, const auto* b) { return a->index < b->index; });
+    Json looks = Json::array();
+    std::set<uint32_t> directedCopies;
+    for (const auto* look : phase.looks) {
+      const auto [source, sourceCopy] = actors.at(look->actorAlias);
+      const auto [target, targetCopy] = actors.at(look->headtrackActorAlias);
+      if (sourceCopy == targetCopy ||
+          !directedCopies.insert(sourceCopy).second)
+        throw StartupBlocked{
+          "scene.look-conflict",
+          "A private actor has conflicting phase directions"
+        };
+      looks.push_back({ { "index", look->index },
+                        { "actorAliasId", look->actorAlias },
+                        { "actorFormId", source },
+                        { "actorCopyId", sourceCopy },
+                        { "targetAliasId", look->headtrackActorAlias },
+                        { "targetFormId", target },
+                        { "targetCopyId", targetCopy },
+                        { "faceTarget", bool(look->flags & faceTarget) } });
+    }
+    const auto& voice = *phase.voice;
+    const auto [speaker, speakerCopy] = actors.at(voice.actorAlias);
+    lines.push_back({ { "index", voice.index },
+                      { "phase", voice.startPhase },
+                      { "speakerAliasId", voice.actorAlias },
+                      { "speakerFormId", speaker },
+                      { "speakerCopyId", speakerCopy },
+                      { "topicId", voice.topicId },
+                      { "looks", std::move(looks) } });
+  }
+  if (lines.empty())
+    throw StartupBlocked{ "scene.phase-layout", "Scene has no voiced phases" };
+  return { { "version", 2 },
+           { "sceneId", scene.sceneId },
+           { "questId", scene.questId },
+           { "lines", std::move(lines) } };
+}
+
+Json BuildSceneDialoguePlan(MpActor& owner, uint32_t questId, uint32_t sceneId,
+                            bool directed = false)
+{
+  auto* world = owner.GetParent();
+  const auto prefix = "campaign:" + std::to_string(owner.GetFormId()) + ":";
+  if (!world ||
+      world->LookupFormByIdNoLoad(owner.GetFormId()).get() != &owner ||
+      owner.IsDeleted() || !owner.GetWorldInstance().starts_with(prefix) ||
+      &QuestJournal::Owner(owner) != &owner)
+    throw std::invalid_argument(
+      "Scene planning requires a registered private campaign owner");
+  const auto& browser = world->GetEspm().GetBrowser();
+  const auto quest = browser.LookupById(questId);
+  const auto record = browser.LookupById(sceneId);
+  if (!quest.rec || quest.rec->IsDeleted() || quest.rec->GetType() != "QUST" ||
+      !record.rec || record.rec->IsDeleted() ||
+      record.rec->GetType() != "SCEN")
+    throw std::invalid_argument(
+      "Scene planning requires a live quest and scene");
+  const auto scene = espm::SceneActionData::Read(browser, sceneId);
+  if (scene.questId != questId)
+    throw StartupBlocked{ "scene.quest-owner",
+                          "Scene belongs to a different quest" };
+  if (QuestJournal::Get(owner, questId).at("running") != true)
+    throw StartupBlocked{ "scene.quest-not-running",
+                          "The owning quest is not running" };
+  try {
+    QuestJournal::RequireAdapter(owner, questId);
+  } catch (const std::runtime_error& error) {
+    throw StartupBlocked{ "scene.quest-adapter", error.what() };
+  }
+  if (scene.unknownFields || (scene.flags & ~uint32_t{ 7 }))
+    throw StartupBlocked{ "scene.fields",
+                          "Unsupported scene metadata or flags" };
+  if (scene.hasScripts || scene.conditionCount)
+    throw StartupBlocked{ "scene.conditions-or-scripts",
+                          "Scene has scripts or conditions" };
+  if (scene.duplicateActionIndices)
+    throw StartupBlocked{ "scene.action-index",
+                          "Scene action indices are not unique" };
+  if (directed) {
+    CheckScenePhaseConditions(scene);
+    return DirectedScenePlan(*world, scene,
+                             ResolveSceneActors(owner, questId, quest, scene));
+  }
+  if (scene.actions.empty())
+    throw StartupBlocked{ "scene.phase-layout", "Scene has no actions" };
+  // The action table may be grouped by actor. SNAM and ENAM determine when
+  // each action runs; INAM remains its identity for the network cursor.
+  std::vector<const espm::SceneActionData::Action*> byPhase(scene.phases.size());
+  for (const auto& action : scene.actions) {
+    if (action.startPhase != action.endPhase ||
+        action.startPhase >= byPhase.size() || byPhase[action.startPhase])
+      throw StartupBlocked{ "scene.phase-layout",
+                            "Scene needs simultaneous or multi-phase actions" };
+    byPhase[action.startPhase] = &action;
+  }
+  CheckScenePhaseConditions(scene);
+  const auto speakers = ResolveSceneActors(owner, questId, quest, scene);
 
   Json lines = Json::array();
   for (const auto* slot : byPhase) {
@@ -1119,20 +1249,33 @@ Json BuildSceneDialoguePlan(MpActor& owner, uint32_t questId, uint32_t sceneId)
            { "questId", questId },
            { "lines", std::move(lines) } };
 }
-}
-
-Json QuestScriptRuntime::GetCampaignSceneDialoguePlan(MpActor& owner,
-                                                      uint32_t questId,
-                                                      uint32_t sceneId)
+Json ScenePlanResult(MpActor& owner, uint32_t questId, uint32_t sceneId,
+                     bool directed)
 {
   try {
-    return { { "scenePlan", BuildSceneDialoguePlan(owner, questId, sceneId) },
+    return { { "scenePlan",
+               BuildSceneDialoguePlan(owner, questId, sceneId, directed) },
              { "blocker", nullptr } };
   } catch (const StartupBlocked& block) {
     return { { "scenePlan", nullptr },
              { "blocker",
                { { "code", block.code }, { "detail", block.detail } } } };
   }
+}
+}
+
+Json QuestScriptRuntime::GetCampaignSceneDialoguePlan(MpActor& owner,
+                                                      uint32_t questId,
+                                                      uint32_t sceneId)
+{
+  return ScenePlanResult(owner, questId, sceneId, false);
+}
+
+Json QuestScriptRuntime::GetCampaignSceneDialoguePlanV2(MpActor& owner,
+                                                        uint32_t questId,
+                                                        uint32_t sceneId)
+{
+  return ScenePlanResult(owner, questId, sceneId, true);
 }
 
 std::optional<uint32_t> QuestScriptRuntime::ActorDialogue::UniqueActorOriginal(

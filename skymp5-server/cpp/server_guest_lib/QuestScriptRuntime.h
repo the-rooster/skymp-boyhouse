@@ -78,6 +78,9 @@ public:
   static nlohmann::json GetCampaignSceneDialoguePlan(MpActor& owner,
                                                      uint32_t questId,
                                                      uint32_t sceneId);
+  static nlohmann::json GetCampaignSceneDialoguePlanV2(MpActor& owner,
+                                                       uint32_t questId,
+                                                       uint32_t sceneId);
   static nlohmann::json ProbeStartup(
     MpActor& actor, uint32_t questId, uint32_t startScene,
     const std::vector<PexScript::Lazy>& scripts,

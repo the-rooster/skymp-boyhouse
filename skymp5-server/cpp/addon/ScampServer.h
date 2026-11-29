@@ -61,6 +61,7 @@ public:
   Napi::Value GetPacketEpoch(const Napi::CallbackInfo& info);
   Napi::Value ResumeCampaignActor(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignSceneDialoguePlan(const Napi::CallbackInfo& info);
+  Napi::Value GetCampaignSceneDialoguePlanV2(const Napi::CallbackInfo& info);
   Napi::Value ProbeQuestStartup(const Napi::CallbackInfo& info);
   Napi::Value ProbeActorDialogueSelection(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignResume(const Napi::CallbackInfo& info);
@@ -118,6 +119,8 @@ public:
     float* outStaminaPercentageBeforeDeath = nullptr) const;
 
 private:
+  Napi::Value ReadSceneDialoguePlan(const Napi::CallbackInfo& info,
+                                    bool directed);
   std::shared_ptr<PartOne> partOne;
   std::shared_ptr<CampaignVisibilityBarrier> campaignVisibilityBarrier;
   std::shared_ptr<Networking::IServer> server;

@@ -42,6 +42,22 @@ export interface CampaignSceneDialoguePlan {
   }[];
 }
 
+export interface CampaignSceneDialoguePlanV2 extends CampaignSceneDialoguePlan {
+  version: 2;
+  lines: (CampaignSceneDialoguePlan["lines"][number] & {
+    looks: {
+      index: number;
+      actorAliasId: number;
+      actorFormId: number;
+      actorCopyId: number;
+      targetAliasId: number;
+      targetFormId: number;
+      targetCopyId: number;
+      faceTarget: boolean;
+    }[];
+  })[];
+}
+
 export interface WorldBaseline {
   schemaVersion: 1;
   actor: number;
@@ -92,6 +108,9 @@ export interface ScampServer {
     area: CampaignResumeArea): CampaignResumeState | null;
   getCampaignSceneDialoguePlan(ownerId: number, questId: number, sceneId: number):
     | { scenePlan: CampaignSceneDialoguePlan; blocker: null }
+    | { scenePlan: null; blocker: { code: string; detail: string } };
+  getCampaignSceneDialoguePlanV2(ownerId: number, questId: number, sceneId: number):
+    | { scenePlan: CampaignSceneDialoguePlanV2; blocker: null }
     | { scenePlan: null; blocker: { code: string; detail: string } };
   getCampaignResume(userId: number): CampaignResumeState | null;
   captureCampaignResumeProjection(userId: number, packetEpoch: string): {

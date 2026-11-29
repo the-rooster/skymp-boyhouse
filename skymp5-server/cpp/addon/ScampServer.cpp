@@ -137,6 +137,8 @@ Napi::Object ScampServer::Init(Napi::Env env, Napi::Object exports)
       InstanceMethod("resumeCampaignActor", &ScampServer::ResumeCampaignActor),
       InstanceMethod("getCampaignSceneDialoguePlan",
                      &ScampServer::GetCampaignSceneDialoguePlan),
+      InstanceMethod("getCampaignSceneDialoguePlanV2",
+                     &ScampServer::GetCampaignSceneDialoguePlanV2),
       InstanceMethod("probeQuestStartup", &ScampServer::ProbeQuestStartup),
       InstanceMethod("probeActorDialogueSelection",
                      &ScampServer::ProbeActorDialogueSelection),
@@ -1998,6 +2000,18 @@ Napi::Value ScampServer::ProbeActorDialogueSelection(
 Napi::Value ScampServer::GetCampaignSceneDialoguePlan(
   const Napi::CallbackInfo& info)
 {
+  return ReadSceneDialoguePlan(info, false);
+}
+
+Napi::Value ScampServer::GetCampaignSceneDialoguePlanV2(
+  const Napi::CallbackInfo& info)
+{
+  return ReadSceneDialoguePlan(info, true);
+}
+
+Napi::Value ScampServer::ReadSceneDialoguePlan(const Napi::CallbackInfo& info,
+                                               bool directed)
+{
   try {
     if (info.Length() != 3)
       throw std::invalid_argument(
@@ -2008,8 +2022,11 @@ Napi::Value ScampServer::GetCampaignSceneDialoguePlan(
     if (!owner)
       throw std::invalid_argument(
         "Scene planning requires a loaded campaign owner");
-    const auto plan = QuestScriptRuntime::GetCampaignSceneDialoguePlan(
-      *owner, ProbeFormId(info[1]), ProbeFormId(info[2]));
+    const auto planner = directed
+      ? QuestScriptRuntime::GetCampaignSceneDialoguePlanV2
+      : QuestScriptRuntime::GetCampaignSceneDialoguePlan;
+    const auto plan =
+      planner(*owner, ProbeFormId(info[1]), ProbeFormId(info[2]));
     return NapiHelper::ParseJson(info.Env(), plan.dump());
   } catch (const std::exception& e) {
     throw Napi::Error::New(info.Env(), e.what());

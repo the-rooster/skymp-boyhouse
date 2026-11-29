@@ -4182,6 +4182,115 @@ TEST_CASE(
   REQUIRE(absent.at("blocker").at("code") == "scene.speaker-copy");
 }
 
+TEST_CASE("Directed scene plans bind authored phase looks to private actors",
+          "[Quest][CampaignSceneDialogueV2][espm]")
+{
+  struct Role
+  {
+    uint32_t alias, base, original;
+  };
+  struct Sample
+  {
+    uint32_t quest, scene;
+    std::vector<Role> roles;
+  };
+  const Sample samples[] = {
+    { 0xe4d75, 0xe4d76, { { 2, 0x19bfe, 0x19e11 }, { 3, 0x19bff, 0x19e12 } } },
+    { 0x17289, 0x1728a, { { 2, 0x13395, 0x198f1 }, { 3, 0x133a2, 0x198f2 } } },
+    { 0x26017,
+      0x26245,
+      { { 6, 0x1339f, 0x19903 },
+        { 7, 0x133b2, 0x19904 },
+        { 9, 0x13397, 0x19905 } } },
+  };
+  const auto n = GENERATE(0, 1, 2);
+  const auto& sample = samples[n];
+  Fixture f;
+  auto& world = f.server.worldState;
+  constexpr uint32_t ownerId = 0xff006200;
+  auto& owner = f.Add(ownerId);
+  owner.SetWorldInstance("campaign:" + std::to_string(ownerId) + ":directed");
+  EnableRuntimeQuest(owner, sample.quest);
+  QuestJournal::Apply(owner, { { "quest", sample.quest }, { "op", "start" } });
+  const auto v2 = [&] {
+    return QuestScriptRuntime::GetCampaignSceneDialoguePlanV2(
+      owner, sample.quest, sample.scene);
+  };
+  REQUIRE(v2().at("blocker").at("code") == "scene.speaker-binding");
+  const auto questKey =
+    FormDesc::FromFormId(sample.quest, world.espmFiles).ToString();
+  QuestJournal::Atomic(owner, [&] {
+    QuestVmState state(QuestJournal::ScriptState(owner), {}, {});
+    for (const auto& role : sample.roles)
+      state.SetAliasBinding(
+        questKey + "/alias:" + std::to_string(role.alias),
+        FormDesc::FromFormId(role.original, world.espmFiles).ToString());
+    QuestJournal::SetScriptState(owner, state.Save());
+  });
+  for (const auto& role : sample.roles) {
+    world.AddForm(std::make_unique<MpActor>(
+                    LocationalData{ {}, {}, owner.GetCellOrWorld() },
+                    FormCallbacks::DoNothing(), role.base),
+                  ownerId + role.alias);
+    auto& copy = world.GetFormAt<MpActor>(ownerId + role.alias);
+    copy.SetWorldInstance(owner.GetWorldInstance());
+    CampaignReferenceBinding::Bind(owner, role.original, copy);
+  }
+  const auto before =
+    owner.GetDynamicFields().GetValueDump(QuestJournal::kProperty);
+  REQUIRE(QuestScriptRuntime::GetCampaignSceneDialoguePlan(owner, sample.quest,
+                                                           sample.scene)
+            .at("scenePlan")
+            .is_null());
+  const auto report = v2();
+  INFO(report.dump());
+  if (n == 2) {
+    // MarkarthKeepScene03 has two voices in phase 5.
+    REQUIRE(report.at("blocker").at("code") == "scene.concurrent-dialogue");
+    REQUIRE(report.at("scenePlan").is_null());
+  } else {
+    REQUIRE(report.at("blocker").is_null());
+    const auto& result = report.at("scenePlan");
+    REQUIRE(result.at("version") == 2);
+    const auto& lines = result.at("lines");
+    const bool face = n == 1;
+    REQUIRE(lines.size() == (face ? 3 : 4));
+    const auto& first = lines.at(0);
+    REQUIRE(first.at("phase") == 0);
+    REQUIRE(first.at("index") == (face ? 2 : 1));
+    REQUIRE(first.at("speakerCopyId") == ownerId + 3);
+    REQUIRE(first.at("topicId") == (face ? 0x17259 : 0xe4d3a));
+    const auto& looks = first.at("looks");
+    REQUIRE(looks.size() == 2);
+    for (size_t i = 0; i < looks.size(); ++i) {
+      const auto& source = sample.roles[1 - i];
+      const auto& target = sample.roles[i];
+      const nlohmann::json expected = {
+        { "index", i ? (face ? 6 : 3) : (face ? 2 : 1) },
+        { "actorAliasId", source.alias },
+        { "actorFormId", source.original },
+        { "actorCopyId", ownerId + source.alias },
+        { "targetAliasId", target.alias },
+        { "targetFormId", target.original },
+        { "targetCopyId", ownerId + target.alias },
+        { "faceTarget", face }
+      };
+      REQUIRE(looks.at(i) == expected);
+    }
+    for (size_t i = 1; i < lines.size(); ++i) {
+      REQUIRE(lines.at(i).at("phase") == i);
+      REQUIRE(lines.at(i).at("looks").empty());
+    }
+    // A party change can't silently redirect a silent listener to a shared
+    // actor.
+    world.GetFormAt<MpActor>(ownerId + 2).SetWorldInstance("");
+    REQUIRE(v2().at("blocker").at("code") == "scene.speaker-copy");
+    REQUIRE_FALSE(world.LookupFormByIdNoLoad(sample.roles[0].original));
+  }
+  REQUIRE(owner.GetDynamicFields().GetValueDump(QuestJournal::kProperty) ==
+          before);
+}
+
 TEST_CASE("Startup fragments report only declared operations on their actual "
           "engine receiver",
           "[Quest][QuestStartupProbe][espm]")
