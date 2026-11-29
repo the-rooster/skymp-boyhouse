@@ -36,3 +36,12 @@ node misc/boyhouse/scene-replay-smoke.cjs --fixtures build/scene-replay-fixtures
   --out build/scene-replay-report.json "${replay_timing[@]}"
 node misc/boyhouse/scene-network-replay.cjs --fixtures build/scene-replay-fixtures.json \
   --plans build/scene-replay-report.json --out build/scene-network-report.json
+
+if [[ -n "${BOYHOUSE_DIALOGUE_TIMINGS:-}" ]]; then
+  bash misc/boyhouse/scene-replay-fixtures.sh /game-data --directed > build/scene-directed-fixtures.json
+  node misc/boyhouse/scene-replay-smoke.cjs --directed --fixtures build/scene-directed-fixtures.json \
+    --timing-index "$BOYHOUSE_DIALOGUE_TIMINGS" --out build/scene-directed-plans.json
+  node misc/boyhouse/scene-network-replay.cjs --directed --fixtures build/scene-directed-fixtures.json \
+    --plans build/scene-directed-plans.json --timing-index "$BOYHOUSE_DIALOGUE_TIMINGS" \
+    --out build/scene-directed-network.json
+fi

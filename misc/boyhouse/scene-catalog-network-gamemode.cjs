@@ -2,12 +2,13 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { verifyDirectedPlan } = require("./scene-replay-directed.cjs");
 const { sceneCellKey } = require("./scene-replay-location.cjs");
 
 const cueType = "boyhouse.sceneDialogue";
 const journal = "private.boyhouse.questJournal";
 const framed = player => player.bot.pollCustomPackets(player.replica.packetEpoch)
-  .map(dump => JSON.parse(dump)).filter(packet => packet.customPacketType === cueType);
+  .map(dump => JSON.parse(dump)).filter(packet => packet.customPacketType === cueType || packet.customPacketType === "boyhouse.scenePhase");
 
 module.exports = async ({ server, sleep, login, acknowledge, command, finishCreation, scope }) => {
   const file = process.env.BOYHOUSE_SCENE_GROUP;
@@ -15,6 +16,8 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
   const group = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.ok(group.scenes?.length && Number.isInteger(group.worldOrCellId));
   assert.ok(group.center?.length === 3 && group.center.every(Number.isFinite));
+  const timing = group.directed ? JSON.parse(fs.readFileSync(process.env.BOYHOUSE_DIALOGUE_TIMINGS, "utf8")) : undefined;
+  if (timing) assert.equal(timing.language, "en");
   const roles = group.scenes.flatMap(row => row.actors);
   assert.ok(roles.length && roles.every(role => role.worldOrCellId === group.worldOrCellId));
   assert.ok(roles.every(role => sceneCellKey(role) === group.cellKey),
@@ -25,7 +28,7 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
   const originals = [...new Set(roles.map(role => role.originalId))];
   const players = [];
   for (const [i, name] of ["scene-owner", "scene-guest", "other-owner"].entries()) {
-    const player = await login(5100 + i, name);
+    const player = await login(5100 + i, name, group.directed ? 2 : undefined);
     await acknowledge(player);
     await finishCreation(player);
     assert.equal(server.getActorCellOrWorld(player.actor), group.worldOrCellId,
@@ -94,7 +97,7 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
   for (const player of players) assert.deepEqual(framed(player), []);
   const epochs = players.map(p => p.replica.packetEpoch);
   const scenes = [];
-  let cues = 0;
+  let cues = 0, stops = 0, looks = 0, previousRunId = 0;
   for (const row of group.scenes) {
     assert.ok(row.lines.length);
     const key = server.getDescFromId(row.questId);
@@ -110,30 +113,66 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
       for (const role of row.actors)
         ledger.vm.aliases[key + "/alias:" + role.aliasId] = server.getDescFromId(role.originalId);
       server.set(host.actor, journal, ledger);
-      run = server.beginCampaignSceneDialogue(host.actor, row.questId, row.sceneId);
-      const expected = [...row.lines].sort((a, b) => a.phase - b.phase).map(line => {
-        const role = row.actors.find(r => r.aliasId === line.aliasId);
-        assert.ok(role && line.type === 0 && line.phase === line.endPhase);
-        assert.equal(run.nextActionIndex, line.index);
+      let expected;
+      if (group.directed) {
+        const planned = server.getCampaignSceneDialoguePlanV2(host.actor, row.questId, row.sceneId);
+        assert.equal(planned.blocker, null);
+        const phases = verifyDirectedPlan(server, host.actor, row, shared, planned.scenePlan);
+        expected = phases.map(line => {
+          const slotMs = timing.topics[server.getDescFromId(line.topicId)];
+          assert.ok(Number.isSafeInteger(slotMs) && slotMs >= 1 && slotMs <= 0x7fffffff);
+          return { op: "phase", phaseIndex: line.phase, actionIndex: line.index, topicId: line.topicId,
+            speaker: line.speakerCopyId, slotMs, looks: line.looks.map(look => {
+              assert.equal(look.faceTarget, false);
+              return {actor:look.actorCopyId, target:look.targetCopyId, faceTarget:false};
+            }) };
+        });
+        run = server.beginCampaignScenePhases(host.actor, row.questId, row.sceneId);
+      } else {
+        expected = [...row.lines].sort((a, b) => a.phase - b.phase).map(line => {
+          const role = row.actors.find(r => r.aliasId === line.aliasId);
+          assert.ok(role && line.type === 0 && line.phase === line.endPhase);
+          return { actionIndex: line.index, speaker: shared.get(role.originalId).copy, topicId: line.topicId };
+        });
+        run = server.beginCampaignSceneDialogue(host.actor, row.questId, row.sceneId);
+      }
+
+      for (const line of expected) {
+        assert.equal(run.nextActionIndex, line.actionIndex);
         assert.equal(run.nextTopicId, line.topicId);
-        assert.equal(run.advance(line.index), 2);
-        return { actionIndex: line.index, speaker: shared.get(role.originalId).copy, topicId: line.topicId };
-      });
+        assert.equal(run.advance(line.actionIndex, line.slotMs), 2);
+      }
       assert.equal(run.nextActionIndex, null);
+      if (group.directed) run.cancel();
+      const count = expected.length + (group.directed ? 1 : 0);
       const received = [[], []];
-      for (let poll = 0; poll < 200 && received.some(list => list.length < expected.length); ++poll) {
+      for (let poll = 0; poll < 200 && received.some(list => list.length < count); ++poll) {
         await sleep(25);
         for (const [i, player] of [host, guest].entries()) received[i].push(...framed(player));
-        assert.deepEqual(framed(outsider), [], "Scene line leaked into the other campaign");
+        assert.deepEqual(framed(outsider), [], "Scene packet leaked into the other campaign");
+      }
+      const runId = received[0][0]?.runId;
+      if (group.directed) {
+        assert.ok(Number.isSafeInteger(runId) && runId > previousRunId, "Scene run ID was reused");
+        previousRunId = runId;
       }
       for (const [i, observed] of received.entries()) {
-        assert.equal(observed.length, expected.length, `Missing or extra cues for scene ${row.sceneId}`);
-        for (const [j, cue] of observed.entries())
-          assert.deepEqual(cue, { customPacketType: cueType, protocolVersion: 1, packetEpoch: epochs[i],
-            sceneId: row.sceneId, sequence: cues + j + 1, ...expected[j] });
+        const prefix = group.directed
+          ? {customPacketType:"boyhouse.scenePhase", protocolVersion:2, runId}
+          : {customPacketType:cueType, protocolVersion:1};
+        const envelope = { ...prefix, packetEpoch:epochs[i], sceneId:row.sceneId };
+        const packets = expected.map((line, j) => ({ ...envelope, sequence:cues + stops + j + 1, ...line }));
+        if (group.directed) packets.push({ ...envelope, sequence:cues + stops + count, op:"stop" });
+        assert.deepEqual(observed, packets, `Unexpected packets for scene ${row.sceneId} on listener ${i}`);
       }
       cues += expected.length;
-      scenes.push({ sceneId: row.sceneId, questId: row.questId, lines: expected.length });
+      const scene = {sceneId:row.sceneId, questId:row.questId, lines:expected.length};
+      if (group.directed) {
+        ++stops;
+        scene.looks = expected.reduce((sum, line) => sum + line.looks.length, 0);
+        looks += scene.looks;
+      }
+      scenes.push(scene);
     } finally {
       run?.cancel();
       server.set(host.actor, "questCommand", { quest: row.questId, op: "stop" });
@@ -142,9 +181,11 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
   server.set(host.actor, "private.boyhouse.questAdapters", []);
   await sleep(100);
   for (const [i, player] of players.entries()) {
+    assert.equal(server.getUserActor(player.user), player.actor);
     assert.equal(server.getPacketEpoch(player.user), epochs[i]);
+    assert.equal(server.getGameplayBlocked(player.user), false);
     assert.deepEqual(framed(player), [], "Unexpected trailing scene cues");
   }
   fs.writeSync(1, JSON.stringify({ kind: "scene-network-group", scenes, hostCues: cues,
-    guestCues: cues, outsideCues: 0 }) + "\n");
+    guestCues: cues, outsideCues: 0, ...(group.directed ? {hostStops:stops, guestStops:stops, hostLooks:looks, guestLooks:looks} : {}) }) + "\n");
 };

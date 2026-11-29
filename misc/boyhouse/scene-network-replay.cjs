@@ -22,33 +22,62 @@ const baselineScenes = [
   0x4025201, 0x4025203, 0x4025205, 0x402520b,
 ];
 
-const { values } = parseArgs({ options:{ fixtures:{type:"string"}, plans:{type:"string"}, out:{type:"string"} } });
+const baselineHeadtracking = [
+  0x5a10a, 0x3dad0, 0x5fb29, 0x63eed, 0x63ef1, 0x649a3, 0xe4d76, 0x4019932,
+  0x4019936, 0x401993a, 0x401993c, 0x401993e, 0x4019940, 0x4019942, 0x4019950,
+  0x40214d3, 0x40214d5, 0x40214db, 0x402b995, 0x402b996,
+];
+
+const baselineMissingTiming = [0xa9576, 0x4019928, 0x401992c, 0x401992e, 0x4019930, 0x4019934, 0x401bd45, 0x402b998];
+const baselineEnglishTiming = "f4435a262b43b0d49a901cf75fddcff86ed7ab6533f99cb3ad41d4370904169e";
+
+const { values } = parseArgs({ options:{ fixtures:{type:"string"}, plans:{type:"string"}, out:{type:"string"},
+  directed:{type:"boolean", default:false}, "timing-index":{type:"string"} } });
 assert.ok(values.fixtures && values.plans && values.out, "Expected --fixtures FILE --plans FILE --out FILE");
 const fixturesBytes = fs.readFileSync(values.fixtures);
 const fixtures = JSON.parse(fixturesBytes);
 const plans = JSON.parse(fs.readFileSync(values.plans, "utf8"));
-assert.equal(plans.kind, "seeded-running-journal-scene-replay");
+const directed = values.directed;
+const timingFile = values["timing-index"] && path.resolve(values["timing-index"]);
+if (directed) {
+  assert.ok(timingFile, "Directed network replay requires --timing-index FILE");
+  assert.equal(plans.timingIndexSha256, createHash("sha256").update(fs.readFileSync(timingFile)).digest("hex"));
+}
+assert.equal(fixtures.schemaVersion, directed ? 2 : 1);
+assert.equal(plans.kind, directed ? "seeded-running-journal-directed-scene-plan" : "seeded-running-journal-scene-replay");
 assert.equal(plans.fixturesSha256, createHash("sha256").update(fixturesBytes).digest("hex"));
 const binary = fs.readFileSync(path.resolve(__dirname, "../../build/dist/server/scam_native.node"));
 assert.equal(plans.addonSha256, createHash("sha256").update(binary).digest("hex"));
 const originals = new Map(fixtures.scenes.map(row => [row.sceneId, row]));
 const groups = new Map();
 let crossCellScenes = 0;
+const missingTiming = [];
 for (const result of plans.rows.filter(r => r.status === "plan-verified")) {
+  if (directed && result.directionMode !== "headtrack-only") continue;
   const row = originals.get(result.sceneId);
   assert.equal(result.questId, row.questId);
-  assert.equal(result.lines, row.lines.length);
+  const voiceCount = directed ? row.lines.filter(action => action.topicId > 0).length : row.lines.length;
+  assert.equal(result.lines, voiceCount);
   const first = row.actors[0];
   const key = sceneCellKey(first);
   if (row.actors.some(r => sceneCellKey(r) !== key)) {
     ++crossCellScenes;
     continue;
   }
+  if (directed && !result.completeTiming) {
+    missingTiming.push(row.sceneId);
+    continue;
+  }
   assert.ok(Array.isArray(first.pos) && first.pos.length === 3 && first.pos.every(Number.isFinite));
   if (!groups.has(key)) groups.set(key, {
-    cellKey:key, cellId:first.cellId, worldOrCellId:first.worldOrCellId, center:first.pos, scenes:[],
+    cellKey:key, cellId:first.cellId, worldOrCellId:first.worldOrCellId, center:first.pos, scenes:[], directed,
   });
-  groups.get(key).scenes.push(row);
+  const looks = directed ? row.lines.filter(action => action.headtrackAliasId >= 0).length : 0;
+  if (directed) {
+    assert.ok(looks > 0 && row.lines.every(action => action.flags === 0));
+    assert.equal(result.looks, looks);
+  }
+  groups.get(key).scenes.push({ ...row, voiceCount, looks });
 }
 assert.ok(groups.size, "No verified scenes have all original speakers in one cell");
 
@@ -60,7 +89,7 @@ try {
     const filename = path.join(temp, group.cellKey.replace(/:/g, "_") + ".json");
     fs.writeFileSync(filename, JSON.stringify(group));
     const run = spawnSync(process.execPath, [path.join(__dirname, "protocol-smoke.cjs"), "--projection", "--dialogue"], {
-      encoding:"utf8", timeout:130000, env:{ ...process.env, BOYHOUSE_SCENE_GROUP:filename, BOYHOUSE_DIALOGUE_TIMINGS:"" },
+      encoding:"utf8", timeout:130000, env:{ ...process.env, BOYHOUSE_SCENE_GROUP:filename, BOYHOUSE_DIALOGUE_TIMINGS:directed ? timingFile : "" },
     });
     if (run.error || run.status !== 0) {
       const detail = run.error?.message ?? (run.stdout + run.stderr);
@@ -71,19 +100,29 @@ try {
     const line = run.stdout.split(/\r?\n/).find(s => s.startsWith('{"kind":"scene-network-group"'));
     assert.ok(line, "Missing network receipt for cell " + group.cellId);
     const packet = JSON.parse(line);
-    const expected = group.scenes.map(row => ({sceneId:row.sceneId, questId:row.questId, lines:row.lines.length}));
+    const expected = group.scenes.map(row => ({sceneId:row.sceneId, questId:row.questId, lines:row.voiceCount,
+      ...(directed ? {looks:row.looks} : {})}));
     assert.deepEqual(packet.scenes, expected);
     const cues = expected.reduce((n, row) => n + row.lines, 0);
     assert.equal(packet.hostCues, cues);
     assert.equal(packet.guestCues, cues);
     assert.equal(packet.outsideCues, 0);
+    if (directed) {
+      assert.equal(packet.hostStops, expected.length);
+      assert.equal(packet.guestStops, expected.length);
+      assert.equal(packet.hostLooks, expected.reduce((n, row) => n + row.looks, 0));
+      assert.equal(packet.guestLooks, packet.hostLooks);
+    }
     receipts.push({cellKey:group.cellKey, cellId:group.cellId, ...packet});
     console.log(JSON.stringify({cell:group.cellId, scenes:expected.length, cues}));
   }
   const total = (key) => receipts.reduce((n, row) => n + row[key], 0);
   const summary = { originalCells:groups.size, completedCells:receipts.length, scenes:receipts.reduce((n, row) => n + row.scenes.length, 0),
-    hostCues:total("hostCues"), guestCues:total("guestCues"), outsideCues:total("outsideCues"), crossCellScenes };
-  const report = { kind:"scene-network-replay", schemaVersion:1, fixturesSha256:plans.fixturesSha256,
+    hostCues:total("hostCues"), guestCues:total("guestCues"), outsideCues:total("outsideCues"), crossCellScenes,
+    ...(directed ? { hostLooks:total("hostLooks"), guestLooks:total("guestLooks"),
+      hostStops:total("hostStops"), guestStops:total("guestStops"), missingTiming } : {}) };
+  const report = { kind:directed ? "scene-phase-network-replay" : "scene-network-replay", schemaVersion:directed ? 2 : 1,
+    ...(directed ? {timingIndexSha256:plans.timingIndexSha256} : {}), fixturesSha256:plans.fixturesSha256,
     addonSha256:plans.addonSha256, summary, groups:receipts, failures };
   fs.writeFileSync(values.out, JSON.stringify(report, null, 2) + "\n");
   console.log(JSON.stringify(summary));
@@ -93,8 +132,15 @@ try {
       master.sha256 === baselineMasters[i].sha256);
   if (knownMasters) {
     const passed = new Set(receipts.flatMap(group => group.scenes.map(scene => scene.sceneId)));
-    for (const sceneId of baselineScenes)
-      assert.ok(passed.has(sceneId), "Lost original scene network coverage for 0x" + sceneId.toString(16));
+    const required = directed ? [...baselineHeadtracking, ...baselineMissingTiming] : baselineScenes;
+    for (const sceneId of required) {
+      // Other verified English indexes can cover a different subset. A planner
+      // regression must still be visible even when its topic timings are absent.
+      const mayLackTiming = directed && (plans.timingIndexSha256 !== baselineEnglishTiming ||
+        baselineMissingTiming.includes(sceneId));
+      assert.ok(passed.has(sceneId) || (mayLackTiming && missingTiming.includes(sceneId)),
+        "Lost original scene network coverage for 0x" + sceneId.toString(16));
+    }
   }
 } finally {
   fs.rmSync(temp, {recursive:true, force:true});
