@@ -18,6 +18,14 @@ The phase planner now orders actions by their authored start and end phases. Amo
 
 Castle Dour now resolves the editor location and its keywords during private script startup. Private actors in Solstheim can resolve a linked passive marker outside their entry radius at its original position. Each campaign gets its own marker, and re-entry preserves saved state.
 
+## Head turns during party dialogue
+
+In Dead Man's Drink, a trusted conversation between Valga and Narri selected the original quest (Skyrim 0x02B9BE) and scene (0x05A10A). Its two timed phases each name an NPC who should look toward another NPC. The host and invited guest received both phases and the end of the scene after 9.36 seconds. A player in another version of the inn and a party member with an older client received zero scene packets. This test checked server packets and the saved scene handoff. Rendered animation and the final audible response still require two game clients.
+
+Across all five masters the native planner constructed 476 original scene plans from saved quest roles, containing 1,929 spoken topics and 1,389 look directives. Of those plans, 122 require voice alone, 89 require headtracking and 265 also require a body turn. Of the 89 headtracking scenes, 61 have speakers in different original cells and eight lack a complete set of measured English timings. In all 20 remaining scenes across 12 locations, the host and guest each received 78 phase packets, 103 look directives and 20 stops. The outsider received zero packets. The broader test advanced each phase explicitly. Separate real-time tests in Sarethi Farm and Dead Man's Drink waited for the original English timing slots.
+
+Five Dragonborn interiors required a passive marker outside the cell while loading their private NPCs. For the supported marker query the server reads the owning campaign's saved visibility. This keeps the marker at its original location and preserves the other campaign's state.
+
 ## Timed private dialogue
 
 Two headless clients received the six authored topics of `DialogueWhiterunBanneredMareScene1` in order, on their projected Hulda and Mikael copies. Delivery started about 0.03 seconds into the test and the final audio slot ended at 35.45 seconds. With 32 concurrent connections, both party members received all six cues. The player in a separate instance of the inn and the 29 players in shared space received zero. A pending visitor and a kicked visitor also received zero cues in their respective checks.
