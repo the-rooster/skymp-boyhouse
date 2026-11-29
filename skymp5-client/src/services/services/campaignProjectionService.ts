@@ -30,15 +30,61 @@ function isSceneDialogueCue(packet: unknown): packet is SceneDialogueCue {
         (cue.slotMs === undefined || integer(cue.slotMs, 1, Number.MAX_SAFE_INTEGER));
 }
 
+interface ScenePhaseEnvelope {
+    customPacketType: 'boyhouse.scenePhase';
+    protocolVersion: 2;
+    packetEpoch: string;
+    sequence: number;
+    sceneId: number;
+    runId: number;
+}
+export interface ScenePhaseCue extends ScenePhaseEnvelope {
+    op: 'phase';
+    phaseIndex: number;
+    actionIndex: number;
+    topicId: number;
+    speaker: number;
+    slotMs: number;
+    looks: { actor: number; target: number; faceTarget: false }[];
+}
+type ScenePhaseStop = ScenePhaseEnvelope & { op: 'stop' };
+
+function isScenePhase(packet: unknown): packet is ScenePhaseCue | ScenePhaseStop {
+    if (!packet || typeof packet !== 'object') return false;
+    const cue = packet as Partial<Omit<ScenePhaseCue, 'op'>> & { op?: unknown };
+    const uint = (n: unknown, min: number, max: number) =>
+        typeof n === 'number' && Number.isSafeInteger(n) && n >= min && n <= max;
+    const copy = (n: unknown) => uint(n, 0xff000000, 0xffffffff);
+    if (cue.customPacketType !== 'boyhouse.scenePhase' || cue.protocolVersion !== 2 ||
+        typeof cue.packetEpoch !== 'string' || !/^[a-f0-9]{32}$/.test(cue.packetEpoch) ||
+        !uint(cue.sequence, 1, Number.MAX_SAFE_INTEGER) || !uint(cue.runId, 1, Number.MAX_SAFE_INTEGER) ||
+        !uint(cue.sceneId, 1, 0xfeffffff)) return false;
+    if (cue.op === 'stop') return true;
+    if (cue.op !== 'phase' || !uint(cue.phaseIndex, 0, 0xffffffff) || !uint(cue.actionIndex, 0, 0xffffffff) ||
+        !uint(cue.topicId, 1, 0xfeffffff) || !copy(cue.speaker) || !uint(cue.slotMs, 1, 0x7fffffff) ||
+        !Array.isArray(cue.looks) || cue.looks.length > 64) return false;
+    const sources = new Set<number>();
+    for (const look of cue.looks) {
+        if (!look || !copy(look.actor) || !copy(look.target) || look.actor === look.target ||
+            look.faceTarget !== false || sources.has(look.actor)) return false;
+        sources.add(look.actor);
+    }
+    return true;
+}
+
 export class CampaignProjectionService extends ClientListener {
     readonly coordinator: WorldProjectionCoordinator;
     readonly enabled: boolean;
     private dialogue: { cue: SceneDialogueCue; expires: number }[] = [];
     private lastDialogueSequence = 0;
+    private phase?: { cue: ScenePhaseCue; deadline: number; startBy: number; submitted: boolean };
+    private presented?: ScenePhaseCue;
+    private run?: { id: number; scene: number; index: number; stopped: boolean };
 
     private clearDialogue(): void {
         this.dialogue = [];
         this.lastDialogueSequence = 0;
+        this.phase = undefined; this.presented = undefined; this.run = undefined;
     }
 
     constructor(private sp: Sp, private controller: CombinedController, engine: NativeWorldProjectionService) {
@@ -78,12 +124,18 @@ export class CampaignProjectionService extends ClientListener {
         controller.emitter.on('customPacketMessage', event => {
             let packet: unknown;
             try { packet = JSON.parse(event.message.contentJsonDump); } catch { return; }
-            if (isSceneDialogueCue(packet)) {
+            if (isSceneDialogueCue(packet) || isScenePhase(packet)) {
                 const phase = this.coordinator.status.phase;
                 if ((phase === 'releasing' || phase === 'ready') &&
                     packet.packetEpoch === this.coordinator.replica.packetEpoch &&
                     packet.sequence > this.lastDialogueSequence) {
                     this.lastDialogueSequence = packet.sequence;
+                    if (packet.protocolVersion === 2) {
+                        this.acceptPhase(packet);
+                        return;
+                    }
+                    this.phase = undefined;
+                    if (this.run) this.run.stopped = true;
                     // A new timed slot ends the previous one, even if its NPC never loaded.
                     if (packet.slotMs !== undefined)
                         this.dialogue = this.dialogue.filter(line => line.cue.slotMs === undefined);
@@ -104,11 +156,60 @@ export class CampaignProjectionService extends ClientListener {
             this.coordinator.advance(true);
             if (before !== 'ready' && this.coordinator.status.phase === 'ready')
                 controller.emitter.emit('campaignProjectionReady');
-            if (this.coordinator.status.phase === 'ready') this.presentDialogue(engine);
+            if (this.coordinator.status.phase === 'ready') {
+                this.presentPhase(engine);
+                this.presentDialogue(engine);
+            }
         });
         controller.once('tick', () => {
             if (network().isConnected()) { network().close(); network().reconnect(); }
         });
+    }
+
+    private acceptPhase(packet: ScenePhaseCue | ScenePhaseStop): void {
+        if (packet.op === 'stop') {
+            if (this.run && packet.runId < this.run.id) return;
+        if (this.run?.id === packet.runId && this.run.scene === packet.sceneId) {
+                this.run.stopped = true;
+                this.phase = undefined;
+            }
+            return;
+        }
+        if (this.run && packet.runId < this.run.id) return;
+        if (this.run?.id === packet.runId &&
+            (this.run.scene !== packet.sceneId || this.run.stopped || packet.phaseIndex <= this.run.index)) return;
+        this.run = { id: packet.runId, scene: packet.sceneId, index: packet.phaseIndex, stopped: false };
+        this.dialogue = [];
+        const now = Date.now();
+        this.phase = { cue: packet, deadline: now + packet.slotMs, startBy: now + Math.min(5000, packet.slotMs), submitted: false };
+    }
+
+    private presentPhase(engine: NativeWorldProjectionService): void {
+        const pending = this.phase;
+        const now = Date.now();
+        if (this.presented && (this.presented !== pending?.cue || now >= pending.deadline)) {
+            engine.clearSceneLooks();
+            this.presented = undefined;
+        }
+        if (!pending) return;
+        try {
+            if (now >= pending.deadline || (!pending.submitted && now >= pending.startBy)) this.phase = undefined;
+            else if (!pending.submitted) {
+                const result = engine.presentScenePhase(pending.cue);
+                if (result === 'submitted') {
+                    this.presented = pending.cue;
+                    pending.submitted = true;
+                } else if (result === 'ineligible') this.phase = undefined;
+            } else if (!engine.sceneActorsCurrent()) {
+                engine.clearSceneLooks();
+                this.presented = undefined;
+                this.phase = undefined;
+            }
+        } catch (error) {
+            engine.clearSceneLooks();
+            this.presented = undefined; this.phase = undefined;
+            logError(this, 'Presenting campaign scene phase failed', error);
+        }
     }
 
     private presentDialogue(engine: NativeWorldProjectionService): void {

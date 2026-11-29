@@ -362,6 +362,13 @@ function engineFixture(options = {}) {
       isActivationBlocked() { valid(); return state.blocked; }, blockActivation(value) { valid(); state.blocked = value; },
       isInDialogueWithPlayer: () => false, getDialogueTarget: () => null, actor: state.actor, kind: state.kind,
       isDead() { valid(); return !!state.dead; }, is3DLoaded() { valid(); return !!state.loaded; },
+      getParentCell() { valid(); return { getFormID: () => state.cell ?? 81 }; },
+      getWorldSpace() { valid(); return state.world ? { getFormID: () => state.world } : null; },
+      getPositionX() { valid(); return state.x || 0; }, getPositionY() { valid(); return state.y || 0; },
+      clearLookAt() { valid(); calls.push(['clear-look', id]); },
+      getCombatTarget() { valid(); return null; },
+      setHeadTracking(on) { valid(); calls.push(['track', id, on]); },
+      setLookAt(other, pathing) { valid(); calls.push(['look', id, other.getFormID(), pathing]); },
       say(topic, speakAs, inHead) { valid(); calls.push(['say', id, topic.getFormID(), speakAs, inHead]); },
       disable: () => job('disable', () => { state.disabled = true; }),
       enable: () => job('enable', () => { state.disabled = false; }),
@@ -573,4 +580,107 @@ test('projection waits for faction settlement and keeps controls until faction c
   assert.equal(f.flags[0], false);
   f.factions.drained = { ready: true }; f.factions.blocksGameplayInput = false; f.update();
   assert.equal(f.engine.drained().ready, true); assert.equal(f.flags[0], true);
+});
+
+const phaseCue = (packetEpoch, sequence, values = {}) => ({
+  customPacketType: 'boyhouse.scenePhase', protocolVersion: 2, op: 'phase', packetEpoch, sequence,
+  runId: 7, sceneId: 0x10023, phaseIndex: 0, actionIndex: 14, topicId: 0x10028,
+  speaker: 0xff001000, slotMs: 8000,
+  looks: [{ actor: 0xff001001, target: 0xff001000, faceTarget: false }], ...values,
+});
+
+test('client advertises headtracking and accepts each authorized phase once across both protocol versions', () => {
+  const f = bindingFixture(), events = [];
+  f.events.emit('tick'); f.connect(); f.release();
+  assert.equal(f.sent.find(p => p.action === 'hello').scenePhaseVersion, 2);
+  const epoch = f.projection.coordinator.replica.packetEpoch;
+  const emit = p => f.emitter.emit('customPacketMessage', { message: { contentJsonDump: JSON.stringify(p) } });
+  let available = false, live = true;
+  f.engine.presentScenePhase = cue => {
+    events.push(['phase', cue.sequence]);
+    return available ? 'submitted' : 'unloaded';
+  };
+  f.engine.clearSceneLooks = () => events.push('clear');
+  f.engine.sceneActorsCurrent = () => live;
+  const update = () => f.events.emit('update');
+  const first = phaseCue(epoch, 2);
+  for (const change of [{ speaker: actor - 0xff000000 }, { slotMs: 0 }, { packetEpoch: 'a'.repeat(32) },
+    { looks: [{ ...first.looks[0], faceTarget: true }] }, { looks: [first.looks[0], first.looks[0]] },
+    { looks: [{ ...first.looks[0], target: first.looks[0].actor }] }]) emit({ ...first, ...change });
+  update(); assert.deepEqual(events, []);
+  emit(first); update(); available = true; update(); emit(first); emit(sceneCue(epoch, 1)); update();
+  assert.deepEqual(events, [['phase', 2], ['phase', 2]]);
+  emit({ ...first, op: 'stop', sequence: 3, runId: 6 }); update();
+  assert.equal(events.length, 2);
+  emit({ ...first, phaseIndex: 1, sequence: 4 }); update();
+  assert.deepEqual(events.slice(-2), ['clear', ['phase', 4]]);
+  live = false; update(); update(); assert.equal(events.at(-1), 'clear'); live = true;
+  emit({ ...first, phaseIndex: 2, sequence: 5 }); update();
+  emit({ ...first, op: 'stop', sequence: 6 }); update();
+  emit({ ...first, phaseIndex: 3, sequence: 7 }); update();
+  assert.deepEqual(events.slice(-2), [['phase', 5], 'clear']);
+  emit({ ...first, runId: 8, sequence: 8, slotMs: 10 }); update(); f.elapse(11); update();
+  assert.deepEqual(events.slice(-2), [['phase', 8], 'clear']);
+  emit({ ...first, runId: 7, phaseIndex: 4, sequence: 9 }); update();
+  assert.equal(events.at(-1), 'clear');
+  emit(sceneCue(epoch, 10)); update(); assert.ok(f.calls.some(c => c[0] === 'say' && c[1] === 10));
+  emit({ ...first, runId: 9, sequence: 11 }); f.replace(); f.release(); update();
+  assert.equal(events.at(-1), 'clear');
+});
+
+test('a new phase before loading ends supersedes all older subjects and slot timeout never plays a late topic', () => {
+  const f = bindingFixture(), calls = [];
+  f.events.emit('tick'); f.connect(); f.release();
+  const epoch = f.projection.coordinator.replica.packetEpoch;
+  const emit = p => f.emitter.emit('customPacketMessage', { message: { contentJsonDump: JSON.stringify(p) } });
+  f.engine.presentScenePhase = cue => { calls.push(cue.sequence); return 'missing'; };
+  f.engine.sceneActorsCurrent = () => true; f.engine.clearSceneLooks = () => {};
+  emit(phaseCue(epoch, 1)); f.events.emit('update'); f.elapse(4500);
+  emit(phaseCue(epoch, 2, {phaseIndex:1})); f.events.emit('update'); f.elapse(5001);
+  f.events.emit('update'); assert.deepEqual(calls, [1, 2]);
+});
+
+test('a voiced phase waits for every exact private copy and releases only its pinned native look', async () => {
+  const f = engineFixture(), epoch = 'a'.repeat(32), cue = phaseCue(epoch, 1);
+  const speaker = 0xff009001, listener = 0xff009002;
+  f.projection.references.push({original: 0x101, copy: 0xff001001, baseId: 124, kind: 'actor', disabled: false, deleted: false});
+  f.forms.set(0x101, {handle:11, base:124, actor:true, disabled:false, blocked:false});
+  f.forms.set(cue.sceneId, {kind:'SCEN'}); f.forms.set(cue.topicId, {kind:'DIAL'});
+  f.view.getProjectedLocalRefrId = original => original === 0x100 ? speaker : original === 0x101 ? listener : 0;
+  f.view.getRemoteRefrId = local => local === speaker ? cue.speaker : local === listener ? cue.looks[0].actor : 0;
+  f.begin(); f.playerReady(); f.viewsReady(); await f.drain(); f.engine.release();
+  for (const [id, handle] of [[speaker,31],[listener,32]]) {
+    f.forms.set(id, {actor:true, loaded:true, handle});
+    f.owned.references.claim(id);
+  }
+  const say = () => f.engine.presentScenePhase(cue);
+  const gestures = () => f.calls.filter(v => Array.isArray(v) && ['track', 'look', 'say', 'clear-look'].includes(v[0]));
+  f.forms.get(listener).loaded = false; assert.equal(say(), 'unloaded'); f.forms.get(listener).loaded = true;
+  f.forms.get(listener).cell = 82; assert.equal(say(), 'ineligible'); f.forms.get(listener).cell = 81;
+  for (const id of [0x14, speaker, listener]) Object.assign(f.forms.get(id), {world:60, x:-1});
+  f.forms.get(listener).x = 1; assert.equal(say(), 'ineligible'); f.forms.get(listener).x = -2;
+  f.forms.get(listener).handle = 33; assert.equal(say(), 'missing'); f.forms.get(listener).handle = 32;
+  assert.deepEqual(gestures(), []);
+  assert.equal(say(), 'submitted'); assert.equal(f.engine.sceneActorsCurrent(), true);
+  assert.deepEqual(gestures(), [['track',listener,true],['look',listener,speaker,false],['say',speaker,cue.topicId,null,false]]);
+  // A later movement packet still records its ordinary target; no movement
+  // update may cancel authored look-at before its scene lease ends.
+  const retained = f.owned.references.state.references.get(listener);
+  const normalTarget = 0xff009003;
+  f.forms.set(normalTarget, {actor:true, loaded:true, handle:34});
+  f.sp.Game.findClosestActor = () => f.sp.Game.getFormEx(normalTarget);
+  const { applyMovementLook } = load('sync/movementApply.ts', {
+    skyrimPlatform: f.sp, '../lib/errors': {}, './movement': {}, '../extensions/objectReferenceEx': {},
+    '../services/spApiInteractor': {},
+  });
+  applyMovementLook(f.sp.Game.getFormEx(listener), [0,0,0], retained);
+  assert.equal(gestures().length, 3);
+  f.engine.clearSceneLooks();
+  assert.deepEqual(gestures().slice(-3), [['clear-look',listener],['track',listener,true],['look',listener,normalTarget,false]]);
+  assert.equal(say(), 'submitted'); const before = gestures().length;
+  f.forms.get(listener).handle = 78; f.engine.clearSceneLooks();
+  assert.equal(gestures().length, before, 'replacement handle must receive zero cleanup writes');
+  f.forms.get(listener).handle = 32;
+  assert.equal(say(), 'submitted'); f.owned.references.retire(retained); assert.equal(f.engine.sceneActorsCurrent(), false);
+  const after = gestures().length; f.engine.cancel(); f.engine.clearSceneLooks(); assert.equal(gestures().length, after);
 });

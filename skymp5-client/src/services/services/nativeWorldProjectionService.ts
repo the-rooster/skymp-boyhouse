@@ -1,6 +1,8 @@
 import { ProjectionEngine, ProjectionProgress } from '../../campaign/worldProjectionCoordinator';
 import { ProjectedReference, WorldBaseline, WorldProjection } from '../../campaign/worldProjection';
-import type { SceneDialogueCue } from './campaignProjectionService';
+import type { Actor } from 'skyrimPlatform';
+import type { OwnedReference } from '../../campaign/ownedReferenceLifetime';
+import type { SceneDialogueCue, ScenePhaseCue } from './campaignProjectionService';
 import { WorldView } from '../../view/worldView';
 import { logError } from '../../logging';
 import { ClientListener, CombinedController, Sp } from './clientListener';
@@ -20,6 +22,9 @@ interface ControlLease { version: 1; enabled?: boolean[]; }
 // only retire/reset models or dispatch baselines; native work runs on update.
 export class NativeWorldProjectionService extends ClientListener implements ProjectionEngine {
     private target?: WorldProjection;
+    private copies = new Map<number, ProjectedReference>();
+    private sceneActors?: Map<number, OwnedReference>;
+    private nextSceneCheck = 0;
     private packetEpoch = '';
     private references: ProjectedReference[] = [];
     private spawnGeneration = 0;
@@ -53,6 +58,11 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     private get factions() { return this.controller.lookupListener(ActorFactionsService); }
 
     cancel(): void {
+        // This runs in a network callback. All of these private forms are
+        // retired below; their native disposal runs on the next engine update.
+        this.sceneActors?.forEach(ref => { delete ref.sceneLook; });
+        this.sceneActors = undefined;
+        this.copies.clear();
         this.blocked = true; this.target = undefined; this.packetEpoch = ''; this.references = []; this.acquired = 0; this.installed = false;
         this.error = undefined;
         this.view.setFormViewUpdateAllowed(false);
@@ -93,6 +103,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
                 kind: 'actor', disabled: false, deleted: false,
             });
         }
+        this.copies = copies;
         this.packetEpoch = baseline.packetEpoch;
         this.target = projection; this.acquired = 0; this.installed = false;
         this.references = references;
@@ -134,20 +145,24 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         this.reconcileControls();
     }
 
-    presentSceneDialogue(cue: SceneDialogueCue): 'submitted' | 'missing' | 'unloaded' | 'ineligible' {
-        const target = this.target;
-        if (this.blocked || !this.installed || !target?.instance || !target.identity ||
-            cue.packetEpoch !== this.packetEpoch) return 'ineligible';
-        const mapping = target.references.find(ref => ref.copy === cue.speaker);
+    private sceneActor(copy: number, epoch: string): Actor | 'missing' | 'unloaded' | 'ineligible' {
+        if (this.blocked || !this.installed || !this.target?.instance || !this.target.identity ||
+            epoch !== this.packetEpoch) return 'ineligible';
+        const mapping = this.copies.get(copy);
         if (!mapping || mapping.kind !== 'actor' || mapping.deleted || mapping.disabled) return 'ineligible';
         if (this.loading) return 'unloaded';
         const view = this.view;
         const local = view.getProjectedLocalRefrId(mapping.original);
-        if (!local || local < 0xff000000 || view.getRemoteRefrId(local) !== cue.speaker) return 'missing';
+        if (!local || local < 0xff000000 || view.getRemoteRefrId(local) !== copy) return 'missing';
         const actor = this.sp.Actor.from(this.sp.Game.getFormEx(local));
         if (!actor) return 'missing';
         if (actor.isDeleted() || actor.isDisabled() || actor.isDead()) return 'ineligible';
-        if (!actor.is3DLoaded()) return 'unloaded';
+        return actor.is3DLoaded() ? actor : 'unloaded';
+    }
+
+    presentSceneDialogue(cue: SceneDialogueCue): 'submitted' | 'missing' | 'unloaded' | 'ineligible' {
+        const actor = this.sceneActor(cue.speaker, cue.packetEpoch);
+        if (typeof actor === 'string') return actor;
         const scene = this.sp.Scene.from(this.sp.Game.getFormEx(cue.sceneId));
         const topic = this.sp.Topic.from(this.sp.Game.getFormEx(cue.topicId));
         if (!scene || !topic) return 'ineligible';
@@ -155,6 +170,89 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         // It returns void and supplies no acknowledgement of audible playback.
         actor.say(topic, null, false);
         return 'submitted';
+    }
+
+    private sceneCell(actor: Actor): string | undefined {
+        const world = actor.getWorldSpace()?.getFormID();
+        if (world) return `w${world}:${Math.floor(actor.getPositionX() / 4096)}:${Math.floor(actor.getPositionY() / 4096)}`;
+        const cell = actor.getParentCell()?.getFormID();
+        return cell ? 'i' + cell : undefined;
+    }
+
+    presentScenePhase(cue: ScenePhaseCue): 'submitted' | 'missing' | 'unloaded' | 'ineligible' {
+        const ids = new Set([cue.speaker]);
+        cue.looks.forEach(look => { ids.add(look.actor); ids.add(look.target); });
+        const actors = new Map<number, Actor>();
+        const references = new Map<number, OwnedReference>();
+        const player = this.sp.Game.getPlayer();
+        if (!player || this.loading) return 'unloaded';
+        const cell = this.sceneCell(player);
+        if (!cell) return 'unloaded';
+        for (const id of Array.from(ids)) {
+            const actor = this.sceneActor(id, cue.packetEpoch);
+            if (typeof actor === 'string') return actor;
+            const local = actor.getFormID();
+            const owned = this.owned.state.references.get(local);
+            if (!owned || !this.owned.isCurrent(owned) || this.sp.getReferenceHandle(local) !== owned.handle)
+                return 'missing';
+            if (this.sceneCell(actor) !== cell) return 'ineligible';
+            actors.set(id, actor);
+            references.set(id, owned);
+        }
+        const scene = this.sp.Scene.from(this.sp.Game.getFormEx(cue.sceneId));
+        const topic = this.sp.Topic.from(this.sp.Game.getFormEx(cue.topicId));
+        if (!scene || !topic) return 'ineligible';
+        this.sceneActors = references;
+        this.nextSceneCheck = Date.now() + 100;
+        for (const look of cue.looks) {
+            const actor = actors.get(look.actor)!;
+            references.get(look.actor)!.sceneLook = true;
+            actor.setHeadTracking(true);
+            actor.setLookAt(actors.get(look.target)!, false);
+        }
+        actors.get(cue.speaker)!.say(topic, null, false);
+        return 'submitted';
+    }
+
+    sceneActorsCurrent(): boolean {
+        const actors = this.sceneActors;
+        if (!actors || this.blocked || this.loading || !this.installed) return false;
+        // Retirement is visible immediately. Throttle the native cell/3D
+        // queries while a long voice line is playing.
+        for (const ref of Array.from(actors.values()))
+            if (!this.owned.isCurrent(ref)) return false;
+        if (Date.now() < this.nextSceneCheck) return true;
+        this.nextSceneCheck = Date.now() + 100;
+        const player = this.sp.Game.getPlayer();
+        const cell = player && this.sceneCell(player);
+        if (!cell) return false;
+        for (const [id, ref] of Array.from(actors)) {
+            const actor = this.sceneActor(id, this.packetEpoch);
+            if (typeof actor === 'string' || actor.getFormID() !== ref.id ||
+                this.sp.getReferenceHandle(ref.id) !== ref.handle || this.sceneCell(actor) !== cell) return false;
+        }
+        return true;
+    }
+
+    clearSceneLooks(): void {
+        const actors = this.sceneActors;
+        this.sceneActors = undefined;
+        actors?.forEach(ref => {
+            if (!ref.sceneLook) return;
+            delete ref.sceneLook;
+            try {
+                if (this.loading || !this.owned.isCurrent(ref) || this.sp.getReferenceHandle(ref.id) !== ref.handle) return;
+                const actor = this.sp.Actor.from(this.sp.Game.getFormEx(ref.id));
+                if (!actor || actor.isDeleted()) return;
+                actor.clearLookAt();
+                const intent = ref.movementLook;
+                let target = intent === undefined ? actor.getCombatTarget() : null;
+                if (intent?.handle && this.sp.getReferenceHandle(intent.id) === intent.handle)
+                    target = this.sp.Actor.from(this.sp.Game.getFormEx(intent.id));
+                actor.setHeadTracking(!!target);
+                if (target) actor.setLookAt(target, false);
+            } catch (error) { logError(this, 'Releasing campaign headtracking failed', error); }
+        });
     }
 
     disconnect(): void {

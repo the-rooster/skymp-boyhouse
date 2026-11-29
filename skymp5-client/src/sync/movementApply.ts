@@ -2,6 +2,7 @@ import {
   ObjectReference,
   Actor,
   Game,
+  getReferenceHandle,
   TESModPlatform,
   Debug
 } from "skyrimPlatform";
@@ -10,9 +11,11 @@ import { Movement, RunMode, AnimationVariables, Transform, NiPoint3 } from "./mo
 import { ObjectReferenceEx } from "../extensions/objectReferenceEx";
 import { SpApiInteractor } from "../services/spApiInteractor";
 
+import type { OwnedReference } from "../campaign/ownedReferenceLifetime";
+
 const sqr = (x: number) => x * x;
 
-export const applyMovement = (refr: ObjectReference, m: Movement, isMyClone?: boolean): void => {
+export const applyMovement = (refr: ObjectReference, m: Movement, isMyClone?: boolean, owned?: OwnedReference): void => {
   if (teleportIfNeed(refr, m)) {
     return;
   }
@@ -33,26 +36,7 @@ export const applyMovement = (refr: ObjectReference, m: Movement, isMyClone?: bo
     return;
   }
 
-  let lookAt = null;
-  if (m.lookAt) {
-    try {
-      lookAt = Game.findClosestActor(
-        m.lookAt[0],
-        m.lookAt[1],
-        m.lookAt[2],
-        128
-      );
-    } catch (e) {
-      lookAt = null;
-    }
-  }
-
-  if (lookAt) {
-    ac.setHeadTracking(true);
-    ac.setLookAt(lookAt, false);
-  } else {
-    ac.setHeadTracking(false);
-  }
+  applyMovementLook(ac, m.lookAt, owned);
 
   // ac.stopCombat();
   ac.blockActivation(true);
@@ -67,6 +51,35 @@ export const applyMovement = (refr: ObjectReference, m: Movement, isMyClone?: bo
 
   SpApiInteractor.getControllerInstance().emitter.emit("applyDeathStateEvent", { actor: ac, isDead: m.isDead });
 };
+
+export function applyMovementLook(ac: Actor, point: NiPoint3 | undefined, owned?: OwnedReference): void {
+  let lookAt = null;
+  if (point) {
+    try {
+      lookAt = Game.findClosestActor(
+        point[0],
+        point[1],
+        point[2],
+        128
+      );
+    } catch (e) {
+      lookAt = null;
+    }
+  }
+
+  if (owned) {
+    const id = lookAt?.getFormID();
+    owned.movementLook = id ? { id, handle: getReferenceHandle(id) } : null;
+  }
+  if (!owned?.sceneLook) {
+    if (lookAt) {
+      ac.setHeadTracking(true);
+      ac.setLookAt(lookAt, false);
+    } else {
+      ac.setHeadTracking(false);
+    }
+  }
+}
 
 const keepOffsetFromActor = (ac: Actor, m: Movement) => {
   let offsetAngle = m.rot[2] - ac.getAngleZ();

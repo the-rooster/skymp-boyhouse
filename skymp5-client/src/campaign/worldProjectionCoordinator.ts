@@ -45,7 +45,7 @@ export class WorldProjectionCoordinator {
         try {
             this.transport.block(); this.engine.cancel();
             this.transport.send({ customPacketType: 'boyhouse.projection', protocolVersion: 2,
-                action: 'hello', sessionId: session });
+                action: 'hello', scenePhaseVersion: 2, sessionId: session });
         } catch (error) { this.fail(error); }
     }
 

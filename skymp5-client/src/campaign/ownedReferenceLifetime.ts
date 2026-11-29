@@ -15,6 +15,9 @@ export interface OwnedReference {
     readonly handle: number;
     readonly generation: number;
     retired: boolean;
+    sceneLook?: boolean;
+    // Most recent ordinary movement intent for this specific native lifetime.
+    movementLook?: { id: number; handle: number } | null;
     work: ReferenceWork[];
     operation?: ReferenceOperation;
     error?: string;
