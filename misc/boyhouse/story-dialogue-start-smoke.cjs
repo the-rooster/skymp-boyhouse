@@ -99,10 +99,16 @@ async function exercise(mode, dir) {
       return bot;
     });
     if (mode === "restore") {
-      assert.deepEqual(ledger(owner), expected.saved);
+      // Re-enabling a character delivers the genuine OnInit/OnCellLoad jobs
+      // for the inn's private actors. Those may advance the overall journal.
+      const resumed = ledger(owner);
+      assert.ok(resumed.revision >= expected.saved.revision);
+      assert.deepEqual(resumed.story, expected.saved.story);
+      assert.deepEqual(resumed.quests, expected.saved.quests);
+      assert.deepEqual(resumed.vm.aliases, expected.saved.vm.aliases);
       assert.deepEqual(await durable(owner), expected.handoff);
       assert.throws(() => server.acknowledgeCampaignStoryHandoff(owner, 2), /Stale/);
-      assert.deepEqual(ledger(owner), expected.saved);
+      assert.deepEqual(ledger(owner), resumed);
       server.acknowledgeCampaignStoryHandoff(owner, 1);
       assert.equal(await durable(owner), null);
       const delayed = server.startCampaignActorDialogue(owner, ...speakers(owner), 124, 0);
