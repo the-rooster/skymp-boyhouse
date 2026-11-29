@@ -3,10 +3,22 @@
 #include "libespm/LookupResult.h"
 #include "libespm/REFR.h"
 #include <cstdint>
+#include <optional>
 
 class NiPoint3;
 
 namespace LocationalDataUtils {
+struct CellAtPosition
+{
+  espm::LookupResult cell;
+  bool interior;
+};
+std::optional<uint32_t> WorldSpaceId(const espm::CombineBrowser& browser,
+                                     const espm::LookupResult& space,
+                                     espm::CompressedFieldsCache& cache);
+CellAtPosition GetCellAt(const espm::CombineBrowser& browser, uint32_t frame,
+                         const NiPoint3& pos,
+                         espm::CompressedFieldsCache& cache);
 const NiPoint3& GetPos(const espm::REFR::LocationalData* locationalData);
 NiPoint3 GetRot(const espm::REFR::LocationalData* locationalData);
 espm::LookupResult GetEditorLocation(const espm::CombineBrowser& browser,

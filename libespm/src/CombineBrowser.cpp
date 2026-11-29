@@ -7,6 +7,7 @@
 #include <array>
 #include <fmt/format.h>
 #include <memory>
+#include <optional>
 #include <unordered_set>
 
 namespace espm {
@@ -141,22 +142,34 @@ LookupResult CombineBrowser::LookupExteriorCell(uint32_t world, int32_t x,
       // persistent cells have an XCLC of (0,0), just like the real grid cell.
       if (!rawWorld || !inGrid)
         continue;
+      std::optional<CellGrid> key;
+      bool malformed = false;
       RecordHeaderAccess::IterateFields(
         cell.rec,
         [&](const char* tag, uint32_t size, const char* bytes) {
-          if (std::memcmp(tag, "XCLC", 4) || (size != 8 && size != 12))
+          if (std::memcmp(tag, "XCLC", 4))
             return;
+          if (size != 8 && size != 12) {
+            malformed = true;
+            return;
+          }
           int32_t grid[2];
           std::memcpy(grid, bytes, sizeof(grid));
-          const auto key =
-            CellGrid{ cell.ToGlobalId(rawWorld), grid[0], grid[1] };
-          const auto inserted =
-            cells.emplace(key, cell.ToGlobalId(cell.rec->GetId()));
-          if (!inserted.second)
-            inserted.first->second =
-              0; // An ambiguous placement has no proven cell.
-        },
-        cache);
+          const CellGrid claim{ cell.ToGlobalId(rawWorld), grid[0], grid[1] };
+          if (key) {
+            // No coordinate claimed by a multi-XCLC record is unambiguous.
+            malformed = true;
+            cells[claim] = 0;
+          } else {
+            key = claim;
+          }
+        }, cache);
+      if (key) {
+        const auto inserted = cells.emplace(
+          *key, malformed ? 0 : cell.ToGlobalId(cell.rec->GetId()));
+        if (!inserted.second)
+          inserted.first->second = 0;
+      }
     }
     exteriorCells = std::move(cells);
   });

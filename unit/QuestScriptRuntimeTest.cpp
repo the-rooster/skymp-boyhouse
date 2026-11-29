@@ -7,6 +7,7 @@
 #include "TestUtils.hpp"
 #include "papyrus-vm/Reader.h"
 #include "libespm/QuestLifecycleData.h"
+#include "libespm/QuestStartSceneIndex.h"
 #include "libespm/StoryEventRouteIndex.h"
 #include "save_storages/ISaveStorage.h"
 #include "script_classes/PapyrusDebug.h"
@@ -4097,6 +4098,112 @@ TEST_CASE("Explicit actor dialogue binds two NPCs and checks its winning route",
   for (auto* actor : { &owner, &hulda, &mikael })
     REQUIRE(actor->GetDynamicFields().GetValueDump(QuestJournal::kProperty) ==
             "null");
+}
+
+TEST_CASE("Actor dialogue resolves an exterior occurrence from all three live positions",
+          "[Quest][QuestStartupProbe][ActorDialogue][ExteriorDialogue][espm]")
+{
+  PartOne server;
+  server.AttachEspm(&GetEspmLoader());
+  auto& world = server.worldState;
+  const espm::StoryEventRouteIndex routes(world.GetEspm().GetBrowser());
+  constexpr uint32_t tamriel = 0x3c, west = 0x7171, east = 0x95a2;
+  // These adjacent Tamriel grids (-33,1) and (-32,1) both have XLCN
+  // 01925f. Comparing LCTN alone would admit dialogue across the boundary.
+  constexpr float boundary = -32 * 4096;
+  const NiPoint3 westPos{ boundary - 1, 4096, 250 };
+  const NiPoint3 eastPos{ boundary, 4096, 300 };
+  auto addOwner = [&](uint32_t id, int profile = -1) -> MpActor& {
+    server.CreateActor(id, westPos, 0, tamriel, profile);
+    auto& owner = world.GetFormAt<MpActor>(id);
+    owner.SetWorldInstance("campaign:" + std::to_string(id) + ":startup");
+    return owner;
+  };
+  auto addNpc = [&](MpActor& owner, uint32_t original, uint32_t base,
+                    uint32_t id) -> MpActor& {
+    world.AddForm(std::make_unique<MpActor>(
+                    LocationalData{ westPos, {}, FormDesc::Tamriel() },
+                    FormCallbacks::DoNothing(), base), id);
+    auto& actor = world.GetFormAt<MpActor>(id);
+    actor.SetWorldInstance(owner.GetWorldInstance());
+    CampaignReferenceBinding::Bind(owner, original, actor);
+    return actor;
+  };
+  auto& owner = addOwner(0xff006200);
+  auto& other = addOwner(0xff006210);
+  auto& first = addNpc(owner, 0x1a66e, 0x13ba3, 0xff006201);
+  auto& second = addNpc(owner, 0x1a671, 0x1a670, 0xff006202);
+  auto& otherFirst = addNpc(other, 0x1a66e, 0x13ba3, 0xff006211);
+  auto& otherSecond = addNpc(other, 0x1a671, 0x1a670, 0xff006212);
+  const auto event = [&](MpActor& campaign, MpActor& a, MpActor& b) {
+    const auto result = QuestScriptRuntime::ProbeActorDialogueSelection(
+      campaign, { a, b, routes });
+    return result.at("storyEvent");
+  };
+  REQUIRE(event(owner, first, second).at("location") == 0x1925f);
+  REQUIRE(event(other, otherFirst, otherSecond).at("actor1") ==
+          otherFirst.GetFormId());
+  REQUIRE_THROWS_AS(event(owner, first, otherSecond), std::invalid_argument);
+  REQUIRE(first.GetPos() == westPos);
+  REQUIRE(second.GetPos() == westPos);
+  REQUIRE(owner.GetPos() == westPos);
+
+  SECTION("Trusted submission rejects a cross-owner copy or split grid before scheduling")
+  {
+    server.AttachSaveStorage(std::make_shared<RuntimeIntegrationStorage>());
+    auto& live = addOwner(0xff006220, 42);
+    auto& liveFirst = addNpc(live, 0x1a66e, 0x13ba3, 0xff006221);
+    auto& liveSecond = addNpc(live, 0x1a671, 0x1a670, 0xff006222);
+    const espm::QuestStartSceneIndex scenes(world.GetEspm().GetBrowser());
+    const auto submit = [&](MpActor& b) {
+      return QuestScriptRuntime::StartActorDialogue(
+        live, { liveFirst, b, routes }, scenes, {}, 1.0, {});
+    };
+    const auto before = QuestJournal::Snapshot(live);
+    REQUIRE_THROWS_AS(submit(otherSecond), std::invalid_argument);
+    liveFirst.SetPos(eastPos);
+    REQUIRE_THROWS_WITH(submit(liveSecond),
+      Catch::Matchers::ContainsSubstring("same interior or exterior grid CELL"));
+    REQUIRE(QuestJournal::Snapshot(live) == before);
+    REQUIRE(liveFirst.GetPos() == eastPos);
+    REQUIRE(liveSecond.GetPos() == westPos);
+  }
+  SECTION("All representations of the same physical grid agree")
+  {
+    first.SetCellOrWorldObsolete(FormDesc::FromFormId(west, world.espmFiles));
+    REQUIRE(event(owner, first, second).at("location") == 0x1925f);
+    first.SetCellOrWorldObsolete(FormDesc::FromFormId(east, world.espmFiles));
+    REQUIRE_THROWS_AS(event(owner, first, second), std::invalid_argument);
+  }
+  SECTION("An exact negative-coordinate boundary separates NPCs and owner")
+  {
+    first.SetPos(eastPos);
+    REQUIRE_THROWS_AS(event(owner, first, second), std::invalid_argument);
+    second.SetPos(eastPos);
+    REQUIRE_THROWS_AS(event(owner, first, second), std::invalid_argument);
+    owner.SetPos(eastPos);
+    REQUIRE(event(owner, first, second).at("location") == 0x1925f);
+    REQUIRE(event(other, otherFirst, otherSecond).at("location") == 0x1925f);
+  }
+  SECTION("Unassigned or missing grid cells do not inherit the world location")
+  {
+    for (const auto missing : { NiPoint3{ -34 * 4096, 4096, 0 },
+                                NiPoint3{ 250 * 4096, 250 * 4096, 0 } }) {
+      for (auto* participant : { &owner, &first, &second })
+        participant->SetPos(missing);
+      REQUIRE_THROWS_AS(event(owner, first, second), std::invalid_argument);
+    }
+  }
+  SECTION("Distinct worldspaces and interior frames cannot share an event")
+  {
+    first.SetCellOrWorldObsolete(FormDesc::FromFormId(0x1691d, world.espmFiles));
+    REQUIRE_THROWS_AS(event(owner, first, second), std::invalid_argument);
+    first.SetCellOrWorldObsolete(FormDesc::FromFormId(0x1605e, world.espmFiles));
+    REQUIRE_THROWS_AS(event(owner, first, second), std::invalid_argument);
+    owner.SetCellOrWorldObsolete(first.GetCellOrWorld());
+    second.SetCellOrWorldObsolete(first.GetCellOrWorld());
+    REQUIRE(event(owner, first, second).at("location") == 0x1f86d);
+  }
 }
 
 TEST_CASE(

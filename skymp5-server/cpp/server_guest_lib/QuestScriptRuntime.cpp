@@ -7,6 +7,7 @@
 #include "CampaignReferenceQueryApi.h"
 #include "CampaignReferenceScripts.h"
 #include "CampaignWorldStateApi.h"
+#include "LocationalDataUtils.h"
 #include "MpActor.h"
 #include "QuestJobContent.h"
 #include "QuestJournal.h"
@@ -611,7 +612,7 @@ uint32_t BindActorDialogue(MpActor& owner,
     if (npc->GetParent() != &world ||
         world.LookupFormByIdNoLoad(npc->GetFormId()).get() != npc ||
         npc->GetWorldInstance() != owner.GetWorldInstance() ||
-        npc->GetCellOrWorld() != owner.GetCellOrWorld() || npc->IsDeleted() ||
+        npc->IsDeleted() ||
         npc->IsDisabled() || npc->IsDead() || npc->GetProfileId() >= 0 ||
         npc->IsCreatedAsPlayer() ||
         npc->GetDynamicFields().GetValueDump(QuestJournal::kProperty) != "null")
@@ -628,30 +629,28 @@ uint32_t BindActorDialogue(MpActor& owner,
       throw std::invalid_argument("Actor dialogue NPC has no live base");
   }
 
-  // A worldspace is insufficient to identify an exterior actor's Location.
-  // This fixture supplies an actual interior CELL with a winning LCTN.
-  const auto cell =
-    browser.LookupById(owner.GetCellOrWorld().ToFormId(world.espmFiles));
-  if (!cell.rec || cell.rec->IsDeleted() || cell.rec->GetType() != "CELL")
-    throw std::invalid_argument("Actor dialogue requires a shared interior cell");
+  const auto current = owner.GetCurrentCell();
+  const auto& cell = current.cell;
+  for (auto* npc : { &event.actor1, &event.actor2 }) {
+    if (npc->GetCurrentCell().cell.rec != cell.rec)
+      throw std::invalid_argument(
+        "Actor dialogue participants require the same interior or exterior grid CELL");
+  }
   std::optional<uint32_t> location;
-  std::optional<bool> interior;
   espm::RecordHeaderAccess::IterateFields(
     cell.rec, [&](const char* tag, uint32_t size, const char* bytes) {
-      if (!std::memcmp(tag, "XLCN", 4)) {
-        if (size != 4 || location)
-          throw std::runtime_error("Invalid dialogue cell location field");
-        uint32_t raw;
-        std::memcpy(&raw, bytes, sizeof(raw));
-        location = raw ? cell.ToGlobalId(raw) : 0;
-      } else if (!std::memcmp(tag, "DATA", 4)) {
-        if ((size != 1 && size != 2) || interior.has_value())
-          throw std::runtime_error("Invalid dialogue cell flags");
-        interior = (static_cast<uint8_t>(*bytes) & 1) != 0;
-      }
+      if (std::memcmp(tag, "XLCN", 4))
+        return;
+      if (size != 4 || location)
+        throw std::runtime_error("Invalid dialogue cell location field");
+      uint32_t raw;
+      std::memcpy(&raw, bytes, sizeof(raw));
+      location = raw ? cell.ToGlobalId(raw) : 0;
     }, world.GetEspmCache());
-  if (!interior.value_or(false) || !location.value_or(0))
-    throw std::invalid_argument("Actor dialogue cell has no interior Location");
+  if (!location.value_or(0))
+    throw std::invalid_argument(
+      current.interior ? "Actor dialogue cell has no interior Location"
+                       : "Actor dialogue exterior grid cell has no assigned Location");
   const auto loc = browser.LookupById(*location);
   if (!loc.rec || loc.rec->IsDeleted() || loc.rec->GetType() != "LCTN")
     throw std::invalid_argument("Actor dialogue cell requires a live Location");
