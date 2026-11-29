@@ -75,7 +75,7 @@ public:
   using CheckQuest = std::function<Check(const Node&, uint32_t)>;
   using ChooseQuest =
     std::function<QuestChoice(const Node&, const CheckQuest&)>;
-  static bool IsRandomSingleQuestNode(const Node& node) noexcept;
+  static bool IsScheduledSingleQuestNode(const Node& node) noexcept;
 
   // Read-only predicates. Reject permits fallback, Unsupported stops it.
   // A passing quest receives the first startup attempt; only the caller
