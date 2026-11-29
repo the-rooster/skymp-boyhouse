@@ -2,6 +2,7 @@
 #include "ActorDialogueEditorLocation.h"
 #include "CampaignCondition.h"
 #include "CampaignFactionApi.h"
+#include "CampaignReferenceQueryApi.h"
 #include "MpActor.h"
 #include "QuestJournal.h"
 #include "WorldState.h"
@@ -171,6 +172,16 @@ bool EvaluateClause(MpActor& actor1, MpActor& actor2, MpActor* campaignOwner,
                               .flags &
         espm::CELL::Interior;
       return Matches(interior, data);
+    }
+    case 310: { // GetInWorldspace on the named event participant
+      uint32_t unused;
+      std::memcpy(&unused, data.functionData + sizeof(raw), sizeof(unused));
+      if (unused || data.reference)
+        throw std::runtime_error("unexpected worldspace condition operand");
+      RequireRecord(world, id, "WRLD");
+      const auto current =
+        CampaignReferenceQueryApi::GetWorldSpace(subject, subject.GetCellOrWorld());
+      return Matches(current && *current == id, data);
     }
     case 359: // GetInCurrentLoc includes children of the requested location.
       return Matches(InLocation(world, location, id), data);
