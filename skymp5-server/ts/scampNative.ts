@@ -108,7 +108,10 @@ export interface ScampServer {
   resumeCampaignActor(userId: number, actorId: number, expectedPhase: string,
     area: CampaignResumeArea): CampaignResumeState | null;
   startCampaignActorDialogue(ownerId: number, firstNpc: number, secondNpc: number, gameHours: number, expectedRevision?: number):
-    | {status: "submitted"; sequence: number}
+    | {status: "submitted"; sequence: number; storyDialogueDelivery?: {
+        location: number; actor1Original: number; actor2Original: number;
+        handlers: {attachment: string; implementation: string; state: string}[];
+      }}
     | {status: "blocked"; blocker: {code: string; detail: string}};
   getCampaignStoryHandoff(ownerId: number):
     | {status: "saving"}
