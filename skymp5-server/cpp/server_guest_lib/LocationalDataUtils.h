@@ -9,6 +9,9 @@ class NiPoint3;
 namespace LocationalDataUtils {
 const NiPoint3& GetPos(const espm::REFR::LocationalData* locationalData);
 NiPoint3 GetRot(const espm::REFR::LocationalData* locationalData);
+espm::LookupResult GetEditorLocation(const espm::CombineBrowser& browser,
+                                     uint32_t id,
+                                     espm::CompressedFieldsCache& cache);
 uint32_t GetWorldOrCell(const espm::CombineBrowser& br,
                         const espm::LookupResult& refrLookupRes);
 }

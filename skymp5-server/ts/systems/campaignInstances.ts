@@ -171,6 +171,9 @@ export class CampaignInstances implements System {
       succeeded = true;
       reply({ ok: true, state: this.authority.snapshot(actor) });
     } catch (error) {
+      // After quarantine, the original socket can no longer receive a framed action reply.
+      if (content.action === "enter" && ctx.svr.getUserActor(userId) !== actor)
+        console.error("Campaign phase entry detached the character", { userId, actor }, error);
       reply({ ok: false, error: error instanceof Error ? error.message : "Instance action failed" });
     }
     // Failure after native admission can revoke this character's visitors too.

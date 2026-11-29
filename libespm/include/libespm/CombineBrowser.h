@@ -3,6 +3,9 @@
 #include "GroupStack.h"
 #include "IdMapping.h"
 #include "LookupResult.h"
+#include <map>
+#include <mutex>
+#include <tuple>
 
 namespace espm {
 
@@ -28,6 +31,9 @@ public:
     const char* type) const;
 
   std::vector<LookupResult> GetDistinctRecordsByType(const char* type) const;
+
+  // Winning exterior CELL for an authored grid position in a given worldspace.
+  LookupResult LookupExteriorCell(uint32_t world, int32_t x, int32_t y) const;
 
   std::vector<const std::vector<const RecordHeader*>*> GetRecordsAtPos(
     uint32_t cellOrWorld, int16_t cellX, int16_t cellY) const;
@@ -60,6 +66,9 @@ private:
     size_t numSources = 0;
     int32_t GetFileIndex(const char* fileName) const noexcept;
   };
+  using CellGrid = std::tuple<uint32_t, int32_t, int32_t>;
+  mutable std::once_flag buildExteriorCells;
+  mutable std::map<CellGrid, uint32_t> exteriorCells;
   std::shared_ptr<Impl> pImpl;
 
   CombineBrowser() = default;

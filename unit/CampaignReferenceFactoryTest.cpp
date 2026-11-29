@@ -113,6 +113,94 @@ TEST_CASE(
   REQUIRE(batch[item.GetIdx()]->count == 15);
 }
 
+TEST_CASE("Solstheim actors retain their private authored marker outside the area",
+          "[Quest][CampaignAllocation][LinkedMarker]")
+{
+  AllocationWorld f;
+  auto& world = f.server.worldState;
+  const auto& browser = world.GetEspm().GetBrowser();
+  constexpr uint32_t first = 0x0401a512, second = 0x0401a519,
+                     third = 0x0401a51b, marker = 0x0401e075;
+  const auto position = [&](uint32_t original) -> NiPoint3 {
+    const auto placed = browser.LookupById(original);
+    REQUIRE(placed.rec);
+    const auto data = reinterpret_cast<const espm::REFR*>(placed.rec)
+                        ->GetData(world.GetEspmCache());
+    REQUIRE(data.loc);
+    return LocationalDataUtils::GetPos(data.loc);
+  };
+  const auto center = position(first);
+  const auto authored = position(marker);
+  REQUIRE((authored - center).Length() > 16000);
+  const auto actor = browser.LookupById(first);
+  const auto frame = actor.ToGlobalId(espm::GetWorldOrCell(browser, actor.rec));
+
+  SECTION("explicit allocation deduplicates links and preserves each history")
+  {
+    const std::vector<uint32_t> roots{ first, second, third, first };
+    const auto ids = CampaignReferenceFactory::Ensure(*f.owner, roots, 5);
+    REQUIRE(ids.size() == roots.size());
+    REQUIRE(ids.front() == ids.back());
+    REQUIRE(CampaignReferenceFactory::Snapshot(*f.owner).at("references").size() == 4);
+    auto& dependency = CampaignReferenceBinding::Resolve(*f.owner, marker);
+    REQUIRE(dependency.GetBaseId() == 0x3040c);
+    REQUIRE(dependency.GetPos() == authored);
+    REQUIRE(dependency.GetCellOrWorld().ToFormId(world.espmFiles) == frame);
+    dependency.Disable();
+    REQUIRE(CampaignReferenceFactory::Ensure(*f.owner, roots, 50) == ids);
+    REQUIRE(CampaignReferenceBinding::Resolve(*f.owner, marker).IsDisabled());
+    CampaignReferenceFactory::Ensure(*f.other, { second }, 5);
+    auto& independent = CampaignReferenceBinding::Resolve(*f.other, marker);
+    REQUIRE(independent.GetFormId() != dependency.GetFormId());
+    REQUIRE_FALSE(independent.IsDisabled());
+    REQUIRE_FALSE(world.LookupFormByIdNoLoad(marker));
+  }
+  SECTION("an area includes its remote marker and read-only adoption never repairs it")
+  {
+    CampaignReferenceFactory::PrepareArea(*f.owner, "fixture", frame, center, 1.f, 5);
+    auto& dependency = CampaignReferenceBinding::Resolve(*f.owner, marker);
+    REQUIRE(dependency.GetPos() == authored);
+    CampaignReferenceFactory::ValidateExistingArea(*f.owner, "fixture", frame, center, 1.f);
+    const auto key = FormDesc::FromFormId(marker, world.espmFiles).ToString();
+    auto ledger = nlohmann::json::parse(f.owner->GetDynamicFields().GetValueDump(
+      CampaignReferenceFactory::kAllocations));
+    REQUIRE(ledger["copies"].erase(key) == 1);
+    const auto incomplete = ledger.dump();
+    f.owner->SetPropertyValueDump(CampaignReferenceFactory::kAllocations,
+                                  incomplete, false, false);
+    REQUIRE_THROWS(CampaignReferenceFactory::ValidateExistingArea(
+      *f.owner, "fixture", frame, center, 1.f));
+    REQUIRE(f.owner->GetDynamicFields().GetValueDump(
+              CampaignReferenceFactory::kAllocations) == incomplete);
+    CampaignReferenceFactory::PrepareArea(*f.owner, "fixture", frame, center, 1.f, 5);
+    REQUIRE(&CampaignReferenceBinding::Resolve(*f.owner, marker) == &dependency);
+  }
+  SECTION("a marker assigned to another private area cannot be adopted")
+  {
+    CampaignReferenceFactory::Prepare(*f.owner, "other", { marker }, 5);
+    const auto saved = MpChangeForm::ToJson(f.owner->GetChangeForm());
+    REQUIRE_THROWS(CampaignReferenceFactory::Prepare(*f.owner, "fixture", { first }, 5));
+    REQUIRE(MpChangeForm::ToJson(f.owner->GetChangeForm()) == saved);
+    REQUIRE_THROWS(CampaignReferenceBinding::Resolve(*f.owner, first));
+  }
+}
+
+TEST_CASE("Campaign link preparation excludes interactive and cross-world targets",
+          "[Quest][CampaignAllocation][LinkedMarker]")
+{
+  AllocationWorld f;
+  auto& world = f.server.worldState;
+  // The first REFR links to two placed activators. The second source is an
+  // indoor actor with a link to a passive XMarker in Tamriel.
+  const std::vector<uint32_t> roots{ 0xaad7d, 0x19e21 };
+  REQUIRE(CampaignReferenceFactory::Ensure(*f.owner, roots, 5).size() == 2);
+  REQUIRE(CampaignReferenceFactory::Snapshot(*f.owner).at("references").size() == 2);
+  for (const auto id : { 0xaad47u, 0xaad42u, 0x8beebu }) {
+    REQUIRE_THROWS(CampaignReferenceBinding::Resolve(*f.owner, id));
+    REQUIRE_FALSE(world.LookupFormByIdNoLoad(id));
+  }
+}
+
 TEST_CASE("Campaign NPC scripts reuse the persisted leveled template choice",
           "[Quest][CampaignAllocation][ReferenceScripts]")
 {

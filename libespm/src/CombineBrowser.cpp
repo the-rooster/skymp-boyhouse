@@ -1,5 +1,7 @@
 #include "libespm/CombineBrowser.h"
 #include "libespm/Browser.h"
+#include "libespm/GroupUtils.h"
+#include "libespm/RecordHeaderAccess.h"
 #include "libespm/RecordHeader.h"
 #include "libespm/Utils.h"
 #include <array>
@@ -115,6 +117,52 @@ std::vector<LookupResult> CombineBrowser::GetDistinctRecordsByType(
   }
 
   return result;
+}
+
+LookupResult CombineBrowser::LookupExteriorCell(uint32_t world, int32_t x,
+                                                int32_t y) const
+{
+  std::call_once(buildExteriorCells, [&] {
+    std::map<CellGrid, uint32_t> cells;
+    CompressedFieldsCache cache;
+    for (const auto& cell : GetDistinctRecordsByType("CELL")) {
+      if (cell.rec->IsDeleted())
+        continue;
+      const auto& parents = GetParentGroupsEnsured(cell.rec);
+      uint32_t rawWorld = 0;
+      bool inGrid = false;
+      for (const auto* group : parents) {
+        if (group->GetGroupType() == GroupType::WORLD_CHILDREN)
+          group->GetParentWRLD(rawWorld);
+        if (group->GetGroupType() == GroupType::EXTERIOR_CELL_SUBBLOCK)
+          inGrid = true;
+      }
+      // Each world also stores a persistent CELL outside the grid. Some
+      // persistent cells have an XCLC of (0,0), just like the real grid cell.
+      if (!rawWorld || !inGrid)
+        continue;
+      RecordHeaderAccess::IterateFields(
+        cell.rec,
+        [&](const char* tag, uint32_t size, const char* bytes) {
+          if (std::memcmp(tag, "XCLC", 4) || (size != 8 && size != 12))
+            return;
+          int32_t grid[2];
+          std::memcpy(grid, bytes, sizeof(grid));
+          const auto key =
+            CellGrid{ cell.ToGlobalId(rawWorld), grid[0], grid[1] };
+          const auto inserted =
+            cells.emplace(key, cell.ToGlobalId(cell.rec->GetId()));
+          if (!inserted.second)
+            inserted.first->second =
+              0; // An ambiguous placement has no proven cell.
+        },
+        cache);
+    }
+    exteriorCells = std::move(cells);
+  });
+  const auto found = exteriorCells.find({ world, x, y });
+  return found == exteriorCells.end() ? LookupResult{}
+                                      : LookupById(found->second);
 }
 
 std::vector<const std::vector<const RecordHeader*>*>

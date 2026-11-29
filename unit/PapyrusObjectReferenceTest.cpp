@@ -2,6 +2,7 @@
 #include <catch2/catch_all.hpp>
 
 #include "ActionListener.h"
+#include "CampaignReferenceBinding.h"
 #include "MpObjectReference.h"
 #include "papyrus-vm/Structures.h"
 #include "script_classes/PapyrusObjectReference.h"
@@ -199,4 +200,45 @@ TEST_CASE("MoveTo", "[Papyrus][ObjectReference]")
       [](PartOne::Message& msg) { return msg.j["t"] == MsgType::Teleport; });
     REQUIRE(it != messages.end());
   }
+}
+
+TEST_CASE(
+  "GetEditorLocation reads the authored placement of originals and copies",
+  "[Papyrus][ObjectReference][GetEditorLocation][espm]")
+{
+  PartOne server;
+  server.AttachEspm(&GetEspmLoader());
+  auto& world = server.worldState;
+  const auto& browser = world.GetEspm().GetBrowser();
+  PapyrusObjectReference api;
+  auto read = [&](VarValue self) { return api.GetEditorLocation(self, {}); };
+  auto expected = [&](uint32_t id) {
+    return VarValue(std::make_shared<EspmGameObject>(browser.LookupById(id)));
+  };
+
+  // The live reference can be in a different cell from its winning placement.
+  auto& marker = CreateMpObjectReference(server, 0x10d9b3);
+  REQUIRE(read(marker.ToVarValue()) == expected(0x2008a)); // Castle Dour
+  REQUIRE(read(expected(0x10d9b3)) == expected(0x2008a));
+  REQUIRE(read(expected(0xf990e)) == VarValue::None());  // unassigned interior
+  REQUIRE(read(expected(0x50e3d)) == expected(0x1925f)); // Tamriel (-33,1)
+  REQUIRE(read(expected(0x2008a)) == VarValue::None());
+
+  constexpr uint32_t ownerId = 0xff008010;
+  server.CreateActor(ownerId, {}, 0, 0x3c);
+  auto& owner = world.GetFormAt<MpActor>(ownerId);
+  owner.SetWorldInstance("campaign:" + std::to_string(ownerId) +
+                         ":editor-location");
+  world.AddForm(
+    std::make_unique<MpActor>(LocationalData{ {}, {}, FormDesc::Tamriel() },
+                              FormCallbacks::DoNothing(), 0x13ba3),
+    ownerId + 1);
+  auto& copy = world.GetFormAt<MpActor>(ownerId + 1);
+  copy.SetWorldInstance(owner.GetWorldInstance());
+  REQUIRE(read(copy.ToVarValue()) ==
+          VarValue::None()); // no authored placement
+  CampaignReferenceBinding::Bind(owner, 0x1a66e, copy);
+  REQUIRE_FALSE(world.LookupFormByIdNoLoad(0x1a66e));
+  REQUIRE(read(copy.ToVarValue()) == expected(0x1f86d)); // Bannered Mare
+  REQUIRE_FALSE(world.LookupFormByIdNoLoad(0x1a66e));
 }

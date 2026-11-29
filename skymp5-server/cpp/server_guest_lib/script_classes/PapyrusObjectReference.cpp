@@ -1,8 +1,12 @@
 #include "PapyrusObjectReference.h"
+#include "CampaignReferenceBinding.h"
+#include "libespm/LinkedReference.h"
 
+#include "CampaignReferenceBinding.h"
 #include "FormCallbacks.h"
 #include "LeveledListUtils.h"
 #include "LocationalData.h"
+#include "LocationalDataUtils.h"
 #include "MpActor.h"
 #include "MpObjectReference.h"
 #include "SpSnippetFunctionGen.h"
@@ -12,6 +16,7 @@
 #include <TimeUtils.h>
 #include <algorithm>
 #include <cstring>
+#include <tuple>
 
 namespace {
 constexpr uint32_t kPlayerCharacterLevel = 1;
@@ -768,36 +773,45 @@ VarValue PapyrusObjectReference::Is3DLoaded(VarValue,
   return VarValue(true);
 }
 
-namespace LinkedRefUtils {
-static VarValue GetLinkedRef(VarValue self)
-{
-  if (auto selfRefr = GetFormPtr<MpObjectReference>(self)) {
-    auto lookupRes = selfRefr->GetParent()->GetEspm().GetBrowser().LookupById(
-      selfRefr->GetFormId());
-    auto data =
-      espm::GetData<espm::REFR>(selfRefr->GetFormId(), selfRefr->GetParent());
-    if (data.linkedRefId) {
-      auto& linkedRef = selfRefr->GetParent()->GetFormAt<MpObjectReference>(
-        lookupRes.ToGlobalId(data.linkedRefId));
-      return VarValue(std::make_shared<MpFormGameObject>(&linkedRef));
-    }
-  }
-
-  return VarValue::None();
-}
-}
-
 VarValue PapyrusObjectReference::GetLinkedRef(
   VarValue self, const std::vector<VarValue>& arguments)
 {
-  // TODO: implement keyword argument
-  // https://ck.uesp.net/wiki/GetLinkedRef_-_ObjectReference
-  if (arguments.size() > 0 && arguments[0] != VarValue::None()) {
-    spdlog::warn(
-      "GetLinkedRef doesn't support Keyword argument at this moment");
+  auto* source = GetFormPtr<MpObjectReference>(self);
+  if (!source || source->IsDeleted() || !source->GetParent() ||
+      !source->GetParent()->HasEspm() || arguments.size() > 1)
+    return VarValue::None();
+  auto& world = *source->GetParent();
+  const auto& browser = world.GetEspm().GetBrowser();
+  uint32_t keyword = 0;
+  if (!arguments.empty() && arguments.front() != VarValue::None()) {
+    const auto& key = GetRecordPtr(arguments.front());
+    if (!key.rec || key.parent != &browser || key.rec->GetType() != "KYWD")
+      return VarValue::None();
+    keyword = key.ToGlobalId(key.rec->GetId());
+    const auto winning = browser.LookupById(keyword);
+    if (winning.rec != key.rec || key.rec->IsDeleted())
+      return VarValue::None();
   }
-
-  return LinkedRefUtils::GetLinkedRef(self);
+  auto original = source->GetFormId();
+  MpActor* owner = nullptr;
+  if (source->GetDynamicFields().GetValueDump(
+        CampaignReferenceBinding::kProperty) != "null") {
+    std::tie(owner, original) = CampaignReferenceBinding::Context(*source);
+  } else if (!source->GetWorldInstance().empty() || !source->IsEspmForm()) {
+    return VarValue::None();
+  }
+  const auto target = espm::GetLinkedReferenceId(
+    browser.LookupById(original), keyword, world.GetEspmCache());
+  if (!target)
+    return VarValue::None();
+  if (owner)
+    return CampaignReferenceBinding::Resolve(*owner, target).ToVarValue();
+  const auto& form = world.LookupFormById(target);
+  auto* reference = form ? form->AsObjectReference() : nullptr;
+  if (!reference || reference->IsDeleted() ||
+      !source->SharesWorldInstance(*reference))
+    return VarValue::None();
+  return reference->ToVarValue();
 }
 
 VarValue PapyrusObjectReference::GetNthLinkedRef(
@@ -814,9 +828,47 @@ VarValue PapyrusObjectReference::GetNthLinkedRef(
 
   VarValue cursor = self;
   for (int i = 0; i < n; ++i) {
-    cursor = LinkedRefUtils::GetLinkedRef(cursor);
+    cursor = GetLinkedRef(cursor, {});
+    if (cursor == VarValue::None())
+      break;
   }
   return cursor;
+}
+
+VarValue PapyrusObjectReference::GetEditorLocation(
+  VarValue self, const std::vector<VarValue>&)
+{
+  if (self.GetType() != VarValue::kType_Object)
+    return VarValue::None();
+  auto* object = static_cast<IGameObject*>(self);
+  if (auto* record = dynamic_cast<EspmGameObject*>(object)) {
+    const auto& placed = record->record;
+    if (!placed.rec || !placed.parent)
+      return VarValue::None();
+    const auto loc = LocationalDataUtils::GetEditorLocation(
+      *placed.parent, placed.ToGlobalId(placed.rec->GetId()),
+      placed.parent->GetCache());
+    return loc.rec ? VarValue(std::make_shared<EspmGameObject>(loc))
+                   : VarValue::None();
+  }
+  auto* handle = dynamic_cast<MpFormGameObject*>(object);
+  auto* ref = handle
+    ? dynamic_cast<MpObjectReference*>(handle->GetFormPtrNoLoad())
+    : nullptr;
+  if (!ref || !ref->GetParent())
+    return VarValue::None();
+  auto& world = *ref->GetParent();
+  uint32_t id = ref->GetFormId();
+  if (id >= 0xff000000) {
+    if (ref->GetDynamicFields().GetValueDump(
+          CampaignReferenceBinding::kProperty) == "null")
+      return VarValue::None();
+    id = CampaignReferenceBinding::Context(*ref).second;
+  }
+  const auto loc = LocationalDataUtils::GetEditorLocation(
+    world.GetEspm().GetBrowser(), id, world.GetEspmCache());
+  return loc.rec ? VarValue(std::make_shared<EspmGameObject>(loc))
+                 : VarValue::None();
 }
 
 VarValue PapyrusObjectReference::GetParentCell(VarValue self,
@@ -971,6 +1023,8 @@ void PapyrusObjectReference::Register(
   AddMethod(vm, "Is3DLoaded", &PapyrusObjectReference::Is3DLoaded);
   AddMethod(vm, "GetLinkedRef", &PapyrusObjectReference::GetLinkedRef);
   AddMethod(vm, "GetNthLinkedRef", &PapyrusObjectReference::GetNthLinkedRef);
+  AddMethod(vm, "GetEditorLocation",
+            &PapyrusObjectReference::GetEditorLocation);
   AddMethod(vm, "GetParentCell", &PapyrusObjectReference::GetParentCell);
   AddMethod(vm, "GetOpenState", &PapyrusObjectReference::GetOpenState);
   AddMethod(vm, "GetAllItemsCount", &PapyrusObjectReference::GetAllItemsCount);

@@ -1,5 +1,15 @@
 # Actor dialogue in the Bannered Mare
 
+## Current original-world checks
+
+The five unmodified masters now route Hulda and Mikael to **WhiterunBanneredMareScenes** (Skyrim 0x018955) in both speaking orders. The server reads the two NPCs' voice records to exclude ineligible conversations, then reads the personal campaign's quest stage to evaluate the MainQuestPartyScenes branch. The Bannered Mare node requests random selection from six quest entries under its no-repeat rule. Starting and persisting that scheduling decision is the next step on this route.
+
+The phase planner now orders actions by their authored start and end phases. Among the 738 auto-start scenes with unambiguous named speakers, **122** produced a native plan covering **491** dialogue actions. Eight of those scenes previously stopped at the layout check. Seventy of the 122 have speakers in different original cells. Fifty ran through their original English timing slots using a simulated clock (209 cues), and two same-cell scenes lack complete timings.
+
+**Party delivery across 22 original locations.** The host and invited guest each received 220 topic cues from 52 original scenes, in phase order. A third player standing at the same coordinates in a separate campaign received zero. Every speaker stayed at its authored position. The network test restored quest roles and explicitly advanced each dialogue action. The separate 32-connection Bannered Mare test below exercises the real-time clock.
+
+Castle Dour now resolves the editor location and its keywords during private script startup. Private actors in Solstheim can resolve a linked passive marker outside their entry radius at its original position. Each campaign gets its own marker, and re-entry preserves saved state.
+
 ## Timed private dialogue
 
 Two headless clients received the six authored topics of `DialogueWhiterunBanneredMareScene1` in order, on their projected Hulda and Mikael copies. Delivery started about 0.03 seconds into the test and the final audio slot ended at 35.45 seconds. With 32 concurrent connections, both party members received all six cues. The player in a separate instance of the inn and the 29 players in shared space received zero. A pending visitor and a kicked visitor also received zero cues in their respective checks.
@@ -17,9 +27,11 @@ The startup test used a temporary route to the original quest and filled all fou
 
 Across the five masters the offline generator discovered 8,784 distinct scene-action topics and measured 6,731 from the installed English archive. The 132-scene structural result assumes valid saved speaker bindings and live campaign copies. It excludes 346 scenes at the phase layout, 230 at scene fields or flags, 74 at action controls, seven at conditions or scripts, three at conditional phases and one at actor flags. Each Bannered Mare topic has two possible INFO records. The server synchronizes the topic and its time slot. Matching audible responses across game clients remains unverified.
 
+**Earlier bulk native replay before phase ordering.** Of the 793 representative auto-start scenes, 738 name all of their speakers through unique NPC aliases with a single winning placed actor per base. The other 55 need another way of filling at least one role. Across the 738 disposable running journals, the production planner verified 114 scenes and 458 dialogue actions, including the correct private actor copy for each action. Nine otherwise structurally eligible cases stopped because a speaker copy was unavailable. Of the 114, 66 had speakers in different original cells or worldspaces, two lacked complete English timings, and 46 ran through the production dialogue clock using simulated time. Those 46 delivered 194 cues to the test receiver.
+
 See the [setup, trusted API and 32-client test](QUESTS.md#party-dialogue-playback).
 
-## Ordered Story Manager selection
+## Earlier Story Manager selection before voice and quest-stage support
 
 The headless server tested Hulda speaking to Mikael in the Bannered Mare against all 900 actor-dialogue quest records. The original story tree did not start a conversation for this encounter. Of the 900, **891** can now be ruled out for this pair. Six need a condition the server cannot yet evaluate. Three remain possible at the first unresolved Story Manager decision.
 

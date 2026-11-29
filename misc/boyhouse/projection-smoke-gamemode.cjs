@@ -6,19 +6,24 @@ const { WorldProjectionReplica } = require("../../skymp5-client/src/campaign/wor
 const server = globalThis.mp;
 const community = process.env.BOYHOUSE_PROTOCOL_COMMUNITY === "1";
 const guestRestart = process.env.BOYHOUSE_GUEST_RESTART;
-const polls = community || guestRestart ? 400 : 80;
+const polls = community || guestRestart || process.env.BOYHOUSE_SCENE_GROUP ? 400 : 80;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const packet = (bot, content) => bot.send({ t: 1, contentJsonDump: JSON.stringify(content) });
 const scope = p => server.get(p.actor, "worldInstance");
 function receive(p) {
   for (const dump of p.bot.pollCustomPackets()) {
     const value = JSON.parse(dump);
-    if (value.customPacketType === "boyhouse.projection") assert.equal(p.replica.accept(value), true);
+    if (value.customPacketType === "boyhouse.projection") {
+      p.lastProjection = {kind:value.kind, sequence:value.sequence, index:value.index};
+      assert.equal(p.replica.accept(value), true);
+    }
   }
 }
 async function prepared(p) {
   for (let i = 0; i < polls; ++i) {
     receive(p);
+    if (process.env.BOYHOUSE_SCENE_GROUP && (!server.isConnected(p.user) || server.getUserActor(p.user) !== p.actor))
+      throw Error("The assigned character was detached during phase entry");
     if (p.replica.prepared()) {
       const baseline = p.replica.preparedBaseline();
       assert.equal(baseline.packetEpoch, server.getPacketEpoch(p.user));
@@ -30,7 +35,9 @@ async function prepared(p) {
     }
     await sleep(25);
   }
-  throw Error("No projection manifest arrived");
+  throw Error("No projection manifest arrived: " + JSON.stringify({ user:p.user, connected:server.isConnected(p.user),
+    lastPacket:p.lastProjection, replicaVersion:p.replica.version, resume:server.getCampaignResume(p.user)?.status }));
+
 }
 async function acknowledge(p) {
   await prepared(p);
@@ -87,7 +94,9 @@ async function finishCreation(p) {
     process.exit(0);
   }
   if (process.env.BOYHOUSE_PROTOCOL_DIALOGUE === "1") {
-    await require("./dialogue-smoke-gamemode.cjs")({ server, sleep, packet, prepared, acknowledge,
+    const run = process.env.BOYHOUSE_SCENE_GROUP
+      ? require("./scene-catalog-network-gamemode.cjs") : require("./dialogue-smoke-gamemode.cjs");
+    await run({ server, sleep, packet, prepared, acknowledge,
       login, command, finishCreation, scope, community });
     process.exit(0);
   }

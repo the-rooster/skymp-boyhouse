@@ -13,6 +13,8 @@
 #include "QuestVmState.h"
 #include "WorldState.h"
 #include "libespm/GroupUtils.h"
+#include "libespm/LinkedReference.h"
+#include "libespm/RecordFlags.h"
 #include "libespm/RecordHeaderAccess.h"
 #include <algorithm>
 #include <cmath>
@@ -21,6 +23,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <string_view>
 
 namespace {
 using Json = nlohmann::json;
@@ -34,6 +37,75 @@ std::string Destination(MpActor& owner, const std::string& areaId)
         std::string::npos)
     throw std::invalid_argument("Invalid campaign allocation area ID");
   return "campaign:" + std::to_string(owner.GetFormId()) + ":" + areaId;
+}
+
+// Linked actors and interactive objects have their own admission and load
+// lifecycle. Only a passive marker can accompany a requested reference solely
+// because a script may need its authored link.
+bool IsPassiveMarker(const espm::LookupResult& target, WorldState& world)
+{
+  if (!target.rec || target.rec->GetType() != "REFR" || target.rec->IsDeleted())
+    return false;
+  const auto& browser = world.GetEspm().GetBrowser();
+  auto& cache = world.GetEspmCache();
+  const auto data = espm::Convert<espm::REFR>(target.rec)->GetData(cache);
+  if (!data.loc || !data.baseId)
+    return false;
+  const auto base = browser.LookupById(target.ToGlobalId(data.baseId));
+  if (!base.rec || base.rec->IsDeleted() || base.rec->GetType() != "STAT" ||
+      !(base.rec->GetFlags() & espm::RecordFlags::IsMarker))
+    return false;
+
+  bool passive = true;
+  espm::RecordHeaderAccess::IterateFields(
+    base.rec,
+    [&](const char* tag, uint32_t, const char*) {
+      if (!std::memcmp(tag, "VMAD", 4) || !std::memcmp(tag, "DEST", 4))
+        passive = false;
+    }, cache);
+  espm::RecordHeaderAccess::IterateFields(
+    target.rec,
+    [&](const char* tag, uint32_t, const char*) {
+      const std::string_view field(tag, 4);
+      if (field != "EDID" && field != "NAME" && field != "DATA" &&
+          field != "XLCN" && field != "XSCL" && field != "XLKR" &&
+          field != "XESP")
+        passive = false;
+    }, cache);
+  return passive;
+}
+
+std::vector<uint32_t> WithLinkedMarkers(WorldState& world,
+                                       const std::vector<uint32_t>& originals)
+{
+  const auto& browser = world.GetEspm().GetBrowser();
+  std::set<uint32_t> seen;
+  // Keep the original allocation order. Visit each reference once, including
+  // when links form cycles or several NPCs share a marker.
+  std::vector<uint32_t> expanded;
+  for (const auto id : originals)
+    if (seen.insert(id).second)
+      expanded.push_back(id);
+  for (size_t i = 0; i < expanded.size(); ++i) {
+    const auto source = browser.LookupById(expanded[i]);
+    const auto links = espm::GetLinkedReferenceIds(source, world.GetEspmCache());
+    if (links.empty())
+      continue;
+    const auto frame = source.ToGlobalId(espm::GetWorldOrCell(browser, source.rec));
+    for (const auto targetId : links) {
+      if (seen.contains(targetId))
+        continue;
+      const auto target = browser.LookupById(targetId);
+      if (!frame || !IsPassiveMarker(target, world) ||
+          target.ToGlobalId(espm::GetWorldOrCell(browser, target.rec)) != frame)
+        continue;
+      if (expanded.size() >= 4096)
+        throw std::runtime_error("Campaign linked markers exceed allocation batch limit");
+      expanded.push_back(targetId);
+      seen.insert(targetId);
+    }
+  }
+  return expanded;
 }
 
 std::string Identity(const DynamicFields& fields)
@@ -355,7 +427,8 @@ struct Allocation
   }
   std::vector<uint32_t> Prepare(const std::vector<uint32_t>& originals,
                                 MpChangeForm& state,
-                                std::vector<MpChangeForm>& copies)
+                                std::vector<MpChangeForm>& copies,
+                                const std::vector<uint32_t>& requested)
   {
     std::map<uint32_t, uint32_t> ids;
 
@@ -388,7 +461,7 @@ struct Allocation
     // Prepare the return value too: no allocation is allowed to make a
     // successful commit appear to have failed to its caller.
     std::vector<uint32_t> result;
-    for (const auto original : originals)
+    for (const auto original : requested)
       result.push_back(ids.at(original));
     return result;
   }
@@ -482,7 +555,8 @@ std::vector<uint32_t> CampaignReferenceFactory::EnsureForInstance(
   Allocation allocation(owner, instance, encounterLevel);
   std::vector<MpChangeForm> copies;
   auto state = owner.GetChangeForm();
-  auto result = allocation.Prepare(originals, state, copies);
+  const auto expanded = WithLinkedMarkers(allocation.world, originals);
+  auto result = allocation.Prepare(expanded, state, copies, originals);
   if (!copies.empty() || state.dynamicFields != owner.GetDynamicFields())
     allocation.world.CommitCampaignReferences(owner, std::move(state), copies);
   return result;
@@ -596,8 +670,8 @@ void CampaignReferenceFactory::ValidateExistingArea(MpActor& owner,
       fields.GetValueDump(kAllocations) == "null")
     throw std::runtime_error("Existing campaign allocation is missing");
   Allocation allocation(owner, instance, 1, false);
-  for (const auto original :
-       AreaOriginals(owner, worldOrCell, center, radius)) {
+  const auto roots = AreaOriginals(owner, worldOrCell, center, radius);
+  for (const auto original : WithLinkedMarkers(allocation.world, roots)) {
     // Index-only bindings may be adopted by explicit preparation, never by
     // resume. Deleted/disabled copies still satisfy the saved allocation.
     if (!allocation.ledger.at("copies").contains(
@@ -748,7 +822,14 @@ std::shared_ptr<const SaveReceipt> CampaignReferenceFactory::RecoverVisitor(
   if (baseline.at("campaignIdentity") == allocation.identity)
     throw std::runtime_error(
       "Personal and visited campaign identities coincide");
-  std::set<uint32_t> destinationRefs(originals.begin(), originals.end());
+  const auto expanded = WithLinkedMarkers(*world, originals);
+  const std::set<uint32_t> roots(originals.begin(), originals.end());
+  for (const auto id : expanded)
+    if (!roots.contains(id) &&
+        (!allocation.ledger.at("copies").contains(allocation.OriginalKey(id)) ||
+         !allocation.Existing(id)))
+      throw std::runtime_error("Linked marker requires personal area preparation");
+  std::set<uint32_t> destinationRefs(expanded.begin(), expanded.end());
   for (const auto& [key, target] : allocation.ledger.at("copies").items()) {
     const auto id = FormDesc::FromString(key).ToFormId(world->espmFiles);
     auto* copy = allocation.Existing(id, false);
@@ -762,7 +843,7 @@ std::shared_ptr<const SaveReceipt> CampaignReferenceFactory::RecoverVisitor(
       "Personal recovery projection exceeds its area limit");
   auto state = visitor.GetChangeForm();
   std::vector<MpChangeForm> copies;
-  allocation.Prepare(originals, state, copies);
+  allocation.Prepare(originals, state, copies, originals);
   const auto x = static_cast<int>(position.x / 4096),
              y = static_cast<int>(position.y / 4096);
   // A first-time entry needs genuine load events. A reconnect may only

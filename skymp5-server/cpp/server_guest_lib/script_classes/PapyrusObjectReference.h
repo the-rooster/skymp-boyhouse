@@ -58,6 +58,9 @@ public:
   VarValue GetNthLinkedRef(VarValue self,
                            const std::vector<VarValue>& arguments);
 
+  VarValue GetEditorLocation(VarValue self,
+                             const std::vector<VarValue>& arguments);
+
   VarValue GetParentCell(VarValue self,
                          const std::vector<VarValue>& arguments);
 

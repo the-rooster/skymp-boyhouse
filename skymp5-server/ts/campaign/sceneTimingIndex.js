@@ -1,5 +1,6 @@
 "use strict";
 
+const { prepareTimingIndex } = require("./sceneDialogueClock");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
@@ -25,7 +26,7 @@ async function loadSceneTimingIndex(file, settings, nativeOrder) {
     for await (const chunk of fs.createReadStream(path.resolve(settings.dataDir, files[i]))) hash.update(chunk);
     if (hash.digest("hex") !== source.sha256) throw Error("Dialogue timing source differs: " + source.file);
   }
-  return index;
+  return prepareTimingIndex(index);
 }
 
 module.exports = { loadSceneTimingIndex };

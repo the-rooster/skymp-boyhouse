@@ -14,6 +14,9 @@ class MpActor;
 class CampaignCondition
 {
 public:
+  // Shared by location-alias conditions and Papyrus Form.HasKeyword.
+  static bool LocationHasKeyword(MpActor& actor, uint32_t locationId,
+                                 uint32_t keywordId);
   using MapForm = std::function<uint32_t(uint32_t)>;
   struct Context
   {
@@ -36,6 +39,9 @@ public:
                                    const MapForm& mapForm);
   void SetVariableName(std::string name);
   void Validate() const;
+  // Read-only journal predicates can also run while Story Manager is
+  // evaluating a candidate, before it has a transaction to commit.
+  bool EvaluateQuestJournal(MpActor& owner) const;
   static bool Evaluate(const std::vector<CampaignCondition>& conditions,
                        const Context& context);
 

@@ -1,7 +1,68 @@
 #include "libespm/REFR.h"
+#include "libespm/CombineBrowser.h"
+#include "libespm/LinkedReference.h"
 #include "libespm/RecordHeaderAccess.h"
+#include <stdexcept>
 
 namespace espm {
+
+namespace {
+template <class F>
+void VisitLinkedReferences(const LookupResult& placed,
+                           CompressedFieldsCache& cache, F visit)
+{
+  const auto isPlaced = [](const RecordHeader* record) {
+    return record && !record->IsDeleted() &&
+      (record->GetType() == "REFR" || record->GetType() == "ACHR");
+  };
+  if (!isPlaced(placed.rec) || !placed.parent)
+    return;
+  RecordHeaderAccess::IterateFields(
+    placed.rec,
+    [&](const char* tag, uint32_t size, const char* data) {
+      if (std::memcmp(tag, "XLKR", 4))
+        return;
+      if (size != 4 && size != 8)
+        throw std::runtime_error("Malformed placed reference XLKR");
+      uint32_t rawKeyword = 0;
+      if (size == 8)
+        std::memcpy(&rawKeyword, data, sizeof(rawKeyword));
+      uint32_t rawTarget;
+      std::memcpy(&rawTarget, data + size - sizeof(rawTarget), sizeof(rawTarget));
+      const auto target = rawTarget ? placed.ToGlobalId(rawTarget) : 0;
+      visit(rawKeyword ? placed.ToGlobalId(rawKeyword) : 0,
+            target && isPlaced(placed.parent->LookupById(target).rec) ? target : 0);
+    },
+    cache);
+}
+}
+
+uint32_t GetLinkedReferenceId(const LookupResult& placed, uint32_t keyword,
+                              CompressedFieldsCache& cache)
+{
+  uint32_t target = 0;
+  bool matched = false;
+  VisitLinkedReferences(placed, cache, [&](uint32_t key, uint32_t id) {
+    if (key != keyword)
+      return;
+    if (matched)
+      throw std::runtime_error("Duplicate placed reference link keyword");
+    matched = true;
+    target = id;
+  });
+  return target;
+}
+
+std::vector<uint32_t> GetLinkedReferenceIds(const LookupResult& placed,
+                                            CompressedFieldsCache& cache)
+{
+  std::vector<uint32_t> result;
+  VisitLinkedReferences(placed, cache, [&](uint32_t, uint32_t target) {
+    if (target)
+      result.push_back(target);
+  });
+  return result;
+}
 
 REFR::Data REFR::GetData(
   CompressedFieldsCache& compressedFieldsCache) const noexcept

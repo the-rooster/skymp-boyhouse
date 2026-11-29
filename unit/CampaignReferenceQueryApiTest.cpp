@@ -4,6 +4,8 @@
 #include "QuestJournal.h"
 #include "TestUtils.hpp"
 #include "libespm/GroupUtils.h"
+#include "libespm/LinkedReference.h"
+#include "script_classes/PapyrusObjectReference.h"
 #include "libespm/RecordHeaderAccess.h"
 #include "script_objects/CampaignFormObject.h"
 #include <catch2/catch_all.hpp>
@@ -24,7 +26,7 @@ std::vector<std::shared_ptr<PexScript>> QueryBaseScripts()
        std::vector<std::pair<std::string, std::string>>{
          { "Form", "" }, { "ObjectReference", "Form" },
          { "Actor", "ObjectReference" }, { "Cell", "Form" },
-         { "WorldSpace", "Form" } }) {
+         { "WorldSpace", "Form" }, { "Location", "Form" } }) {
     auto script = std::make_shared<PexScript>();
     script->source = name;
     Object object;
@@ -158,6 +160,86 @@ struct QueryFixture
     throw std::runtime_error("Owned test data has no Tamriel exterior cell");
   }
 };
+}
+
+TEST_CASE("Strict Papyrus resolves Castle Dour location keywords through Form",
+          "[CampaignReferenceQueryApi][LocationHasKeyword][espm]")
+{
+  QueryFixture f;
+  constexpr uint32_t castleDour = 0x2008a;
+  constexpr uint32_t castleKeyword = 0x1cd57;
+  constexpr uint32_t unrelated = 0x5d5e6;
+  const auto keyword = VarValue(f.Resolve(castleKeyword));
+  REQUIRE(static_cast<bool>(f.Query(castleDour, "HasKeyword", { keyword })));
+  REQUIRE_FALSE(static_cast<bool>(
+    f.Query(castleDour, "HasKeyword", { VarValue(f.Resolve(unrelated)) })));
+  REQUIRE_THROWS(f.Query(castleDour, "HasKeyword", {}));
+  REQUIRE_THROWS(f.Query(castleDour, "HasKeyword", { VarValue::None() }));
+  REQUIRE_THROWS(f.Query(castleDour, "HasKeyword", { VarValue(f.Resolve(kItem)) }));
+  REQUIRE_THROWS(f.Query(kNpc, "HasKeyword", { keyword }));
+}
+
+TEST_CASE("Authored linked references distinguish keywords and master indices",
+          "[Papyrus][LinkedReference][espm]")
+{
+  const auto& browser = GetEspmLoader().GetBrowser();
+  const auto linked = [&](uint32_t id, uint32_t keyword) {
+    return espm::GetLinkedReferenceId(browser.LookupById(id), keyword,
+                                      browser.GetCache());
+  };
+  REQUIRE(linked(0xaad7d, 0) == 0xaad47);
+  REQUIRE(linked(0xaad7d, 0x5d5e6) == 0xaad42);
+  REQUIRE(linked(0xaad7d, 0x44026) == 0);
+  REQUIRE(linked(0x199b3, 0x79ab9) == 0x661a2); // Actor placement.
+  REQUIRE(linked(0x3eabb, 0) == 0x3eaba); // Four-byte unkeyworded XLKR.
+  REQUIRE(linked(0x040177de, 0x0401debb) == 0x0401e086);
+}
+
+TEST_CASE("Both Papyrus VMs isolate linked reference lookups",
+          "[Quest][Papyrus][LinkedReference][espm]")
+{
+  QueryFixture f;
+  auto& world = f.server.worldState;
+  const auto& browser = world.GetEspm().GetBrowser();
+  constexpr uint32_t source = 0xaad7d, keyed = 0xaad42, unkeyed = 0xaad47;
+  constexpr uint32_t keyword = 0x5d5e6, otherKeyword = 0x44026;
+  PapyrusObjectReference ordinary;
+  EspmGameObject key(browser.LookupById(keyword));
+  auto& shared = world.GetFormAt<MpObjectReference>(source);
+  auto& sharedTarget = world.GetFormAt<MpObjectReference>(keyed);
+  REQUIRE(ordinary.GetLinkedRef(shared.ToVarValue(), { VarValue(&key) }) ==
+          sharedTarget.ToVarValue());
+  REQUIRE(ordinary.GetLinkedRef(shared.ToVarValue(), {}) ==
+          world.GetFormAt<MpObjectReference>(unkeyed).ToVarValue());
+
+  const auto bind = [&](uint32_t original, uint32_t id, uint32_t base) -> auto& {
+    world.AddForm(std::make_unique<MpObjectReference>(
+                    LocationalData{}, FormCallbacks::DoNothing(), base, "ACTI"),
+                  id);
+    auto& copy = world.GetFormAt<MpObjectReference>(id);
+    copy.SetWorldInstance(f.owner->GetWorldInstance());
+    copy.SetInventory(Inventory());
+    CampaignReferenceBinding::Bind(*f.owner, original, copy);
+    return copy;
+  };
+  auto& privateSource = bind(source, 0xff001010, 0xa3440);
+  // Shared targets already exist. Missing private copies still block the call.
+  REQUIRE_THROWS(f.Query(source, "GetLinkedRef", { VarValue(f.Resolve(keyword)) }));
+  REQUIRE_THROWS(ordinary.GetLinkedRef(privateSource.ToVarValue(), { VarValue(&key) }));
+  auto& privateKeyed = bind(keyed, 0xff001011, 0xa3440);
+  bind(unkeyed, 0xff001012, 0xa3446);
+  privateKeyed.Disable();
+  REQUIRE(ordinary.GetLinkedRef(privateSource.ToVarValue(), { VarValue(&key) }) ==
+          privateKeyed.ToVarValue());
+  REQUIRE(f.Query(source, "GetLinkedRef", { VarValue(f.Resolve(keyword)) }) ==
+          VarValue(f.Resolve(keyed)));
+  REQUIRE(f.Query(source, "GetLinkedRef", { VarValue::None() }) ==
+          VarValue(f.Resolve(unkeyed)));
+  REQUIRE(f.Query(source, "GetLinkedRef", { VarValue(f.Resolve(otherKeyword)) }) ==
+          VarValue::None());
+  REQUIRE_THROWS(f.Query(source, "GetLinkedRef", { VarValue(f.Resolve(keyed)) }));
+  privateKeyed.SetWorldInstance(f.stranger->GetWorldInstance());
+  REQUIRE_THROWS(f.Query(source, "GetLinkedRef", { VarValue(f.Resolve(keyword)) }));
 }
 
 TEST_CASE("Campaign spatial queries read the owner and its private NPC",
@@ -340,4 +422,17 @@ TEST_CASE("A campaign query read conflict rolls back journal and rewards",
   REQUIRE(f.owner->GetDynamicFields().GetValueDump(QuestJournal::kProperty) ==
           before);
   REQUIRE(f.owner->GetInventory().GetItemCount(0xf) == 10);
+}
+
+TEST_CASE(
+  "Strict campaign GetEditorLocation reads the original of the bound copy",
+  "[CampaignReferenceQueryApi][GetEditorLocation][espm]")
+{
+  QueryFixture f;
+  REQUIRE(f.Query(kNpc, "GetEditorLocation") == VarValue(f.Resolve(0x1f871)));
+  REQUIRE(f.Query(0x14, "GetEditorLocation") == VarValue::None());
+  REQUIRE_THROWS(f.Query(kNpc, "GetEditorLocation", { VarValue(0) }));
+  REQUIRE_THROWS(f.Query(kItem, "GetEditorLocation")); // no bound copy
+  REQUIRE_FALSE(f.server.worldState.LookupFormByIdNoLoad(kNpc));
+  REQUIRE_FALSE(f.server.worldState.LookupFormByIdNoLoad(kItem));
 }

@@ -355,3 +355,20 @@ test("a guest cannot adopt a host snapshot as a personal recovery", () => {
   assert.throws(() => authority.confirmPersonalResume(2, "campaign:2:town"));
   assert.equal(authority.snapshot(2).visit, null);
 });
+
+test("a detached visitor cannot interrupt the owner's dialogue before party reconciliation", () => {
+  const {authority, adapter, scopes} = fixture();
+  authority.enter(1, 1, "town");
+  authority.invite(1, 2);
+  authority.accept(2, 1);
+  authority.enter(2, 1, "town");
+  assert.equal(authority.canObserveScene(2, 1), true);
+  scopes.delete(2);
+  const getInstance = adapter.getInstance;
+  adapter.getInstance = id => {
+    assert.notEqual(id, 2, "A detached actor cannot answer native instance queries");
+    return getInstance(id);
+  };
+  assert.equal(authority.canObserveScene(2, 1), false);
+  assert.equal(authority.canObserveScene(1, 1), true);
+});

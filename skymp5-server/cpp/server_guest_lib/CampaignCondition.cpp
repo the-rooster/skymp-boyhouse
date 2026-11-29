@@ -68,9 +68,13 @@ espm::LookupResult StaticOperand(MpActor& actor, uint32_t id, const char* type)
   return record;
 }
 
-bool LocationHasKeyword(WorldState& world, const espm::LookupResult& location,
-                        uint32_t keyword)
+}
+
+bool CampaignCondition::LocationHasKeyword(MpActor& actor, uint32_t locationId,
+                                          uint32_t keyword)
 {
+  const auto location = StaticOperand(actor, locationId, "LCTN");
+  StaticOperand(actor, keyword, "KYWD");
   std::optional<uint32_t> count, entries;
   bool found = false;
   espm::RecordHeaderAccess::IterateFields(
@@ -85,7 +89,7 @@ bool LocationHasKeyword(WorldState& world, const espm::LookupResult& location,
       } else if (!std::memcmp(tag, "KWDA", 4)) {
         if (entries || size % sizeof(uint32_t))
           throw std::runtime_error("Invalid location keywords");
-        entries = size / sizeof(uint32_t);
+        entries = size / uint32_t{ sizeof(uint32_t) };
         for (uint32_t i = 0; i < *entries; ++i) {
           uint32_t raw;
           std::memcpy(&raw, bytes + i * sizeof(raw), sizeof(raw));
@@ -94,11 +98,10 @@ bool LocationHasKeyword(WorldState& world, const espm::LookupResult& location,
         }
       }
     },
-    world.GetEspmCache());
+    actor.GetParent()->GetEspmCache());
   if (count.value_or(0) != entries.value_or(0) || (entries && !count))
     throw std::runtime_error("Location keyword count mismatch");
   return found;
-}
 }
 
 CampaignCondition CampaignCondition::Compile(const espm::CTDA& data,
@@ -230,13 +233,13 @@ double CampaignCondition::Read(const Context& context) const
       context.resolveLocationAlias(context.owningQuest, parameter1);
     if (!id)
       return 0;
-    const auto location = StaticOperand(context.actor, id, "LCTN");
     // Both predicates inspect the aliased location itself. Parent locations
     // do not supply an identity match or inherited keywords.
-    if (function == Function::LocAliasIsLocation)
+    if (function == Function::LocAliasIsLocation) {
+      StaticOperand(context.actor, id, "LCTN");
       return id == parameter2;
-    return LocationHasKeyword(*context.actor.GetParent(), location,
-                              parameter2);
+    }
+    return LocationHasKeyword(context.actor, id, parameter2);
   }
   if (function == Function::IsAliasRef) {
     if (!context.resolveReferenceAlias)
@@ -366,6 +369,16 @@ bool CampaignCondition::Compare(double actual, double expected) const
       return actual <= expected;
   }
   throw std::logic_error("Invalid campaign condition comparison");
+}
+
+bool CampaignCondition::EvaluateQuestJournal(MpActor& owner) const
+{
+  if ((function != Function::QuestRunning && function != Function::Stage &&
+       function != Function::StageDone && function != Function::QuestCompleted) ||
+      comparisonGlobal)
+    throw std::runtime_error("Expected a literal comparison against the campaign journal");
+  StaticOperand(owner, parameter1, "QUST");
+  return Compare(Read({ owner, 0, {}, {}, {} }), comparisonValue);
 }
 
 bool CampaignCondition::Evaluate(

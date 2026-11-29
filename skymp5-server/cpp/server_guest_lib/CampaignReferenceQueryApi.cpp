@@ -1,9 +1,12 @@
 #include "CampaignReferenceQueryApi.h"
+#include "CampaignCondition.h"
 #include "CampaignReferenceBinding.h"
+#include "LocationalDataUtils.h"
 #include "MpActor.h"
 #include "QuestJournal.h"
 #include "WorldState.h"
 #include "libespm/GroupUtils.h"
+#include "libespm/LinkedReference.h"
 #include "libespm/RecordHeaderAccess.h"
 #include <cmath>
 #include <cstring>
@@ -99,6 +102,43 @@ std::pair<bool, uint32_t> CoordinateFrame(MpActor& actor,
 void CampaignReferenceQueryApi::Register(VirtualMachine& vm, MpActor& actor,
                                          FormId formId, Resolve resolve)
 {
+  // HasKeyword is declared by Form. Location receivers use their static
+  // record's keywords. Other receiver types require their own semantics.
+  vm.RegisterFunction(
+    "Form", "HasKeyword", FunctionType::Method,
+    [&, formId](VarValue self, std::vector<VarValue> args) {
+      if (args.size() != 1)
+        throw std::invalid_argument("HasKeyword takes one keyword");
+      return VarValue(CampaignCondition::LocationHasKeyword(
+        actor, formId(self), formId(args.front())));
+    });
+
+  vm.RegisterFunction(
+    "ObjectReference", "GetLinkedRef", FunctionType::Method,
+    [&, formId, resolve](VarValue self, std::vector<VarValue> args) {
+      if (args.size() > 1)
+        throw std::invalid_argument("GetLinkedRef takes one optional keyword");
+      auto& world = *actor.GetParent();
+      const auto& browser = world.GetEspm().GetBrowser();
+      uint32_t keyword = 0;
+      if (!args.empty() && args.front() != VarValue::None()) {
+        keyword = formId(args.front());
+        const auto key = browser.LookupById(keyword);
+        if (!key.rec || key.rec->IsDeleted() || key.rec->GetType() != "KYWD")
+          throw std::invalid_argument("GetLinkedRef requires a keyword");
+      }
+      const auto original = formId(self);
+      Read(actor, original);
+      const auto target = espm::GetLinkedReferenceId(
+        browser.LookupById(original), keyword, world.GetEspmCache());
+      if (!target)
+        return VarValue::None();
+      // An authored link whose copy is missing cannot be reported as absent.
+      // Resolve and enroll the actual private target in the same transaction.
+      Read(actor, target);
+      return VarValue(resolve(target));
+    });
+
   for (const bool angle : { false, true }) {
     for (size_t axis = 0; axis < 3; ++axis) {
       const auto name = std::string(angle ? "GetAngle" : "GetPosition") +
@@ -143,6 +183,21 @@ void CampaignReferenceQueryApi::Register(VirtualMachine& vm, MpActor& actor,
       // Subtract and square in double precision: valid float coordinates can
       // otherwise overflow before the final distance is range-checked.
       return VarValue(FiniteCoordinate(std::hypot(dx, dy, dz)));
+    });
+
+  vm.RegisterFunction(
+    "ObjectReference", "GetEditorLocation", FunctionType::Method,
+    [&, formId, resolve](VarValue self, std::vector<VarValue> args) {
+      NoArguments(args);
+      const auto id = formId(self);
+      Read(actor, id); // Validate the owner/copy and track its transaction read.
+      if (id == 0x14)
+        return VarValue::None();
+      auto& world = *actor.GetParent();
+      const auto loc = LocationalDataUtils::GetEditorLocation(
+        world.GetEspm().GetBrowser(), id, world.GetEspmCache());
+      return loc.rec ? VarValue(resolve(loc.ToGlobalId(loc.rec->GetId())))
+                     : VarValue::None();
     });
 
   vm.RegisterFunction(

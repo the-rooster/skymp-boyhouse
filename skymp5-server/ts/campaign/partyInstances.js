@@ -59,7 +59,7 @@ class PartyInstances {
 
   canObserveScene(actor, owner) {
     const visit = this.visits.get(actor);
-    return !!visit && visit.owner === owner && this.hostAvailable(owner, visit.area, true) &&
+    return !!visit && visit.owner === owner && this.adapter.exists(actor) && this.hostAvailable(owner, visit.area, true) &&
       (actor === owner || this.sameParty(actor, owner)) &&
       this.adapter.getInstance(actor) === this.key(owner, visit.area) &&
       this.adapter.isInside(actor, this.areas.get(visit.area));

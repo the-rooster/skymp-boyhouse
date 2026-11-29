@@ -136,10 +136,10 @@ function probe(mode) {
       assert.equal(event.storySelection.outcome, "blocked");
       // Both speaking orders exclude all three GenericScenesSpecial entries
       // on their original prerequisites, without selecting or drawing one.
-      assert.deepEqual(event.storySelection.nodeIds, [0x5b, 0x15fce, 0xbc3ee]);
-      assert.equal(event.storySelection.nodeId, 0xbc3ee);
+      assert.deepEqual(event.storySelection.nodeIds, [0x5b, 0x15fce, 0x340c4, 0x18958, 0x18955]);
+      assert.equal(event.storySelection.nodeId, 0x18955);
       assert.equal(event.storySelection.questId, 0);
-      assert.match(event.storySelection.detail, /bc3ee:Skyrim\.esm: CTDA 58 at index 0/);
+      assert.match(event.storySelection.detail, /random selection requires a draw/);
     } else if (mode === "vanilla-entry-fixture") {
       const {fileIndex, record} = server.lookupEspmRecordById(banneredMareQuest);
       assert.equal(fileIndex, 0);

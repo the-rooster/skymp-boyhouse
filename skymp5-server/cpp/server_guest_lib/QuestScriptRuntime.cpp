@@ -22,6 +22,7 @@
 #include "libespm/SceneActionData.h"
 #include "libespm/StoryEventRouteIndex.h"
 #include "papyrus-vm/Reader.h"
+#include "script_classes/PapyrusDebug.h"
 #include "script_classes/PapyrusQuest.h"
 #include "script_compatibility_policies/HeuristicPolicy.h"
 #include "script_objects/CampaignAliasObject.h"
@@ -1012,9 +1013,18 @@ Json BuildSceneDialoguePlan(MpActor& owner, uint32_t questId, uint32_t sceneId)
   if (scene.duplicateActionIndices)
     throw StartupBlocked{ "scene.action-index",
                           "Scene action indices are not unique" };
-  if (scene.actions.empty() || scene.actions.size() != scene.phases.size())
-    throw StartupBlocked{ "scene.phase-layout",
-                          "Scene requires one dialogue action per phase" };
+  if (scene.actions.empty())
+    throw StartupBlocked{ "scene.phase-layout", "Scene has no actions" };
+  // The action table may be grouped by actor. SNAM and ENAM determine when
+  // each action runs; INAM remains its identity for the network cursor.
+  std::vector<const espm::SceneActionData::Action*> byPhase(scene.phases.size());
+  for (const auto& action : scene.actions) {
+    if (action.startPhase != action.endPhase ||
+        action.startPhase >= byPhase.size() || byPhase[action.startPhase])
+      throw StartupBlocked{ "scene.phase-layout",
+                            "Scene needs simultaneous or multi-phase actions" };
+    byPhase[action.startPhase] = &action;
+  }
   for (size_t i = 0; i < scene.phases.size(); ++i) {
     const auto& phase = scene.phases[i];
     if (phase.unknownFields || phase.startConditionCount ||
@@ -1075,17 +1085,16 @@ Json BuildSceneDialoguePlan(MpActor& owner, uint32_t questId, uint32_t sceneId)
   }
 
   Json lines = Json::array();
-  for (const auto& action : scene.actions) {
+  for (const auto* slot : byPhase) {
+    // A phase with no action, condition or script has nothing to wait for.
+    if (!slot)
+      continue;
+    const auto& action = *slot;
     const auto label = "Scene action " + std::to_string(action.index);
     if (action.type != 0)
       throw StartupBlocked{
         "scene.action-type", label + " has type " + std::to_string(action.type)
       };
-    if (action.startPhase != lines.size() ||
-        action.endPhase != action.startPhase)
-      throw StartupBlocked{ "scene.phase-layout",
-                            label +
-                              " is not a successive single-phase action" };
     if (action.unknownFields || action.flags || !action.packageIds.empty() ||
         action.timerSeconds || action.headtrackActorAlias != -1 ||
         action.emotionType.value_or(0) || action.emotionValue.value_or(0))
@@ -1647,6 +1656,8 @@ bool QuestScriptRuntime::Execute(
       }
     }
     VirtualMachine vm(scripts);
+    PapyrusDebug::RegisterCampaignUserLogs(
+      vm, QuestJournal::Owner(actor).GetFormId(), world.logger);
     vm.SetStrictExecution(true);
     if (startup)
       vm.SetUnboundMemberObserver([&](IGameObject& receiver, const char* type,

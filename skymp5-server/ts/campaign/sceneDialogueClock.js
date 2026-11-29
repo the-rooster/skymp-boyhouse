@@ -4,7 +4,9 @@ const realtime = { now: () => performance.now(), setTimeout, clearTimeout };
 const maxTimeout = 0x7fffffff; // Node treats larger delays as a 1 ms timeout.
 const topicKey = /^[1-9a-f][a-f0-9]{0,5}:[^/\\:\x00-\x1f]+\.[eE][sS][mMpPlL]$/;
 
-function topicDurations(index, ids, descFromId) {
+const prepared = new WeakSet();
+
+function validateIndex(index) {
   if (index?.schemaVersion !== 1 || index.language !== "en" ||
       !Array.isArray(index.sources) || !index.sources.length ||
       !index.topics || typeof index.topics !== "object" || Array.isArray(index.topics))
@@ -22,6 +24,22 @@ function topicDurations(index, ids, descFromId) {
     if (!topicKey.test(key) || !Number.isSafeInteger(value) || value <= 0)
       throw Error("Invalid scene topic duration for " + key);
   }
+}
+
+// The loader supplies plain JSON and verifies the game files. Freeze every
+// field consumed during playback before sharing this check across scene runs.
+function prepareTimingIndex(index) {
+  validateIndex(index);
+  for (const source of index.sources) Object.freeze(source);
+  Object.freeze(index.sources);
+  Object.freeze(index.topics);
+  Object.freeze(index);
+  prepared.add(index);
+  return index;
+}
+
+function topicDurations(index, ids, descFromId) {
+  if (!prepared.has(index)) validateIndex(index);
   return ids.map(id => {
     if (!Number.isSafeInteger(id) || id <= 0 || id >= 0xff000000)
       throw Error("Invalid planned scene topic");
@@ -134,4 +152,4 @@ function playTimedScene(cursor, timingIndex, descFromId, clock = realtime) {
   }
 }
 
-module.exports = { playTimedScene };
+module.exports = { playTimedScene, prepareTimingIndex };

@@ -9,11 +9,15 @@
 #include "libespm/QuestLifecycleData.h"
 #include "libespm/StoryEventRouteIndex.h"
 #include "save_storages/ISaveStorage.h"
+#include "script_classes/PapyrusDebug.h"
 #include "script_objects/CampaignAliasObject.h"
 #include "script_objects/CampaignFormObject.h"
 #include "script_objects/CampaignQuestObject.h"
 #include "script_objects/MpFormGameObject.h"
 #include "script_storages/BsaArchiveScriptStorage.h"
+#include <spdlog/sinks/callback_sink.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <sstream>
 #include <fstream>
 #include <limits>
 #include <tuple>
@@ -4258,4 +4262,50 @@ TEST_CASE("Startup fragments report only declared operations on their actual "
       probe(), Catch::Matchers::ContainsSubstring("Method not found"));
   }
   REQUIRE(QuestJournal::Snapshot(actor) == before);
+}
+
+TEST_CASE("Campaign Debug user logs are bounded and scoped to each VM",
+          "[CampaignUserLogs][QuestScriptRuntime]")
+{
+  std::ostringstream output;
+  const auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(output);
+  const auto logger = std::make_shared<spdlog::logger>("campaign-test", sink);
+  logger->set_pattern("%v");
+  const std::vector<std::shared_ptr<PexScript>> scripts;
+  VirtualMachine host(scripts), other(scripts), offline(scripts);
+  for (auto* vm : { &host, &other, &offline })
+    vm->SetStrictExecution(true);
+  PapyrusDebug::RegisterCampaignUserLogs(host, 50, logger);
+  PapyrusDebug::RegisterCampaignUserLogs(other, 100, logger);
+  PapyrusDebug::RegisterCampaignUserLogs(offline, 150, nullptr);
+  const auto call = [](VirtualMachine& vm, const char* name,
+                       std::vector<VarValue> args) {
+    return vm.CallStatic("Debug", name, args);
+  };
+  const VarValue name("CW"), upper("cw"), message("private diagnostic");
+  REQUIRE_FALSE(static_cast<bool>(call(offline, "OpenUserLog", { name })));
+  REQUIRE(static_cast<bool>(call(host, "OpenUserLog", { name })));
+  REQUIRE_FALSE(static_cast<bool>(call(host, "OpenUserLog", { upper })));
+  REQUIRE_FALSE(static_cast<bool>(call(other, "TraceUser", { name, message })));
+  REQUIRE(static_cast<bool>(call(other, "OpenUserLog", { name })));
+  REQUIRE(static_cast<bool>(call(host, "TraceUser", { upper, message, VarValue(1) })));
+  REQUIRE(output.str().find("[campaign 50] [cw] private diagnostic") != std::string::npos);
+  REQUIRE(call(host, "CloseUserLog", { upper }) == VarValue::None());
+  REQUIRE_FALSE(static_cast<bool>(call(host, "TraceUser", { name, message })));
+  REQUIRE(static_cast<bool>(call(other, "TraceUser", { name, message })));
+  REQUIRE(output.str().find("[campaign 100] [cw] private diagnostic") != std::string::npos);
+  const auto broken = std::make_shared<spdlog::sinks::callback_sink_mt>(
+    [](const auto&) { throw std::runtime_error("diagnostic sink is offline"); });
+  logger->sinks() = { broken };
+  REQUIRE_FALSE(static_cast<bool>(call(other, "TraceUser", { name, message })));
+  logger->sinks().push_back(sink);
+  REQUIRE(static_cast<bool>(call(other, "TraceUser", { name, message })));
+  REQUIRE(static_cast<bool>(call(host, "OpenUserLog", { name })));
+  REQUIRE_FALSE(static_cast<bool>(call(host, "TraceUser",
+                                      { name, VarValue(std::string(65537, 'z')) })));
+  REQUIRE_FALSE(static_cast<bool>(call(host, "TraceUser", { name, message, VarValue(3) })));
+  REQUIRE_THROWS(call(host, "OpenUserLog", { VarValue(1) }));
+  for (size_t i = 1; i < 128; ++i)
+    REQUIRE(static_cast<bool>(call(host, "TraceUser", { name, message })));
+  REQUIRE_FALSE(static_cast<bool>(call(host, "TraceUser", { name, message })));
 }

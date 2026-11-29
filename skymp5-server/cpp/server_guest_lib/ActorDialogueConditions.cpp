@@ -1,5 +1,6 @@
 #include "ActorDialogueConditions.h"
 #include "ActorDialogueEditorLocation.h"
+#include "CampaignCondition.h"
 #include "CampaignFactionApi.h"
 #include "MpActor.h"
 #include "QuestJournal.h"
@@ -124,6 +125,16 @@ bool EvaluateClause(MpActor& actor1, MpActor& actor2, MpActor* campaignOwner,
   uint32_t raw;
   std::memcpy(&raw, data.functionData, sizeof(raw));
   const auto id = raw ? record.ToGlobalId(raw) : 0;
+  // These functions read the event owner's quest, independent of which NPC
+  // spoke first. Reuse the quest runtime's numeric comparisons and selectors.
+  if (data.functionIndex == 56 || data.functionIndex == 58 ||
+      data.functionIndex == 59 || data.functionIndex == 543) {
+    if (!campaignOwner)
+      throw std::runtime_error("quest journal condition requires a campaign owner");
+    const auto condition = CampaignCondition::Compile(
+      data, [&](uint32_t rawId) { return rawId ? record.ToGlobalId(rawId) : 0; });
+    return condition.EvaluateQuestJournal(*campaignOwner);
+  }
   if (data.functionIndex == 67 &&
       data.runOnType == espm::CTDA::RunOnTypeFlags::Reference &&
       record.ToGlobalId(static_cast<uint32_t>(data.reference)) == 0x14) {

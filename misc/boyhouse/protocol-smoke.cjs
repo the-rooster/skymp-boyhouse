@@ -10,8 +10,10 @@ const dialogue = process.argv.includes("--dialogue");
 if (dialogue && !projection) throw Error("--dialogue requires --projection");
 const timingFile = dialogue && process.env.BOYHOUSE_DIALOGUE_TIMINGS
   ? path.resolve(process.env.BOYHOUSE_DIALOGUE_TIMINGS) : undefined;
-const start = dialogue ? [0, 0, 0] : [133857, -61130, 14662];
-const cell = dialogue ? 0x1605e : 60;
+const group = process.env.BOYHOUSE_SCENE_GROUP && JSON.parse(fs.readFileSync(process.env.BOYHOUSE_SCENE_GROUP, "utf8"));
+if (group && (!dialogue || community)) throw Error("Scene catalog replay requires a private three-client test");
+const start = group ? group.center : dialogue ? [0, 0, 0] : [133857, -61130, 14662];
+const cell = group ? group.worldOrCellId : dialogue ? 0x1605e : 60;
 if (community && !projection) throw Error("--community requires --projection");
 const state = fs.mkdtempSync(path.join(os.tmpdir(), "boyhouse-protocol-"));
 fs.mkdirSync(path.join(state, "data/scripts"), { recursive: true });
@@ -26,10 +28,10 @@ fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify({
   loadOrder: ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"].map(name => `/game-data/${name}`),
   ...(community || dialogue ? { archives: ["/game-data/Skyrim - Misc.bsa"] } : {}),
   startPoints: [{ pos: start, worldOrCell: "0x" + cell.toString(16), angleZ: 72 }],
-  boyhouseInstances: { experimental: true, projection, dialogueTimingFile: timingFile, areas: [{ id: "fixture", worldOrCell: cell, center: start, radius: dialogue ? 128 : 512, encounterLevel: 5 }] }
+  boyhouseInstances: { experimental: true, projection, dialogueTimingFile: timingFile, areas: [{ id: "fixture", worldOrCell: cell, center: start, radius: group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }] }
 }));
 const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
-  cwd: state, stdio: "inherit", timeout: timingFile ? 120000 : community ? 90000 : 25000,
+  cwd: state, stdio: "inherit", timeout: timingFile || group ? 120000 : community ? 90000 : 25000,
   env: { ...process.env, BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "", BOYHOUSE_PROTOCOL_DIALOGUE: dialogue ? "1" : "0", BOYHOUSE_PROTOCOL_COMMUNITY: community ? "1" : "0" },
 });
 if (result.error) console.error(result.error);

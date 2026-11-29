@@ -24,3 +24,14 @@ node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.j
 node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.json \
   --scenario actor-dialogue --contrast build/quest-startup.json \
   --output build/quest-actor-dialogue.json --markdown build/quest-actor-dialogue.md
+
+# Reconstruct only speakers with unambiguous authored NPC identities.
+bash misc/boyhouse/scene-replay-fixtures.sh /game-data > build/scene-replay-fixtures.json
+replay_timing=()
+if [[ -n "${BOYHOUSE_DIALOGUE_TIMINGS:-}" ]]; then
+  replay_timing=(--timing-index "$BOYHOUSE_DIALOGUE_TIMINGS")
+fi
+node misc/boyhouse/scene-replay-smoke.cjs --fixtures build/scene-replay-fixtures.json \
+  --out build/scene-replay-report.json "${replay_timing[@]}"
+node misc/boyhouse/scene-network-replay.cjs --fixtures build/scene-replay-fixtures.json \
+  --plans build/scene-replay-report.json --out build/scene-network-report.json

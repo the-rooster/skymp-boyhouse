@@ -1,4 +1,5 @@
 #include "ActorDialogueConditions.h"
+#include "QuestJournal.h"
 #include "TestUtils.hpp"
 #include <cstring>
 
@@ -117,6 +118,35 @@ TEST_CASE("Actor dialogue predicates use the named participant and winning "
     REQUIRE(check({ unknownOr, pass }) == State::Unsupported);
     REQUIRE(check({ failOr, fail, unknown }) == State::Failed);
     REQUIRE(check({ unknownOr, fail, fail }) == State::Failed);
+  }
+  SECTION("An original Story Manager stage check reads the campaign journal")
+  {
+    constexpr uint32_t ownerId = 0xff006003;
+    constexpr uint32_t quest = 0x35d5f; // MQ201, MainQuestPartyScenes
+    server.CreateActor(ownerId, {}, 0, cell);
+    auto& owner = world.GetFormAt<MpActor>(ownerId);
+    const auto phase = "campaign:" + std::to_string(ownerId) + ":startup";
+    for (auto* actor : { &owner, &actor1, &actor2 })
+      actor->SetWorldInstance(phase);
+    const auto node = world.GetEspm().GetBrowser().LookupById(0xbc3ee);
+    auto stage = clause(58, quest, -1, 0x60); // >= 100
+    stage.data.runOnType = espm::CTDA::RunOnTypeFlags::Subject;
+    stage.data.comparisonValue = 100;
+    auto evaluate = [&](const auto& condition, MpActor* campaign) {
+      return EvaluateActorDialogueConditions(actor1, actor2, location, node,
+                                             { condition }, campaign).state;
+    };
+    REQUIRE(evaluate(stage, nullptr) == State::Unsupported);
+    REQUIRE(evaluate(stage, &owner) == State::Failed);
+    owner.SetPropertyValueDump(QuestJournal::kEnabled,
+      nlohmann::json::array({FormDesc::FromFormId(quest, world.espmFiles).ToString()}).dump(),
+      false, false);
+    QuestJournal::Apply(owner, {{"quest", quest}, {"op", "setStage"}, {"index", 100}});
+    REQUIRE(evaluate(stage, &owner) == State::Passed);
+    stage.data.comparisonValue = 101;
+    REQUIRE(evaluate(stage, &owner) == State::Failed);
+    actor2.SetWorldInstance("");
+    REQUIRE(evaluate(stage, &owner) == State::Unsupported);
   }
   SECTION("An explicit PlayerRef tests the owner of this private campaign")
   {
