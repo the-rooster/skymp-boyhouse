@@ -446,3 +446,53 @@ TEST_CASE("A detached quest with scheduling state can only be excluded by an "
     }
   }
 }
+
+TEST_CASE("The Story Manager calls a scheduler only for reachable ordered quest nodes",
+          "[StoryEventSelection]")
+{
+  const auto tree = [](uint32_t previous, uint32_t flags) {
+    return Read(
+      EventTree(Record("SMQN", 7, QuestFields(2, 13)) +
+                Record("SMQN", 9,
+                       NodeFields(2, previous, flags) + Number("QNAM", 2) +
+                         Number("NNAM", 14) + Number("NNAM", 15)) +
+                Record("QUST", 13) + Record("QUST", 14) + Record("QUST", 15)));
+  };
+  const auto eligibility = [](const Index::Node& node, uint32_t index) {
+    return Check{ node.quests[index].questId == 15 ? Verdict::Pass
+                                                   : Verdict::Reject,
+                  {} };
+  };
+  bool invoked = false;
+  const auto choose = [&](const Index::Node& node,
+                          const Index::CheckQuest& check) {
+    invoked = true;
+    REQUIRE(node.id == 9);
+    REQUIRE(check(node, 0).verdict == Verdict::Reject);
+    REQUIRE(check(node, 1).verdict == Verdict::Pass);
+    return Index::QuestChoice{ { Verdict::Pass, {} }, 1 };
+  };
+  const auto ordered = tree(7, 0x10001);
+  const auto selected =
+    ordered.Select(kDialogue, PassNode, eligibility, choose);
+  REQUIRE(invoked);
+  REQUIRE(selected.verdict == Verdict::Pass);
+  REQUIRE(selected.nodeIds == std::vector<uint32_t>{ 1, 2, 9 });
+  REQUIRE(selected.questId == 15);
+  REQUIRE(selected.questIndex == 1);
+  auto bogus =
+    ordered.Select(kDialogue, PassNode, eligibility,
+                   [](const Index::Node&, const Index::CheckQuest&) {
+                     return Index::QuestChoice{ { Verdict::Pass, {} }, 3 };
+                   });
+  REQUIRE(bogus.verdict == Verdict::Unsupported);
+  invoked = false;
+  REQUIRE(tree(9, 0x10001)
+            .Select(kDialogue, PassNode, eligibility, choose)
+            .verdict == Verdict::Unsupported);
+  REQUIRE_FALSE(invoked);
+  REQUIRE(tree(7, 0x20001)
+            .Select(kDialogue, PassNode, eligibility, choose)
+            .verdict == Verdict::Unsupported);
+  REQUIRE_FALSE(invoked);
+}

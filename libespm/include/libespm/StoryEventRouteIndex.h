@@ -67,12 +67,23 @@ public:
     std::string detail;
   };
 
+  struct QuestChoice
+  {
+    Check check;
+    std::optional<uint32_t> entryIndex;
+  };
+  using CheckQuest = std::function<Check(const Node&, uint32_t)>;
+  using ChooseQuest =
+    std::function<QuestChoice(const Node&, const CheckQuest&)>;
+  static bool IsRandomSingleQuestNode(const Node& node) noexcept;
+
   // Read-only predicates. Reject permits fallback, Unsupported stops it.
   // A passing quest receives the first startup attempt; only the caller
   // can establish whether its aliases filled and its scripts started.
-  Selection Select(
-    uint32_t eventType, const std::function<Check(const Node&)>& evaluateNode,
-    const std::function<Check(const Node&, uint32_t)>& evaluateQuest) const;
+  Selection Select(uint32_t eventType,
+                   const std::function<Check(const Node&)>& evaluateNode,
+                   const CheckQuest& evaluateQuest,
+                   const ChooseQuest& chooseQuest = {}) const;
 
   explicit StoryEventRouteIndex(const CombineBrowser& browser);
   const std::vector<Route>& Find(uint32_t questId,
