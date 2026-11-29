@@ -1770,3 +1770,16 @@ The probe reports the concurrent connection count at each step and the final
 character identities. Bots acknowledge the packets directly. Rendered
 visibility, sustained player traffic and complete quests require separate
 tests with Skyrim clients.
+
+
+To exercise 16 independent parties at once, place the English timing index at
+`build/voice-timing.json` and run the following command. All 32 connections
+play the same six original topics concurrently on their own private NPCs.
+The report measures packet arrival on the headless clients, including their
+polling interval, and checks the party command burst limit after playback.
+
+```sh
+docker compose -p skymp-parties -f misc/boyhouse/compose.yaml run --rm --no-deps verify \
+  env BOYHOUSE_DIALOGUE_TIMINGS=/src/build/voice-timing.json \
+  node misc/boyhouse/protocol-smoke.cjs --projection --dialogue --community --parties
+```

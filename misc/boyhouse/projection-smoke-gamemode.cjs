@@ -94,6 +94,10 @@ async function finishCreation(p) {
     });
     process.exit(0);
   }
+  if (process.env.BOYHOUSE_CONCURRENT_PARTIES === "1") {
+    await require("./concurrent-dialogue-smoke.cjs")({server, sleep, login, acknowledge, command, finishCreation, scope});
+    return;
+  }
   if (process.env.BOYHOUSE_PROTOCOL_DIALOGUE === "1") {
     const run = phases ? require("./sarethi-phase-smoke-gamemode.cjs").run : process.env.BOYHOUSE_SCENE_GROUP
       ? require("./scene-catalog-network-gamemode.cjs") : require("./dialogue-smoke-gamemode.cjs");

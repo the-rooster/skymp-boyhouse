@@ -1,0 +1,136 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const quest = 0x17f32, scene = 0x17f33;
+const originals = [0x1a66e, 0x1a671];
+const topics = [0x17f2b, 0x17f2a, 0x17f29, 0x17f28, 0x17f27, 0x17f1f];
+
+module.exports = async ({server, sleep, login, acknowledge, command, finishCreation, scope}) => {
+  const players = [];
+  for (let first = 0; first < 32; first += 4) {
+    players.push(...await Promise.all(Array.from({length:4}, async (_, j) => {
+      const id = first + j;
+      const p = await login(6200 + id, "scene-player-" + id);
+      await acknowledge(p);
+      await finishCreation(p);
+      return p;
+    })));
+  }
+  const parties = [];
+  for (let i = 0; i < players.length; i += 2) {
+    const host = players[i], guest = players[i + 1];
+    parties.push({host, guest});
+  }
+  async function request(p, action, enteredScope) {
+    const epoch = p.replica.packetEpoch;
+    p.bot.pollCustomPackets(epoch);
+    await command(p, action);
+    for (let i=0; i<100; ++i) {
+      if (enteredScope && scope(p) === enteredScope) return;
+      const replies = p.bot.pollCustomPackets(epoch).map(dump => JSON.parse(dump))
+        .filter(packet => packet.customPacketType === "boyhouse.instance" && typeof packet.ok === "boolean");
+      for (const reply of replies) {
+        assert.ok(reply.ok, JSON.stringify({actor:p.actor, action, reply}));
+        if (!enteredScope) return;
+      }
+      await sleep(20);
+    }
+    throw Error("Missing instance action reply: " + JSON.stringify({actor:p.actor, action, scope:scope(p),
+      epoch, serverEpoch:server.getPacketEpoch(p.user), connected:server.isConnected(p.user)}));
+  }
+  const key = server.getDescFromId(quest);
+  await Promise.all(parties.map(async party => {
+    const {host, guest} = party;
+    server.set(host.actor, "campaignReferences", {instanceArea:"fixture", references:originals, encounterLevel:5});
+    await request(host, {action:"enter", area:"fixture"}, "campaign:" + host.actor + ":fixture");
+    await acknowledge(host);
+    await request(host, {action:"invite", target:guest.actor});
+    await request(guest, {action:"accept", leader:host.actor});
+    await request(guest, {action:"enter", owner:host.actor, area:"fixture"}, scope(host));
+    await acknowledge(guest);
+    assert.equal(scope(guest), scope(host));
+    assert.equal(scope(host), "campaign:" + host.actor + ":fixture");
+    server.set(host.actor, "private.boyhouse.questAdapters", [key]);
+    server.set(host.actor, "questCommand", {quest, op:"start"});
+    const ledger = server.get(host.actor, "private.boyhouse.questJournal");
+    ledger.vm = {schemaVersion:6, scripts:{}, arrays:{}, globals:{}, continuations:{}, aliases:{
+      [key + "/alias:1"]:server.getDescFromId(originals[0]), [key + "/alias:2"]:server.getDescFromId(originals[1])}};
+    server.set(host.actor, "private.boyhouse.questJournal", ledger);
+    const manifest = server.get(host.actor, "campaignReferences");
+    const plan = server.getCampaignSceneDialoguePlan(host.actor, quest, scene).scenePlan;
+    assert.deepEqual(plan.lines.map(l => l.topicId), topics);
+    party.expected = plan.lines.map(line => {
+      assert.ok(originals.includes(line.speakerFormId));
+      const copy = manifest.references.find(ref => ref.original === line.speakerFormId);
+      assert.equal(copy.copy, line.speakerCopyId);
+      return {speaker:copy.copy, actionIndex:line.index, topicId:line.topicId};
+    });
+    party.received = [[], []];
+  }));
+  assert.equal(new Set(parties.map(p => scope(p.host))).size, 16);
+  assert.equal(new Set(parties.flatMap(p => p.expected.map(l => l.speaker))).size, 32);
+  const timing = JSON.parse(fs.readFileSync(process.env.BOYHOUSE_DIALOGUE_TIMINGS));
+  const durations = topics.map(id => timing.topics[server.getDescFromId(id)]);
+  assert.ok(durations.every(n => Number.isSafeInteger(n) && n > 0));
+  const totalMs = durations.reduce((a,b) => a+b,0);
+  const drain = p => p.bot.pollCustomPackets(p.replica.packetEpoch).map(s => JSON.parse(s))
+    .filter(cue => cue.customPacketType === "boyhouse.sceneDialogue");
+  for (const p of players) assert.deepEqual(drain(p), []);
+  const began = performance.now();
+  for (const party of parties) {
+    party.began = performance.now();
+    party.run = server.playCampaignSceneDialogue(party.host.actor, quest, scene);
+  }
+  const lateness = [];
+  let count = 0;
+  while (count < players.length * topics.length) {
+    assert.ok(performance.now() - began < totalMs + 10000, "Concurrent scene delivery timed out");
+    await sleep(15);
+    for (const party of parties) {
+      for (const [i, p] of [party.host, party.guest].entries()) {
+        for (const cue of drain(p)) {
+          const j = party.received[i].length;
+          assert.ok(j < topics.length, "Extra cue from another party");
+          assert.deepEqual(cue, {customPacketType:"boyhouse.sceneDialogue", protocolVersion:1,
+            packetEpoch:p.replica.packetEpoch, sequence:j+1, sceneId:scene, ...party.expected[j], slotMs:durations[j]});
+          const elapsed = performance.now() - party.began;
+          const offset = durations.slice(0, j).reduce((a,b) => a+b,0);
+          assert.ok(elapsed + 1 >= offset, "A timed cue preceded its slot");
+          lateness.push(elapsed - offset);
+          party.received[i].push(cue.topicId);
+          ++count;
+        }
+      }
+    }
+  }
+  const outcomes = await Promise.all(parties.map(p => p.run.finished));
+  assert.ok(outcomes.every(o => o === "completed"));
+  await sleep(100);
+  for (const p of players) {
+    assert.equal(server.isConnected(p.user), true);
+    assert.deepEqual(drain(p), []);
+  }
+  const endMs = Math.round(performance.now() - began);
+  // A guest can accept and enter consecutively. An actual flood still has
+  // a bounded reply, and the connection recovers a credit after 200 ms.
+  const probe = players[0], epoch = probe.replica.packetEpoch;
+  const statusPacket = {t:34, epoch, message:{t:1,
+    contentJsonDump:JSON.stringify({customPacketType:"boyhouse.instance",action:"status"})}};
+  for (let i=0; i<6; ++i) probe.bot.send(statusPacket);
+  await sleep(160);
+  const replies = () => probe.bot.pollCustomPackets(epoch).map(s => JSON.parse(s))
+    .filter(m => m.customPacketType === "boyhouse.instance" && typeof m.ok === "boolean");
+  const burst = replies();
+  assert.equal(burst.filter(r => r.ok).length, 2);
+  const limited = burst.filter(r => !r.ok);
+  assert.equal(limited.length, 1);
+  assert.ok(limited[0].retryAfterMs > 0 && limited[0].retryAfterMs <= 200);
+  await sleep(250);
+  await request(probe, {action:"status"});
+  lateness.sort((a,b) => a-b);
+  fs.writeSync(1, JSON.stringify({kind:"concurrent-private-dialogue", parties:16, connections:32,
+    deliveries:count, endMs, voiceSlotsMs:totalMs,
+    observedP95LatenessMs:Math.round(lateness[Math.ceil(count*0.95)-1]),
+    observedMaxLatenessMs:Math.round(lateness[count-1]), otherPartyCues:0})+"\n");
+};
