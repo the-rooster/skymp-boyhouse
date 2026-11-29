@@ -516,6 +516,30 @@ QuestVmState::Json QuestVmState::Save()
   return state;
 }
 
+void QuestVmState::ReleaseStoryAliases(
+  const std::string& quest, const std::vector<uint32_t>& authoredIds)
+{
+  const auto prefix = quest + "/";
+  if (!state.at("continuations").empty())
+    throw std::runtime_error("Story shutdown has pending Papyrus work");
+  for (const auto& [key, value] : state.at("scripts").items())
+    if (key.starts_with(prefix))
+      throw std::runtime_error("Story shutdown has saved quest script state");
+
+  std::set<std::string> expected, found;
+  for (auto id : authoredIds)
+    if (!expected.emplace(prefix + "alias:" + std::to_string(id)).second)
+      throw std::runtime_error("Duplicate authored shutdown alias");
+  auto& bindings = state.at("aliases");
+  for (const auto& [key, value] : bindings.items())
+    if (key.starts_with(prefix))
+      found.insert(key);
+  if (found != expected)
+    throw std::runtime_error("Story shutdown alias bindings have changed");
+  for (const auto& key : found)
+    bindings.erase(key);
+}
+
 void QuestVmState::ResetQuest(Json& saved, const std::string& prefix)
 {
   if (saved.is_object() && saved.empty())

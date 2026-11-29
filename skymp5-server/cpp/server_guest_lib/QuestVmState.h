@@ -30,6 +30,9 @@ public:
   void PutContinuation(const PapyrusContinuation& continuation);
   PapyrusContinuation TakeContinuation(const std::string& scope,
                                        const std::string& token);
+  // A scriptless story quest releases exactly the aliases filled at startup.
+  void ReleaseStoryAliases(const std::string& quest,
+                           const std::vector<uint32_t>& authoredIds);
   static void ResetQuest(Json& saved, const std::string& prefix);
 
 private:

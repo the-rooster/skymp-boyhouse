@@ -144,7 +144,13 @@ module.exports = async ({server, sleep, login, acknowledge, command, finishCreat
   if (storyStart) {
     await Promise.all(parties.map(async ({host, guest}) => {
       assert.equal(await durableHandoff(host.actor), null);
-      assert.equal(server.get(host.actor, "private.boyhouse.questJournal").quests[key].running, true);
+      const saved = server.get(host.actor, "private.boyhouse.questJournal");
+      assert.equal(saved.quests[key].started, true);
+      assert.equal(saved.quests[key].running, false);
+      assert.equal(saved.quests[key].active, false);
+      assert.equal(saved.quests[key].completed, false);
+      assert.equal(saved.story.schedule.revision, 1);
+      assert.ok(Object.keys(saved.vm.aliases).every(id => !id.startsWith(key + "/alias:")));
       assert.equal(server.get(guest.actor, "private.boyhouse.questJournal").story.schedule.revision, 0);
     }));
   }
