@@ -112,7 +112,7 @@ export interface ScampServer {
     | {status: "blocked"; blocker: {code: string; detail: string}};
   getCampaignStoryHandoff(ownerId: number):
     | {status: "saving"}
-    | {status: "ready"; revision: number; handoff: null | {sequence: number; questId: number; sceneId: number; scenePlan: CampaignSceneDialoguePlan}};
+    | {status: "ready"; revision: number; handoff: null | {sequence: number; questId: number; sceneId: number; scenePlan: CampaignSceneDialoguePlan | CampaignSceneDialoguePlanV2}};
   acknowledgeCampaignStoryHandoff(ownerId: number, sequence: number): void;
   getCampaignSceneDialoguePlan(ownerId: number, questId: number, sceneId: number):
     | { scenePlan: CampaignSceneDialoguePlan; blocker: null }

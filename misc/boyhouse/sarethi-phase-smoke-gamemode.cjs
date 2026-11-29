@@ -5,7 +5,7 @@ const fs = require("node:fs");
 
 // Independent expectations from winning Skyrim.esm SCEN e4d76 and its two
 // placed ACHRs. INAM identifies an action, while SNAM identifies its phase.
-const fixture = {
+const sarethi = {
   quest: 0xe4d75, scene: 0xe4d76, cell: 0x161ec,
   roles: [
     { alias: 2, original: 0x19e11, base: 0x19bfe, pos: [1025.583740234375, -137.5421600341797, 46.036590576171875] },
@@ -19,11 +19,30 @@ const fixture = {
   ],
 };
 
+// Valga and Narri in the Dead Man's Drink select this quest through the
+// original Actor Dialogue story tree. Its two actions face their listeners
+// using headtracking only, in descending authored action-index order.
+const deadMansDrink = {
+  quest: 0x2b9be, scene: 0x5a10a, cell: 0x3a184, nodeId: 0x9248a,
+  roles: [
+    { alias: 3, original: 0x3a198, base: 0x13655, pos: [-348.84991455078125, -99.87165832519531, 0] },
+    { alias: 4, original: 0x3a199, base: 0x13654, pos: [8.602272033691406, -49.40522766113281, 0.000019073486328125] },
+  ],
+  phases: [
+    { action: 4, speaker: 4, topic: 0x92427, looks: [[4, 4, 3]] },
+    { action: 3, speaker: 3, topic: 0x92428, looks: [[3, 3, 4]] },
+  ],
+};
+
+const selectFixture = story => story ? deadMansDrink : sarethi;
+
 async function run({ server, sleep, login, acknowledge, command, finishCreation, scope }) {
+  const story = process.env.BOYHOUSE_STORY_PHASES === "1";
+  const fixture = selectFixture(story);
   const { quest, scene, cell, phases } = fixture;
   const cast = new Map(fixture.roles.map(role => [role.alias, role]));
   const players = [];
-  for (const [i, name] of ["sarethi-owner", "sarethi-visitor", "sarethi-outsider", "sarethi-legacy"].entries()) {
+  for (const [i, name] of ["scene-owner", "scene-visitor", "scene-outsider", "scene-legacy"].entries()) {
     // The fourth player still has normal projection/party capabilities.
     const p = await login(6200 + i, name, i === 3 ? undefined : 2);
     await acknowledge(p);
@@ -71,13 +90,37 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
   const key = server.getDescFromId(quest);
   const journal = "private.boyhouse.questJournal";
   server.set(host.actor, "private.boyhouse.questAdapters", [key]);
-  server.set(host.actor, "questCommand", { quest, op: "start" });
-  const ledger = server.get(host.actor, journal);
-  if (!ledger.vm || !Object.keys(ledger.vm).length)
-    ledger.vm = { schemaVersion: 6, scripts: {}, arrays: {}, globals: {}, continuations: {}, aliases: {} };
-  assert.equal(ledger.vm.schemaVersion, 6);
-  for (const role of fixture.roles) ledger.vm.aliases[key + "/alias:" + role.alias] = server.getDescFromId(role.original);
-  server.set(host.actor, journal, ledger);
+  async function durableHandoff() {
+    for (let i = 0; i < 500; ++i) {
+      const result = server.getCampaignStoryHandoff(host.actor);
+      if (result.status === "ready") return result.handoff;
+      assert.equal(result.status, "saving");
+      await sleep(20);
+    }
+    throw Error("Story scene did not reach durable storage");
+  }
+  let handoff;
+  if (story) {
+    const initial = server.getCampaignStoryHandoff(host.actor);
+    assert.deepEqual(initial, {status: "ready", revision: 0, handoff: null});
+    const started = server.startCampaignActorDialogue(host.actor, shared.get(3), shared.get(4),
+      100, initial.revision);
+    assert.equal(started.status, "submitted", JSON.stringify(started));
+    assert.equal(started.storySelection.nodeId, fixture.nodeId);
+    assert.equal(started.storySelection.questId, quest);
+    handoff = await durableHandoff();
+    assert.equal(handoff.sequence, started.sequence);
+    assert.equal(handoff.sceneId, scene);
+    assert.equal(handoff.questId, quest);
+  } else {
+    server.set(host.actor, "questCommand", { quest, op: "start" });
+    const ledger = server.get(host.actor, journal);
+    if (!ledger.vm || !Object.keys(ledger.vm).length)
+      ledger.vm = { schemaVersion: 6, scripts: {}, arrays: {}, globals: {}, continuations: {}, aliases: {} };
+    assert.equal(ledger.vm.schemaVersion, 6);
+    for (const role of fixture.roles) ledger.vm.aliases[key + "/alias:" + role.alias] = server.getDescFromId(role.original);
+    server.set(host.actor, journal, ledger);
+  }
   const saved = server.get(host.actor, journal);
 
   const native = server.getCampaignSceneDialoguePlanV2(host.actor, quest, scene);
@@ -93,6 +136,8 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
       targetCopyId: shared.get(dst), faceTarget: false })),
   })));
 
+  if (story) assert.deepEqual(handoff.scenePlan, native.scenePlan);
+
   const timing = JSON.parse(fs.readFileSync(process.env.BOYHOUSE_DIALOGUE_TIMINGS, "utf8"));
   assert.equal(timing.language, "en");
   const durations = phases.map(phase => timing.topics[server.getDescFromId(phase.topic)]);
@@ -106,7 +151,8 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
   for (let i = 0; i < players.length; ++i) assert.deepEqual(drain(i), []);
   const receipts = [[], []], timestamps = [[], []];
   const start = performance.now();
-  const playback = server.playCampaignScenePhases(host.actor, quest, scene);
+  const playback = story ? server.playCampaignStoryHandoff(host.actor, handoff.sequence)
+    : server.playCampaignScenePhases(host.actor, quest, scene);
   let failure;
   playback.finished.catch(error => { failure = error; });
   const clock = () => Math.round(performance.now() - start);
@@ -142,15 +188,20 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
     }
     await sleep(150);
     for (let i = 0; i < players.length; ++i) assert.deepEqual(drain(i), [], "Unexpected trailing scene packet");
-    assert.deepEqual(server.get(host.actor, journal), saved, "Presentation modified the running quest");
-    fs.writeSync(1, JSON.stringify({ kind: "scene-phase-network", scene, quest, connections: players.length,
+    if (story) {
+      assert.equal(await durableHandoff(), null);
+      assert.deepEqual(server.get(host.actor, journal).story.schedule, saved.story.schedule);
+      for (const p of [guest, outsider, legacy])
+        assert.equal(server.get(p.actor, journal).story.schedule.revision, 0);
+    } else assert.deepEqual(server.get(host.actor, journal), saved, "Presentation modified the running quest");
+    fs.writeSync(1, JSON.stringify({ kind: story ? "story-phase-network" : "scene-phase-network", scene, quest, connections: players.length,
       hostPhaseCues: phases.length, guestPhaseCues: phases.length, stops: 2, phaseZeroLooks: phases[0].looks.length,
       outsiderPackets: 0, legacyGuestPackets: 0, durations, hostElapsedMs: timestamps[0], guestElapsedMs: timestamps[1] }) + "\n");
   } finally {
     playback.cancel();
-    server.set(host.actor, "questCommand", { quest, op: "stop" });
+    if (!story) server.set(host.actor, "questCommand", { quest, op: "stop" });
     server.set(host.actor, "private.boyhouse.questAdapters", []);
   }
 }
 
-module.exports = { fixture, run };
+module.exports = { selectFixture, run };

@@ -137,8 +137,11 @@ export class CampaignInstances implements System {
           const result = ctx.svr.getCampaignStoryHandoff(owner);
           if (result.status !== "ready" || !result.handoff || result.handoff.sequence !== sequence)
             throw Error("Campaign story handoff is not ready or has changed");
-          const {questId, sceneId} = result.handoff;
-          const playback = api.playCampaignSceneDialogue(owner, questId, sceneId);
+          const {questId, sceneId, scenePlan} = result.handoff;
+          const version = "version" in scenePlan ? scenePlan.version : 1;
+          if (version !== 1 && version !== 2) throw Error("Unsupported story scene version");
+          const playback = playTimedScene(dialogue.begin(owner, questId, sceneId, true, version),
+            timings, (id: number) => api.getDescFromId(id));
           return {
             cancel: playback.cancel,
             finished: playback.finished.then((outcome: string) => {

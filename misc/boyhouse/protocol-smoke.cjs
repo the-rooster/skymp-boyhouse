@@ -6,7 +6,8 @@ const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "../..");
 const projection = process.argv.includes("--projection");
 const community = process.argv.includes("--community");
-const phases = process.argv.includes("--scene-phases");
+const storyPhases = process.argv.includes("--story-phases");
+const phases = storyPhases || process.argv.includes("--scene-phases");
 const dialogue = phases || process.argv.includes("--dialogue");
 if (dialogue && !projection) throw Error("--dialogue requires --projection");
 const timingFile = dialogue && process.env.BOYHOUSE_DIALOGUE_TIMINGS
@@ -15,7 +16,7 @@ const group = process.env.BOYHOUSE_SCENE_GROUP && JSON.parse(fs.readFileSync(pro
 if (group && (!dialogue || community)) throw Error("Scene catalog replay requires a private three-client test");
 if (phases && (group || community || !timingFile))
   throw Error("--scene-phases requires the English timing index and four dedicated test connections");
-const phaseFixture = phases ? require("./sarethi-phase-smoke-gamemode.cjs").fixture : undefined;
+const phaseFixture = phases ? require("./sarethi-phase-smoke-gamemode.cjs").selectFixture(storyPhases) : undefined;
 const start = phaseFixture ? phaseFixture.roles[0].pos : group ? group.center : dialogue ? [0, 0, 0] : [133857, -61130, 14662];
 const cell = phaseFixture ? phaseFixture.cell : group ? group.worldOrCellId : dialogue ? 0x1605e : 60;
 if (community && !projection) throw Error("--community requires --projection");
@@ -41,6 +42,7 @@ fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify({
 const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
   cwd: state, stdio: "inherit", timeout: timingFile || group ? 120000 : community ? 90000 : 25000,
   env: { ...process.env, BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
+    BOYHOUSE_STORY_PHASES: storyPhases ? "1" : "0",
     BOYHOUSE_STORY_PARTIES: storyParties ? "1" : "0",
     BOYHOUSE_PROTOCOL_SCENE_PHASES: phases ? "1" : "0", BOYHOUSE_CONCURRENT_PARTIES: concurrentParties ? "1" : "0",
     BOYHOUSE_PROTOCOL_DIALOGUE: dialogue ? "1" : "0", BOYHOUSE_PROTOCOL_COMMUNITY: community ? "1" : "0" },

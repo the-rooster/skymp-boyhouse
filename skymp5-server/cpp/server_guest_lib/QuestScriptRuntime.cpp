@@ -1266,6 +1266,25 @@ Json BuildSceneDialoguePlan(MpActor& owner, uint32_t questId, uint32_t sceneId,
            { "questId", questId },
            { "lines", std::move(lines) } };
 }
+// Preserve the original dialogue packet for scenes it can represent. Only a
+// rejected layout or action can need listener choreography. Resolve every
+// required role again when rebuilding a pending handoff after a restart.
+Json BuildStoryScenePlan(MpActor& owner, uint32_t questId, uint32_t sceneId)
+{
+  try {
+    return BuildSceneDialoguePlan(owner, questId, sceneId, false);
+  } catch (const StartupBlocked& block) {
+    if (block.code != "scene.phase-layout" && block.code != "scene.action-fields")
+      throw;
+  }
+  auto plan = BuildSceneDialoguePlan(owner, questId, sceneId, true);
+  for (const auto& line : plan.at("lines"))
+    for (const auto& look : line.at("looks"))
+      if (look.at("faceTarget").get<bool>())
+        throw StartupBlocked{ "scene.body-facing",
+                              "Scene requires authoritative actor body turns" };
+  return plan;
+}
 Json ScenePlanResult(MpActor& owner, uint32_t questId, uint32_t sceneId,
                      bool directed)
 {
@@ -1533,14 +1552,15 @@ Json QuestScriptRuntime::StoryHandoff(MpActor& owner)
       .ToFormId(owner.GetParent()->espmFiles);
   };
   const auto quest = formId("quest"), scene = formId("scene");
-  const auto plan = GetCampaignSceneDialoguePlan(owner, quest, scene);
-  if (plan.at("scenePlan").is_null())
+  try {
+    result["handoff"] = {
+      { "sequence", pending.at("sequence") }, { "questId", quest },
+      { "sceneId", scene }, { "scenePlan", BuildStoryScenePlan(owner, quest, scene) }
+    };
+  } catch (const StartupBlocked& block) {
     throw std::runtime_error("Saved story scene is no longer available: " +
-                             plan.at("blocker").dump());
-  result["handoff"] = { { "sequence", pending.at("sequence") },
-                        { "questId", quest },
-                        { "sceneId", scene },
-                        { "scenePlan", plan.at("scenePlan") } };
+                             block.code + ": " + block.detail);
+  }
   return result;
 }
 
@@ -3448,8 +3468,7 @@ bool QuestScriptRuntime::Execute(
         "Live story startup requires its durable transaction");
     run();
     if (startup->scene)
-      startup->scenePlan =
-        BuildSceneDialoguePlan(actor, questId, startup->scene);
+      startup->scenePlan = BuildStoryScenePlan(actor, questId, startup->scene);
   } else if (startup) {
     QuestJournal::Atomic(actor, [&] {
       run();
