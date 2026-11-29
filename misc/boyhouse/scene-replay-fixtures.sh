@@ -10,4 +10,4 @@ trap 'rm -f "$bin"' EXIT
 "${CXX:-g++}" -std=c++20 -I"$src/libespm/include" -I"$src/viet/include" -I"$deps/include" \
   "$src/misc/boyhouse/scene-replay-fixtures.cpp" "$src/build/libespm/libespm.a" \
   "$src/build/viet/libviet.a" -L"$deps/lib" -lsodium -lfmt -lz -lpthread -o "$bin"
-"$bin" "$data"
+"$bin" "$data" "${@:2}"

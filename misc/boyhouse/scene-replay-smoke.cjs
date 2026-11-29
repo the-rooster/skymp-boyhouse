@@ -22,9 +22,9 @@ async function sha256(file) {
   return hash.digest("hex");
 }
 
-async function verifyFixtures(data, dataDir) {
-  assert.equal(data.schemaVersion, 1);
-  assert.equal(data.kind, "adia-unique-speaker-replay-fixtures");
+async function verifyFixtures(data, dataDir, directed) {
+  assert.equal(data.schemaVersion, directed ? 2 : 1);
+  assert.equal(data.kind, directed ? "adia-directed-scene-fixtures" : "adia-unique-speaker-replay-fixtures");
   assert.deepEqual(data.masters.map(m => m.name), masters);
   for (const m of data.masters) {
     const source = path.join(dataDir, m.name);
@@ -110,8 +110,91 @@ async function virtualPlayback(server, owner, plan, manifest, timing) {
   return { status: "virtual-clock-completed", cues: sent, durationMs: now };
 }
 
-async function replay(server, owner, row, timing) {
+// Read the actual winning SCEN subrecord stream independently of the fixture
+// reader. INAM/HTID/ALID/flags are local numbers, never load-order FormIDs.
+function verifyDirectionFields(server, row) {
+  let action = null;
+  const actions = [];
+  const fields = server.lookupEspmRecordById(row.sceneId).record.fields;
+  for (const field of fields) {
+    const data = Buffer.from(field.data);
+    if (field.type === "ANAM") {
+      if (data.length) {
+        assert.equal(action, null);
+        action = { flags: 0, headtrackAliasId: -1 };
+      } else {
+        assert.ok(action);
+        actions.push(action);
+        action = null;
+      }
+    } else if (action) {
+      if (field.type === "INAM") action.index = data.readUInt32LE();
+      if (field.type === "ALID") action.aliasId = data.readInt32LE();
+      if (field.type === "FNAM") action.flags = data.readUInt32LE();
+      if (field.type === "HTID") action.headtrackAliasId = data.readInt32LE();
+    }
+  }
+  assert.equal(action, null);
+  assert.deepEqual(actions, row.lines.map(({index, aliasId, flags, headtrackAliasId}) =>
+    ({index, aliasId, flags, headtrackAliasId})));
+}
+
+function competingVoices(row) {
+  const voiced = row.lines.filter(a => a.type === 0 && a.topicId && a.hasResponse);
+  return voiced.some((a, i) => voiced.slice(i + 1).some(b =>
+    a.phase <= b.endPhase && b.phase <= a.endPhase));
+}
+
+function verifyDirectedPlan(server, owner, row, copies, plan) {
+  const roleById = new Map(row.actors.map(r => [r.aliasId, r]));
+  function actor(id) {
+    const role = roleById.get(id);
+    assert.ok(role, "Unknown authored actor role");
+    const ref = copies.get(role.originalId);
+    assert.ok(ref?.kind === "actor" && !ref.disabled && !ref.deleted && ref.copy >= 0xff000000);
+    assert.equal(server.get(ref.copy, "worldInstance"), server.get(owner, "worldInstance"));
+    return {alias: id, form: role.originalId, copy: ref.copy};
+  }
+  const phases = new Map();
+  for (const action of row.lines) {
+    assert.equal(action.type, 0);
+    assert.equal(action.endPhase, action.phase);
+    assert.ok(action.flags === 0 || action.flags === 0x8000);
+    if (!phases.has(action.phase)) phases.set(action.phase, []);
+    phases.get(action.phase).push(action);
+  }
+  const expected = [...phases.entries()].sort(([a], [b]) => a - b).map(([phase, actions]) => {
+    const topics = actions.filter(a => a.topicId);
+    assert.equal(topics.length, 1, "A verified phase must contain exactly one voiced topic");
+    const voice = topics[0];
+    assert.ok(voice.hasResponse, "The topic has no live winning INFO");
+    const speaker = actor(voice.aliasId);
+    const looks = [];
+    const sources = new Set();
+    for (const a of [...actions].sort((a, b) => a.index - b.index)) {
+      if (a.headtrackAliasId < 0) {
+        assert.ok(a.topicId && a.flags === 0);
+        continue;
+      }
+      const from = actor(a.aliasId), to = actor(a.headtrackAliasId);
+      assert.notEqual(from.copy, to.copy);
+      assert.ok(!sources.has(from.copy));
+      sources.add(from.copy);
+      looks.push({index: a.index, actorAliasId: from.alias, actorFormId: from.form,
+        actorCopyId: from.copy, targetAliasId: to.alias, targetFormId: to.form,
+        targetCopyId: to.copy, faceTarget: a.flags === 0x8000});
+    }
+    return {index: voice.index, phase, speakerAliasId: speaker.alias, speakerFormId: speaker.form,
+      speakerCopyId: speaker.copy, topicId: voice.topicId, looks};
+  });
+  assert.ok(expected.length);
+  assert.deepEqual(plan, {version: 2, sceneId: row.sceneId, questId: row.questId, lines: expected});
+  return expected;
+}
+
+async function replay(server, owner, row, timing, directed) {
   validateRecords(server, row);
+  if (directed) verifyDirectionFields(server, row);
   const frames = [...new Set(row.actors.map(r => r.worldOrCellId))];
   const cells = [...new Set(row.actors.map(r => r.cellId))];
   const cellKeys = [...new Set(row.actors.map(sceneCellKey))];
@@ -154,7 +237,9 @@ async function replay(server, owner, row, timing) {
       assert.equal(server.getActorCellOrWorld(copy.copy), role.worldOrCellId);
       assert.deepEqual(server.getActorPos(copy.copy), role.pos, "Private NPC placement differs from original");
     }
-    const result = server.getCampaignSceneDialoguePlan(owner, row.questId, row.sceneId);
+    const query = () => directed ? server.getCampaignSceneDialoguePlanV2(owner, row.questId, row.sceneId)
+      : server.getCampaignSceneDialoguePlan(owner, row.questId, row.sceneId);
+    const result = query();
     const { scenePlan, blocker } = result;
     if (blocker) {
       assert.equal(scenePlan, null);
@@ -164,6 +249,18 @@ async function replay(server, owner, row, timing) {
       return { ...base, status: "planner-blocked", blocker };
     }
     assert.equal(blocker, null);
+    if (directed) {
+      const phases = verifyDirectedPlan(server, owner, row, copies, scenePlan);
+      const looks = phases.flatMap(p => p.looks);
+      const directionMode = looks.some(l => l.faceTarget) ? "body-facing"
+        : looks.length ? "headtrack-only" : "voice-only";
+      assert.deepEqual(query(), result);
+      assert.deepEqual(server.get(owner, journal), saved);
+      assert.deepEqual(server.get(owner, "campaignReferences"), manifest);
+      return { ...base, status: "plan-verified", lines: phases.length, directionMode,
+        looks: looks.length, phases, completeTiming: timing ? phases.every(p =>
+          timing.topics[server.getDescFromId(p.topicId)] !== undefined) : null };
+    }
     assert.equal(scenePlan.questId, row.questId);
     assert.equal(scenePlan.sceneId, row.sceneId);
     assert.ok(row.lines.length);
@@ -193,6 +290,7 @@ async function replay(server, owner, row, timing) {
 
 async function main() {
   const { values } = parseArgs({ options: {
+    directed: { type: "boolean", default: false },
     fixtures: { type: "string" }, out: { type: "string" }, "timing-index": { type: "string" },
     "data-dir": { type: "string", default: "/game-data" },
     addon: { type: "string", default: path.join(__dirname, "../../build/dist/server/scam_native.node") },
@@ -201,7 +299,7 @@ async function main() {
   const fixtureFile = path.resolve(values.fixtures), out = path.resolve(values.out);
   const dataDir = path.resolve(values["data-dir"]), addon = path.resolve(values.addon);
   const fixtures = read(fixtureFile);
-  await verifyFixtures(fixtures, dataDir);
+  await verifyFixtures(fixtures, dataDir, values.directed);
   const timingFile = values["timing-index"] && path.resolve(values["timing-index"]);
   const timing = timingFile && await loadSceneTimingIndex(timingFile, { dataDir, loadOrder: masters }, masters);
   const { ScampServer } = require(addon);
@@ -214,11 +312,13 @@ async function main() {
       archives: [path.join(dataDir, "Skyrim - Misc.bsa")], npcEnabled: false, offlineMode: true, logLevel: "error" }));
     server._setSelf(server);
     assert.deepEqual(server.getEspmLoadOrder(), masters);
+    if (values.directed)
+      for (const row of fixtures.skipped) verifyDirectionFields(server, row);
     const rows = [], outcome = {}, playback = {};
     let verifiedLines = 0, virtualCues = 0;
     for (const [i, row] of fixtures.scenes.entries()) {
       let result;
-      try { result = await replay(server, 0xff800000 + i, row, timing); }
+      try { result = await replay(server, 0xff800000 + i, row, timing, values.directed); }
       catch (error) { throw Error(`Scene ${row.sceneId.toString(16)} on quest ${row.questId.toString(16)}: ${error.message}`, { cause: error }); }
       rows.push(result);
       count(outcome, result.blocker?.code ?? result.status);
@@ -228,10 +328,30 @@ async function main() {
     }
     assert.equal(rows.length, fixtures.scenes.length);
     assert.ok(verifiedLines > 0, "No original scene dialogue plans verified");
-    if (timing) assert.ok(virtualCues > 0, "No complete measured single-frame scene was replayed");
+    if (timing && !values.directed) assert.ok(virtualCues > 0, "No complete measured single-frame scene was replayed");
     const summary = { adiaQuests: fixtures.adiaQuests, representativeAutoScenes: fixtures.autoScenes,
       uniqueSpeakerCandidates: rows.length, unavailable: fixtures.unavailable, outcome, verifiedLines, playback, virtualCues };
-    fs.writeFileSync(out, JSON.stringify({ kind: "seeded-running-journal-scene-replay", schemaVersion: 1,
+    if (values.directed) {
+      const verified = rows.filter(r => r.status === "plan-verified");
+      const competing = [...fixtures.scenes, ...fixtures.skipped].filter(competingVoices);
+      const verifiedIds = new Set(verified.map(r => r.sceneId));
+      assert.ok(competing.every(r => !verifiedIds.has(r.sceneId)));
+      const modes = { "voice-only": 0, "headtrack-only": 0, "body-facing": 0 };
+      for (const row of verified) ++modes[row.directionMode];
+      const baseline = require("./content-baseline.json").sources;
+      if (baseline.length === fixtures.masters.length &&
+          fixtures.masters.every((m, i) => m.name === baseline[i].file && m.sha256 === baseline[i].sha256)) {
+        assert.equal(rows.find(r => r.sceneId === 0xe4d76)?.directionMode, "headtrack-only");
+        assert.equal(rows.find(r => r.sceneId === 0x1728a)?.directionMode, "body-facing");
+        assert.ok(competing.some(r => r.sceneId === 0x26245));
+      }
+      summary.directions = { modes, verifiedLooks: verified.reduce((n, r) => n + r.looks, 0),
+        authoredConcurrentVoiceScenes: competing.length, scenesWithUnfilledFixtureRoles: fixtures.skipped.length,
+        bindingBlockers: rows.filter(r => ["scene.speaker-binding", "scene.speaker-copy",
+          "scene.speaker-role", "scene.look-target"].includes(r.blocker?.code)).length };
+    }
+    const kind = values.directed ? "seeded-running-journal-directed-scene-plan" : "seeded-running-journal-scene-replay";
+    fs.writeFileSync(out, JSON.stringify({ kind, schemaVersion: values.directed ? 2 : 1,
       masters: fixtures.masters, fixturesSha256: await sha256(fixtureFile), addonSha256: await sha256(addon),
       timingIndexSha256: timingFile ? await sha256(timingFile) : null, summary, rows }, null, 2) + "\n");
     console.log(JSON.stringify(summary));

@@ -15,7 +15,9 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -153,13 +155,29 @@ std::string AddActors(const espm::SceneActionData& scene,
   return {};
 }
 
-Json Discover(const char* dataDir)
+std::set<uint32_t> TopicsWithResponses(const espm::CombineBrowser& browser)
+{
+  std::set<uint32_t> topics;
+  for (const auto& info : browser.GetDistinctRecordsByType("INFO")) {
+    if (info.rec->IsDeleted())
+      continue;
+    for (const auto* group : browser.GetParentGroupsEnsured(info.rec)) {
+      uint32_t raw;
+      if (group->GetParentDIAL(raw))
+        topics.insert(info.ToGlobalId(raw));
+    }
+  }
+  return topics;
+}
+
+Json Discover(const char* dataDir, bool directed)
 {
   espm::Loader loader(dataDir,
                       { "Skyrim.esm", "Update.esm", "Dawnguard.esm",
                         "HearthFires.esm", "Dragonborn.esm" });
   const auto& browser = loader.GetBrowser();
   const auto placed = PlacedActors(browser);
+  const auto voiced = directed ? TopicsWithResponses(browser) : std::set<uint32_t>{};
   espm::QuestStartSceneIndex starts(browser);
   std::vector<uint32_t> quests;
   for (const auto& quest : browser.GetDistinctRecordsByType("QUST")) {
@@ -187,7 +205,8 @@ Json Discover(const char* dataDir)
       skipped.push_back({ { "questId", questId },
                           { "sceneId", sceneId },
                           { "reason", reason } });
-      continue;
+      if (!directed)
+        continue;
     }
     Json lines = Json::array();
     for (const auto& a : scene.actions) {
@@ -197,6 +216,16 @@ Json Discover(const char* dataDir)
                         { "type", a.type },
                         { "aliasId", a.actorAlias },
                         { "topicId", a.topicId } });
+      if (directed) {
+        auto& line = lines.back();
+        line["flags"] = a.flags;
+        line["headtrackAliasId"] = a.headtrackActorAlias;
+        line["hasResponse"] = voiced.count(a.topicId) != 0;
+      }
+    }
+    if (!reason.empty()) {
+      skipped.back()["lines"] = std::move(lines);
+      continue;
     }
     scenes.push_back({ { "questId", questId },
                        { "sceneId", sceneId },
@@ -208,8 +237,8 @@ Json Discover(const char* dataDir)
     masters.push_back({ { "name", master.fileName },
                         { "bytes", master.size },
                         { "sha256", master.sha256 } });
-  return { { "schemaVersion", 1 },
-           { "kind", "adia-unique-speaker-replay-fixtures" },
+  return { { "schemaVersion", directed ? 2 : 1 },
+           { "kind", directed ? "adia-directed-scene-fixtures" : "adia-unique-speaker-replay-fixtures" },
            { "masters", masters },
            { "adiaQuests", quests.size() },
            { "autoScenes", scenes.size() + skipped.size() },
@@ -222,10 +251,11 @@ Json Discover(const char* dataDir)
 int main(int argc, char** argv)
 {
   try {
-    if (argc != 2)
+    const bool directed = argc == 3 && std::string_view(argv[2]) == "--directed";
+    if (argc != 2 && !directed)
       throw std::invalid_argument(
         "Expected the directory containing the five masters");
-    std::cout << Discover(argv[1]).dump() << '\n';
+    std::cout << Discover(argv[1], directed).dump() << '\n';
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
