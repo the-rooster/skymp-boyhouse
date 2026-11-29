@@ -49,4 +49,7 @@ if [[ -n "${BOYHOUSE_DIALOGUE_TIMINGS:-}" ]]; then
   node misc/boyhouse/scene-network-replay.cjs --directed --fixtures build/scene-directed-fixtures.json \
     --plans build/scene-directed-plans.json --timing-index "$BOYHOUSE_DIALOGUE_TIMINGS" \
     --out build/scene-directed-network.json
+  node misc/boyhouse/scene-network-replay.cjs --directed --body-facing --fixtures build/scene-directed-fixtures.json \
+    --plans build/scene-directed-plans.json --timing-index "$BOYHOUSE_DIALOGUE_TIMINGS" \
+    --out build/scene-body-facing-network.json
 fi
