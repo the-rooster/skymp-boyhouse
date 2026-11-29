@@ -1,6 +1,7 @@
 #include "QuestJournal.h"
 #include "CampaignFactionApi.h"
 #include "CampaignMovement.h"
+#include "CampaignMarkerRead.h"
 #include "CampaignReferenceBinding.h"
 #include "MpActor.h"
 #include "QuestJobRunner.h"
@@ -56,6 +57,7 @@ struct Transaction
   // Borrowed references stay inside their getter/guard call; the snapshot
   // never survives this transaction. External changes still fail read guards.
   std::shared_ptr<const QuestJobState> jobs;
+  std::map<uint32_t, CampaignMarkerRead::Observation> remoteMarkers;
   MpActor* requester = nullptr;
   std::shared_ptr<CampaignMovementPlan> movement;
   bool durable = false, admissionPreparing = false, stagingMovement = false;
@@ -1278,6 +1280,9 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
           throw std::runtime_error(
             "Campaign reference changed during execution");
       }
+      for (const auto& [original, observed] : local.remoteMarkers)
+        if (CampaignMarkerRead::Inspect(owner, original) != observed)
+          throw std::runtime_error("Campaign marker changed during execution");
       if (local.movement)
         local.movement->Validate(actor);
       world.GetQuestJobs().ValidateJournalAccess(actor, resumeLease);
@@ -1407,6 +1412,25 @@ const MpChangeFormREFR& QuestJournal::ReadReference(MpActor& actor,
                                                     MpObjectReference& target)
 {
   return ReferenceTarget(actor, target).current;
+}
+
+bool CampaignMarkerRead::ReadDisabled(MpActor& actor, uint32_t original)
+{
+  auto& owner = QuestJournal::Owner(actor);
+  QuestJournal::RequireJobAccess(actor);
+  if (!transaction || transaction->owner != &owner)
+    throw std::runtime_error("Marker reads require an owning quest transaction");
+  auto& observed = transaction->remoteMarkers;
+  if (const auto saved = observed.find(original); saved != observed.end())
+    return saved->second.disabled;
+  if (const auto remote = Inspect(owner, original)) {
+    if (observed.size() >= 4096)
+      throw std::runtime_error("Campaign remote marker read limit exceeded");
+    observed.emplace(original, *remote);
+    return remote->disabled;
+  }
+  auto& copy = CampaignReferenceBinding::Resolve(actor, original);
+  return QuestJournal::ReadReference(actor, copy).isDisabled;
 }
 
 const std::vector<Faction>& QuestJournal::ReadFactions(

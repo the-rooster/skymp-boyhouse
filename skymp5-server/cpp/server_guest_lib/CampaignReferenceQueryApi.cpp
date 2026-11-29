@@ -1,5 +1,6 @@
 #include "CampaignReferenceQueryApi.h"
 #include "CampaignCondition.h"
+#include "CampaignMarkerRead.h"
 #include "CampaignReferenceBinding.h"
 #include "LocationalDataUtils.h"
 #include "MpActor.h"
@@ -133,9 +134,9 @@ void CampaignReferenceQueryApi::Register(VirtualMachine& vm, MpActor& actor,
         browser.LookupById(original), keyword, world.GetEspmCache());
       if (!target)
         return VarValue::None();
-      // An authored link whose copy is missing cannot be reported as absent.
-      // Resolve and enroll the actual private target in the same transaction.
-      Read(actor, target);
+      // Enroll the private target, including an off-frame passive marker
+      // whose identity can exist without a physical copy in this area.
+      CampaignMarkerRead::ReadDisabled(actor, target);
       return VarValue(resolve(target));
     });
 

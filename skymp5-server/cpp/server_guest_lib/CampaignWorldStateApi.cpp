@@ -1,4 +1,5 @@
 #include "CampaignWorldStateApi.h"
+#include "CampaignMarkerRead.h"
 #include "CampaignReferenceBinding.h"
 #include "MpActor.h"
 #include "QuestJournal.h"
@@ -12,9 +13,7 @@ void CampaignWorldStateApi::Register(VirtualMachine& vm, MpActor& actor,
     [&, formId](VarValue self, std::vector<VarValue> args) {
       if (!args.empty())
         throw std::invalid_argument("IsDisabled takes no arguments");
-      auto& reference = CampaignReferenceBinding::Resolve(actor, formId(self));
-      return VarValue(
-        QuestJournal::ReadReference(actor, reference).isDisabled);
+      return VarValue(CampaignMarkerRead::ReadDisabled(actor, formId(self)));
     });
   for (const auto& [name, disabled] :
        { std::pair{ "Enable", false }, std::pair{ "Disable", true },

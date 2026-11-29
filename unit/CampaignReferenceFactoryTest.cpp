@@ -1,3 +1,4 @@
+#include "CampaignMarkerRead.h"
 #include "CampaignReferenceFactory.h"
 #include "CampaignReferenceBinding.h"
 #include "CampaignReferenceScripts.h"
@@ -198,6 +199,97 @@ TEST_CASE("Campaign link preparation excludes interactive and cross-world target
   for (const auto id : { 0xaad47u, 0xaad42u, 0x8beebu }) {
     REQUIRE_THROWS(CampaignReferenceBinding::Resolve(*f.owner, id));
     REQUIRE_FALSE(world.LookupFormByIdNoLoad(id));
+  }
+}
+
+TEST_CASE("An interior campaign reads its exterior marker without projecting it",
+          "[Quest][CampaignAllocation][LinkedMarker]")
+{
+  AllocationWorld f;
+  auto& world = f.server.worldState;
+  constexpr uint32_t actor = 0x4018293, marker = 0x401cb50, room = 0x4017ebf;
+  const auto roomDesc = FormDesc::FromFormId(room, world.espmFiles);
+  for (auto* owner : { f.owner, f.other }) {
+    owner->SetCellOrWorldObsolete(roomDesc);
+    CampaignReferenceFactory::Ensure(*owner, { actor }, 5);
+  }
+  const auto read = [&](MpActor& actor) {
+    bool disabled = false;
+    QuestJournal::Atomic(actor, [&] {
+      disabled = CampaignMarkerRead::ReadDisabled(actor, marker);
+    });
+    return disabled;
+  };
+  REQUIRE_FALSE(read(*f.owner));
+  QuestJournal::Atomic(*f.owner, [&] {
+    // The winning exterior XMarker starts disabled and has no enable parent.
+    REQUIRE(CampaignMarkerRead::ReadDisabled(*f.owner, 0x403ac4e));
+  });
+  REQUIRE_THROWS(CampaignMarkerRead::ReadDisabled(*f.owner, marker));
+  REQUIRE_FALSE(world.LookupFormByIdNoLoad(marker));
+
+  SECTION("a prior private change belongs to the campaign owner")
+  {
+    const auto ids = CampaignReferenceFactory::Prepare(
+      *f.owner, "exterior", { marker }, 5);
+    auto& copy = world.GetFormAt<MpObjectReference>(ids.front());
+    copy.Disable();
+    REQUIRE(read(*f.owner));
+    REQUIRE_FALSE(read(*f.other));
+    f.other->SetWorldInstance(f.owner->GetWorldInstance());
+    REQUIRE(read(*f.other));
+    REQUIRE_THROWS(CampaignReferenceBinding::Resolve(*f.other, marker));
+    const auto manifest = CampaignReferenceFactory::Snapshot(*f.other);
+    REQUIRE(manifest.at("references").size() == 1);
+    REQUIRE(manifest.at("references").front().at("original") == actor);
+    REQUIRE_FALSE(world.LookupFormByIdNoLoad(marker));
+    // A read remains repeatable until commit, which rejects an outside change.
+    REQUIRE_THROWS(QuestJournal::Atomic(*f.owner, [&] {
+      REQUIRE(CampaignMarkerRead::ReadDisabled(*f.owner, marker));
+      copy.Enable();
+      REQUIRE(CampaignMarkerRead::ReadDisabled(*f.owner, marker));
+    }));
+    REQUIRE_FALSE(read(*f.owner));
+  }
+
+  SECTION("missing active-frame markers and interactive targets still fail")
+  {
+    QuestJournal::Atomic(*f.owner, [&] {
+      REQUIRE_THROWS(CampaignMarkerRead::ReadDisabled(*f.owner, 0xaad47));
+    });
+    f.owner->SetCellOrWorldObsolete(
+      FormDesc::FromFormId(0x4000800, world.espmFiles));
+    REQUIRE_THROWS(read(*f.owner));
+  }
+
+  SECTION("restart reuses the saved off-frame visibility")
+  {
+    const auto ids = CampaignReferenceFactory::Prepare(
+      *f.owner, "exterior", { marker }, 5);
+    auto& markerCopy = world.GetFormAt<MpObjectReference>(ids.front());
+    markerCopy.Disable();
+    auto ownerState = f.owner->GetChangeForm();
+    ownerState.profileId = 42;
+    ownerState.isDisabled = true;
+    PartOne restarted;
+    restarted.AttachEspm(&GetEspmLoader());
+    auto& restored = restarted.worldState;
+    restored.LoadChangeForm(markerCopy.GetChangeForm(), FormCallbacks::DoNothing());
+    restored.LoadChangeForm(CampaignReferenceBinding::Resolve(*f.owner, actor).GetChangeForm(),
+                            FormCallbacks::DoNothing());
+    restored.LoadChangeForm(ownerState, FormCallbacks::DoNothing());
+    auto& owner = restored.GetFormAt<MpActor>(f.owner->GetFormId());
+    REQUIRE(read(owner));
+    REQUIRE_FALSE(restored.LookupFormByIdNoLoad(marker));
+    REQUIRE_THROWS(CampaignReferenceBinding::Resolve(owner, marker));
+  }
+
+  SECTION("a recorded allocation cannot fall back to a pristine default")
+  {
+    const auto ids = CampaignReferenceFactory::Prepare(
+      *f.owner, "exterior", { marker }, 5);
+    world.DestroyForm(ids.front());
+    REQUIRE_THROWS(read(*f.owner));
   }
 }
 

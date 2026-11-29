@@ -1,5 +1,6 @@
 #include "CampaignReferenceFactory.h"
 #include "CampaignMovement.h"
+#include "CampaignMarkerRead.h"
 #include "CampaignReferenceBinding.h"
 #include "EvaluateTemplate.h"
 #include "FormCallbacks.h"
@@ -42,7 +43,8 @@ std::string Destination(MpActor& owner, const std::string& areaId)
 // Linked actors and interactive objects have their own admission and load
 // lifecycle. Only a passive marker can accompany a requested reference solely
 // because a script may need its authored link.
-bool IsPassiveMarker(const espm::LookupResult& target, WorldState& world)
+bool IsPassiveMarker(const espm::LookupResult& target, WorldState& world,
+                     bool allowEnableParent = true)
 {
   if (!target.rec || target.rec->GetType() != "REFR" || target.rec->IsDeleted())
     return false;
@@ -69,7 +71,7 @@ bool IsPassiveMarker(const espm::LookupResult& target, WorldState& world)
       const std::string_view field(tag, 4);
       if (field != "EDID" && field != "NAME" && field != "DATA" &&
           field != "XLCN" && field != "XSCL" && field != "XLKR" &&
-          field != "XESP")
+          (field != "XESP" || !allowEnableParent))
         passive = false;
     }, cache);
   return passive;
@@ -466,6 +468,45 @@ struct Allocation
     return result;
   }
 };
+}
+
+std::optional<CampaignMarkerRead::Observation> CampaignMarkerRead::Inspect(
+  MpActor& owner, uint32_t original)
+{
+  auto& world = *owner.GetParent();
+  const auto& browser = world.GetEspm().GetBrowser();
+  const auto target = browser.LookupById(original);
+  if (!IsPassiveMarker(target, world, false))
+    return std::nullopt;
+
+  const auto frame = espm::GetWorldOrCell(browser, target.rec);
+  const auto active = owner.GetCellOrWorld().ToFormId(world.espmFiles);
+  const auto space = browser.LookupById(active);
+  if (!frame || !space.rec || space.rec->IsDeleted() ||
+      (space.rec->GetType() != "CELL" && space.rec->GetType() != "WRLD"))
+    return std::nullopt;
+  // An exterior CELL and its WRLD share one physical frame.
+  const auto parent = space.rec->GetType() == "CELL"
+    ? espm::GetWorldOrCell(browser, space.rec) : 0u;
+  if (target.ToGlobalId(frame) == (parent ? space.ToGlobalId(parent) : active))
+    return std::nullopt;
+  const auto& instance = owner.GetWorldInstance();
+  const auto prefix = "campaign:" + std::to_string(owner.GetFormId()) + ":";
+  if (!instance.starts_with(prefix) || instance.size() == prefix.size())
+    return std::nullopt;
+
+  const auto identity = CampaignReferenceBinding::GetIdentity(owner);
+  Allocation allocation(owner, instance, 1, false);
+  if (auto* copy = allocation.Existing(original, false)) {
+    if (copy->SharesWorldInstance(owner))
+      return std::nullopt; // The transaction may have staged a local change.
+    if (copy->IsDeleted())
+      throw std::runtime_error("Deleted campaign marker has no visibility state");
+    return Observation{ identity, world.LookupFormByIdNoLoad(copy->GetFormId()),
+                        copy->GetWorldInstanceEpoch(), copy->IsDisabled() };
+  }
+  return Observation{ identity, {}, 0,
+    bool(target.rec->GetFlags() & espm::RecordFlags::InitiallyDisabled) };
 }
 
 Json CampaignReferenceFactory::Snapshot(MpActor& actor)

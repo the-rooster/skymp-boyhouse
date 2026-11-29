@@ -4,9 +4,9 @@
 
 class MpActor;
 
-// Read-only physical queries for the isolated campaign VM. Logical identities
-// resolve only to the owner or an explicitly bound private reference. Reads
-// participate in QuestJournal's reference transaction and its conflict checks.
+// Read-only queries for the isolated campaign VM. Physical operations require
+// the owner or a bound copy in the current phase. GetLinkedRef also supports
+// the logical identity of a passive off-frame marker. All reads are tracked.
 class CampaignReferenceQueryApi
 {
 public:
