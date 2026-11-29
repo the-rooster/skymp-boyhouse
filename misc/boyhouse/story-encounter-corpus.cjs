@@ -31,12 +31,7 @@ const journal = "private.boyhouse.questJournal";
 async function exercise(server, owner, roles, adapters, sourceQuests) {
   const originals = roles.map(r => r.originalId);
   const base = {originals, cell:sceneCellKey(roles[0]), sourceQuests};
-  if (roles[0].cellId !== roles[0].worldOrCellId) return {...base, status:"exterior-location"};
   const frame = roles[0].worldOrCellId;
-  const cell = server.lookupEspmRecordById(frame).record;
-  assert.equal(cell.type, "CELL");
-  if (!cell.fields.some(f => f.type === "XLCN" && Buffer.from(f.data).readUInt32LE()))
-    return {...base, status:"cell-without-location"};
   server.createActor(owner, roles[0].pos, 0, frame, owner - 0xff000000, true);
   server.set(owner, "worldInstance", "campaign:" + owner + ":encounter");
   server.set(owner, "campaignReferences", {references:originals, encounterLevel:1});
@@ -61,7 +56,15 @@ async function exercise(server, owner, roles, adapters, sourceQuests) {
   server.set(owner, journal, fresh);
   const before = server.get(owner, journal);
   assert.deepEqual(server.getCampaignStoryHandoff(owner), {status:"ready", revision:0, handoff:null});
-  const started = server.startCampaignActorDialogue(owner, copies[0].copy, copies[1].copy, 100, 0);
+  let started;
+  try {
+    started = server.startCampaignActorDialogue(owner, copies[0].copy, copies[1].copy, 100, 0);
+  } catch (error) {
+    if (error.message !== "Actor dialogue exterior grid cell has no assigned Location" &&
+        error.message !== "Actor dialogue cell has no interior Location") throw error;
+    assert.deepEqual(server.get(owner, journal), before);
+    return {...base, status:"cell-without-location"};
+  }
   if (started.status === "blocked") {
     assert.deepEqual(server.get(owner, journal), before, "Declined event changed the owner's journal");
     return {...base, status:"blocked", blocker:started.blocker, selection:started.storySelection};
