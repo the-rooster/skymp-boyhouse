@@ -879,6 +879,51 @@ uint32_t DialogueActorOriginal(MpActor& owner, MpActor& participant)
   return original;
 }
 
+void RequireStoryDialogueSignature(const FunctionInfo& body)
+{
+  if (body.IsNative() || body.IsGlobal() || Lower(body.returnType) != "none" ||
+      body.params.size() != 3 || Lower(body.params[0].type) != "location" ||
+      Lower(body.params[1].type) != "objectreference" ||
+      Lower(body.params[2].type) != "objectreference")
+    throw StartupBlocked{
+      "story.on-dialogue-signature",
+      "Expected OnStoryDialogue(Location, ObjectReference, ObjectReference)"
+    };
+}
+
+void RequireOrderIndependentStoryDialogue(
+  VirtualMachine& vm, const std::shared_ptr<ActivePexInstance>& root)
+{
+  // A competing initializer, stage, scene, or attachment could change the
+  // active state. Only a declaration with no executable body in every state
+  // and across the inheritance chain is independent of dispatch order.
+  size_t depth = 0;
+  for (auto instance = root; instance && instance->IsValid();
+       instance = instance->GetParentInstance()) {
+    if (++depth > 128)
+      throw std::runtime_error("Story dialogue inheritance depth exceeded");
+    const auto& name = instance->GetSourcePexName();
+    const auto loader = vm.GetPexByName(name);
+    const auto pex = loader.fn ? loader.fn() : nullptr;
+    if (!pex || pex->objectTable.size() != 1 ||
+        Lower(pex->objectTable.front().NameIndex) != Lower(name))
+      throw StartupBlocked{
+        "story.on-dialogue-order",
+        "Cannot verify the story dialogue handler across its inheritance chain"
+      };
+    for (const auto& object : pex->objectTable)
+      for (const auto& state : object.states)
+        for (const auto& method : state.functions)
+          if (Lower(method.name) == "onstorydialogue") {
+            RequireStoryDialogueSignature(method.function);
+            if (!method.function.code.instructions.empty())
+              throw StartupBlocked{ "story.on-dialogue-order",
+                                    "A nonempty story dialogue handler "
+                                    "competes with another startup action" };
+          }
+  }
+}
+
 std::optional<uint32_t> ResolveDialogueAliasMember(
   MpActor& owner, const QuestScriptRuntime::ActorDialogue& event,
   uint32_t location, const espm::LookupResult& record,
@@ -1189,8 +1234,8 @@ struct QuestScriptRuntime::StartupProbe
   uint32_t scene = 0;
   const ActorDialogue* dialogue = nullptr;
   uint32_t dialogueLocation = 0;
-  Json storyEvent, storyRoute, storySelection, storyAliasBindings,
-    storyUniqueActorBindings, scenePlan;
+  Json storyEvent, storyDialogueDelivery, storyRoute, storySelection,
+    storyAliasBindings, storyUniqueActorBindings, scenePlan;
   std::vector<uint16_t> selected, stages;
   std::vector<std::string> steps;
   std::string step = "record";
@@ -1234,6 +1279,8 @@ struct QuestScriptRuntime::StartupProbe
       result["scenePlan"] = scenePlan;
     if (!storyEvent.is_null())
       result["storyEvent"] = storyEvent;
+    if (!storyDialogueDelivery.is_null())
+      result["storyDialogueDelivery"] = storyDialogueDelivery;
     if (!storyRoute.is_null())
       result["storyRoute"] = storyRoute;
     if (!storySelection.is_null())
@@ -1403,6 +1450,8 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
                              { "stopQuestOnEnd", stopOnEnd },
                              { "instance", owner.GetWorldInstance() } };
       QuestJournal::StageStory(owner, story);
+      if (!startup.storyDialogueDelivery.is_null())
+        result["storyDialogueDelivery"] = startup.storyDialogueDelivery;
       result["status"] = "submitted";
       result["sequence"] = history.at("revision");
     });
@@ -3145,19 +3194,49 @@ bool QuestScriptRuntime::Execute(
             recipients.end())
           recipients.push_back(object);
       }
-      if (!startup->storyEvent.is_null()) {
-        for (const auto& root : vm.GetEventAttachments(recipients.front())) {
-          if (vm.SelectEventHandler(root, "OnStoryDialogue"))
-            throw StartupBlocked{ "story.on-dialogue",
-                                  "OnStoryDialogue requires event delivery to the quest script" };
-        }
-      }
       startup->Next("on-init");
       std::vector<std::shared_ptr<IGameObject>> init;
       for (const auto& recipient : recipients)
         for (const auto& root : vm.GetEventAttachments(recipient))
           if (vm.SelectEventHandler(root, "OnInit"))
             init.push_back(recipient);
+      if (startup->dialogue) {
+        const auto roots = vm.GetEventAttachments(recipients.front());
+        const bool concurrent = !init.empty() ||
+          !startup->life.stages.empty() || startup->scene || roots.size() > 1;
+        Json delivered = Json::array();
+        for (const auto& root : roots) {
+          if (concurrent)
+            RequireOrderIndependentStoryDialogue(vm, root);
+          const auto handler = vm.SelectEventHandler(root, "OnStoryDialogue");
+          if (!handler)
+            continue;
+          RequireStoryDialogueSignature(handler->body);
+          delivered.push_back(
+            { { "attachment", root->GetSourcePexName() },
+              { "implementation",
+                handler->implementation->GetSourcePexName() },
+              { "state", handler->state } });
+        }
+        if (!delivered.empty()) {
+          const auto& dialogue = *startup->dialogue;
+          const auto first = DialogueActorOriginal(actor, dialogue.actor1);
+          const auto second = DialogueActorOriginal(actor, dialogue.actor2);
+          const auto location = startup->dialogueLocation;
+          // The Papyrus handles retain each private campaign's stable original
+          // identity. Native reference operations resolve only its bound copy.
+          vm.SendEventSynchronous(recipients.front(), "OnStoryDialogue",
+                                  { VarValue(resolve(location).get()),
+                                    VarValue(resolve(first).get()),
+                                    VarValue(resolve(second).get()) },
+                                  stack);
+          startup->storyDialogueDelivery = { { "location", location },
+                                             { "actor1Original", first },
+                                             { "actor2Original", second },
+                                             { "handlers",
+                                               std::move(delivered) } };
+        }
+      }
       if (!init.empty()) {
         if (!(startup->life.flags & espm::QuestLifecycleData::RunOnce) ||
             !startup->selected.empty() || init.size() != 1)

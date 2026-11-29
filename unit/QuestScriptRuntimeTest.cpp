@@ -1,13 +1,15 @@
 #include "QuestScriptRuntime.h"
 #include "CampaignReferenceBinding.h"
+#include "CampaignReferenceFactory.h"
 #include "CampaignReferenceScripts.h"
 #include "CampaignVisibilityBarrier.h"
 #include "QuestJournal.h"
 #include "QuestVmState.h"
 #include "TestUtils.hpp"
-#include "papyrus-vm/Reader.h"
 #include "libespm/QuestLifecycleData.h"
+#include "libespm/QuestStartSceneIndex.h"
 #include "libespm/StoryEventRouteIndex.h"
+#include "papyrus-vm/Reader.h"
 #include "save_storages/ISaveStorage.h"
 #include "script_classes/PapyrusDebug.h"
 #include "script_objects/CampaignAliasObject.h"
@@ -15,11 +17,11 @@
 #include "script_objects/CampaignQuestObject.h"
 #include "script_objects/MpFormGameObject.h"
 #include "script_storages/BsaArchiveScriptStorage.h"
+#include <fstream>
+#include <limits>
 #include <spdlog/sinks/callback_sink.h>
 #include <spdlog/sinks/ostream_sink.h>
 #include <sstream>
-#include <fstream>
-#include <limits>
 #include <tuple>
 
 extern espm::Loader& GetEspmLoader();
@@ -4308,4 +4310,179 @@ TEST_CASE("Campaign Debug user logs are bounded and scoped to each VM",
   for (size_t i = 1; i < 128; ++i)
     REQUIRE(static_cast<bool>(call(host, "TraceUser", { name, message })));
   REQUIRE_FALSE(static_cast<bool>(call(host, "TraceUser", { name, message })));
+}
+
+TEST_CASE(
+  "The Dragonsreach ADIA start dispatches its original inherited Quest event",
+  "[Quest][StoryDialogueDispatch][espm]")
+{
+  struct Storage : RuntimeIntegrationStorage
+  {
+    bool SupportsUpsertResults() const noexcept override { return true; }
+    void UpsertWithResult(std::vector<std::optional<MpChangeForm>>&& forms,
+                          const UpsertResultCallback& complete) override
+    {
+      Upsert(std::move(forms), [&] { complete(nullptr); });
+    }
+  };
+  PartOne server;
+  server.AttachEspm(&GetEspmLoader());
+  server.AttachSaveStorage(std::make_shared<Storage>());
+  auto& world = server.worldState;
+  world.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+    (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa")
+      .string()
+      .c_str()));
+  auto scripts = QuestScriptRuntime::LoadScripts(world);
+  const espm::StoryEventRouteIndex routes(world.GetEspm().GetBrowser());
+  const espm::QuestStartSceneIndex scenes(world.GetEspm().GetBrowser());
+  constexpr uint32_t quest = 0xc6e33, alternate = 0xc06e5, id = 0xff009000,
+                     cell = 0x165a3, location = 0x1f871;
+  const std::string key = "c6e33:Skyrim.esm";
+  auto& owner = world.GetFormAt<MpActor>(
+    server.CreateActor(id, { 0, 0, 0 }, 0, cell, 9876));
+  QuestJournal::InitializeNewStory(owner, 0);
+  owner.SetWorldInstance("campaign:" + std::to_string(id) + ":dragonsreach");
+  owner.SetPropertyValueDump(
+    QuestJournal::kEnabled,
+    nlohmann::json::array({ key, "c06e5:Skyrim.esm" }).dump(), false, false);
+  // The other authored Hrongar/Proventus conversation is already running.
+  // The real tree therefore admits this quest in either speaking order.
+  REQUIRE(
+    QuestJournal::Apply(owner, { { "quest", alternate }, { "op", "start" } }));
+  REQUIRE(scenes.Find(quest) == 0);
+  CampaignReferenceFactory::Ensure(owner, { 0x1a67d, 0x1a678 }, 1);
+  const bool reversed = GENERATE(false, true);
+  const uint32_t first = reversed ? 0x1a678 : 0x1a67d;
+  const uint32_t second = reversed ? 0x1a67d : 0x1a678;
+  const QuestScriptRuntime::ActorDialogue event{
+    *CampaignReferenceBinding::Resolve(owner, first).AsActor(),
+    *CampaignReferenceBinding::Resolve(owner, second).AsActor(), routes
+  };
+  const auto start = [&] {
+    return QuestScriptRuntime::StartActorDialogue(owner, event, scenes,
+                                                  scripts, 100, 0);
+  };
+  bool overridden = false, fault = false, competing = false,
+       badSignature = false;
+  SECTION("the original archived Quest implementation runs on the authored "
+          "attachment")
+  {
+  }
+  SECTION(
+    "a single unopposed override receives all three private campaign handles")
+  {
+    overridden = true;
+  }
+  SECTION(
+    "a missing operation after all three assignments rolls the event back")
+  {
+    overridden = fault = true;
+  }
+  SECTION("competing startup effects cannot claim a guessed dispatch order")
+  {
+    overridden = competing = true;
+  }
+  SECTION("an active handler with different argument types blocks startup")
+  {
+    overridden = badSignature = true;
+  }
+  if (overridden) {
+    // Isolate a test override of the actual quest attachment. Preserve the
+    // original masters, its base Quest script, party and all other scripts.
+    auto found =
+      std::find_if(scripts.begin(), scripts.end(), [](const auto& p) {
+        return CIString(p.source.c_str()) ==
+          CIString("WhiterunStableScene3Script");
+      });
+    REQUIRE(found != scripts.end());
+    const auto saved = found->fn();
+    auto& object = saved->objectTable.at(0);
+    FunctionInfo fn;
+    fn.valid = true;
+    fn.returnType = "None";
+    fn.params = { { "where", "Location" },
+                  { "first", "ObjectReference" },
+                  { "second", "ObjectReference" } };
+    if (badSignature)
+      fn.params[0].type = "Int";
+    const auto capture = [&](const char* var, const char* type,
+                             const char* param) {
+      object.variables.push_back({ var, type, 0, VarValue::None() });
+      fn.code.instructions.push_back(
+        { FunctionCode::kOp_Assign, { Id(var), Id(param) } });
+    };
+    capture("seenwhere", "Location", "where");
+    capture("seenfirst", "ObjectReference", "first");
+    capture("seensecond", "ObjectReference", "second");
+    if (fault) {
+      fn.locals.push_back({ "unused", "None" });
+      fn.code.instructions.push_back(
+        { FunctionCode::kOp_CallMethod,
+          { VarValue("MissingStoryOperation"), Id("self"), Id("unused"),
+            VarValue(0) } });
+    }
+    fn.code.instructions.push_back(
+      { FunctionCode::kOp_Return, { VarValue::None() } });
+    auto empty =
+      std::find_if(object.states.begin(), object.states.end(),
+                   [](const auto& state) { return state.name.empty(); });
+    REQUIRE(empty != object.states.end());
+    empty->functions.push_back({ "OnStoryDialogue", fn });
+    if (competing) {
+      FunctionInfo init;
+      init.valid = true;
+      init.returnType = "None";
+      empty->functions.push_back({ "OnInit", init });
+    }
+  }
+  const auto before =
+    owner.GetDynamicFields().GetValueDump(QuestJournal::kProperty);
+  if (badSignature || competing) {
+    const auto blocked = start();
+    INFO(blocked.result.dump());
+    REQUIRE_FALSE(blocked.receipt);
+    REQUIRE(
+      blocked.result.at("blocker").at("code") ==
+      (competing ? "story.on-dialogue-order" : "story.on-dialogue-signature"));
+    REQUIRE(owner.GetDynamicFields().GetValueDump(QuestJournal::kProperty) ==
+            before);
+    return;
+  }
+  if (fault) {
+    REQUIRE_THROWS_WITH(
+      start(), Catch::Matchers::ContainsSubstring("MissingStoryOperation"));
+    REQUIRE(owner.GetDynamicFields().GetValueDump(QuestJournal::kProperty) ==
+            before);
+    return;
+  }
+  const auto admitted = start();
+  INFO(admitted.result.dump());
+  REQUIRE(admitted.receipt);
+  REQUIRE(admitted.result.at("status") == "submitted");
+  REQUIRE(admitted.result.at("storySelection").at("questId") == quest);
+  const auto delivery = admitted.result.at("storyDialogueDelivery");
+  REQUIRE(delivery.at("location") == location);
+  REQUIRE(delivery.at("actor1Original") == first);
+  REQUIRE(delivery.at("actor2Original") == second);
+  REQUIRE(delivery.at("handlers").size() == 1);
+  const auto handler = delivery.at("handlers").at(0);
+  REQUIRE(CIString(handler.at("attachment").get<std::string>().c_str()) ==
+          CIString("WhiterunStableScene3Script"));
+  REQUIRE(CIString(handler.at("implementation").get<std::string>().c_str()) ==
+          CIString(overridden ? "WhiterunStableScene3Script" : "Quest"));
+  REQUIRE(QuestJournal::Get(owner, quest).at("running") == true);
+  REQUIRE(QuestJournal::Get(owner, alternate).at("running") == true);
+  const auto vm = QuestJournal::ScriptState(owner);
+  const auto values =
+    vm.at("scripts").at(key + "/whiterunstablescene3script").at("values");
+  if (overridden) {
+    const auto check = [&](const std::string& suffix, uint32_t form) {
+      REQUIRE(values.at("whiterunstablescene3script/" + suffix).at("value") ==
+              FormDesc::FromFormId(form, world.espmFiles).ToString());
+    };
+    check("seenwhere", location);
+    check("seenfirst", first);
+    check("seensecond", second);
+  }
 }
