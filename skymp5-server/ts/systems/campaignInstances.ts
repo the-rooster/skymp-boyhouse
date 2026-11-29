@@ -10,7 +10,7 @@ export class CampaignInstances implements System {
   systemName = "CampaignInstances";
   private authority: PartyInstances | undefined;
   private projection: ProjectionFeed | undefined;
-  private lastAction = new Map<number, number>();
+  private actionBudget = new Map<number, { next: number; notifyAfter: number }>();
 
   async initAsync(ctx: SystemContext): Promise<void> {
     const settings = await Settings.get();
@@ -148,13 +148,24 @@ export class CampaignInstances implements System {
     if (type !== "boyhouse.instance" || !this.authority) return;
     const actor = ctx.svr.getUserActor(userId);
     if (!actor) return;
-    const now = Date.now();
-    if (now - (this.lastAction.get(userId) ?? 0) < 200) return;
-    this.lastAction.set(userId, now);
     const reply = (body: Record<string, unknown>) => {
       if (ctx.svr.isConnected(userId)) ctx.svr.sendCustomPacket(userId,
         JSON.stringify({ customPacketType: "boyhouse.instance", ...body }));
     };
+    // A private-area acknowledgement can be followed immediately by an
+    // invitation. Allow two consecutive actions and refill one every 200 ms.
+    const now = performance.now();
+    const budget = this.actionBudget.get(userId) ?? { next: now, notifyAfter: 0 };
+    if (budget.next - now > 200) {
+      if (now >= budget.notifyAfter) {
+        budget.notifyAfter = now + 200;
+        reply({ ok: false, error: "Party actions are arriving too quickly",
+          retryAfterMs: Math.ceil(budget.next - now - 200) });
+      }
+      return;
+    }
+    budget.next = Math.max(now, budget.next) + 200;
+    this.actionBudget.set(userId, budget);
     const previousMembers = this.authority.snapshot(actor).members;
     let succeeded = false;
     try {
@@ -185,7 +196,7 @@ export class CampaignInstances implements System {
 
   disconnect(userId: number, ctx: SystemContext): void {
     this.projection?.disconnect(userId);
-    this.lastAction.delete(userId);
+    this.actionBudget.delete(userId);
     const actor = ctx.svr.getUserActor(userId);
     if (actor && this.authority) {
       const members = this.authority.snapshot(actor).members;

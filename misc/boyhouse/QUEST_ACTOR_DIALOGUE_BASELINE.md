@@ -10,6 +10,8 @@ The phase planner now orders actions by their authored start and end phases. Amo
 
 **Party delivery across 22 original locations.** The host and invited guest each received 220 topic cues from 52 original scenes, in phase order. A third player standing at the same coordinates in a separate campaign received zero. Every speaker stayed at its authored position. The network test restored quest roles and explicitly advanced each dialogue action. The separate 32-connection Bannered Mare test below exercises the real-time clock.
 
+**Sixteen parties at once.** In a separate run, 32 headless players formed 16 two-person parties in independent copies of the Bannered Mare. All 16 started the six-topic conversation concurrently. The test checked 192 packets against each pair's private speaker IDs and found zero cross-party cues. The observed 95th percentile was 26 ms after the expected slot start (27 ms maximum, including the test's 15 ms polling interval). This scenario exercises timed conversations. Sustained travel and combat loads still need their own measurements.
+
 Castle Dour now resolves the editor location and its keywords during private script startup. Private actors in Solstheim can resolve a linked passive marker outside their entry radius at its original position. Each campaign gets its own marker, and re-entry preserves saved state.
 
 ## Timed private dialogue
