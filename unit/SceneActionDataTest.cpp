@@ -163,3 +163,35 @@ TEST_CASE("Original Bannered Mare scene has six single-phase dialogue actions",
     REQUIRE_FALSE(action.unknownFields);
   }
 }
+
+TEST_CASE("Empty legacy scene fragment slots retain authored actions and reject executable content",
+          "[SceneActionData]")
+{
+  Bytes emptyHeader(20, '\0');
+  emptyHeader[18] = 1;
+  const auto header = Field("SCHR", emptyHeader);
+  const auto empty = header + Num("QNAM", 3);
+  const auto phases = Field("HNAM") + Field("NEXT") + empty +
+    Field("NEXT") + empty + Field("HNAM");
+  const auto action = Action(0, 1, Num("DATA", 5));
+  const auto parent = Num("PNAM", 3);
+  const auto scene = Read(phases + action + empty + Field("NEXT") + empty + parent);
+  REQUIRE_FALSE(scene.unknownFields);
+  REQUIRE_FALSE(scene.phases.at(0).unknownFields);
+  REQUIRE_FALSE(scene.hasScripts);
+  REQUIRE(scene.actions.at(0).topicId == 5);
+  for (const auto& invalid : { header, Num("QNAM", 3), header + Num("QNAM", 4),
+                               empty + empty, empty + Field("SCDA", "bytes"),
+                               empty + Num("SCRO", 3), empty + Field("SCTX", "text") })
+    REQUIRE(Read(phases + action + invalid + parent).unknownFields);
+  emptyHeader[8] = 1;
+  REQUIRE(Read(phases + action + Field("SCHR", emptyHeader) + Num("QNAM", 3) + parent).unknownFields);
+  REQUIRE(Read(Field("HNAM") + empty + Field("NEXT") + Field("NEXT") + Field("HNAM") +
+               action + parent).phases.at(0).unknownFields);
+
+  const auto original = espm::SceneActionData::Read(GetEspmLoader().GetBrowser(), 0x23e6e);
+  REQUIRE(original.questId == 0x23e6d);
+  REQUIRE_FALSE(original.unknownFields);
+  for (const auto& phase : original.phases)
+    REQUIRE_FALSE(phase.unknownFields);
+}
