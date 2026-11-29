@@ -49,6 +49,7 @@ module.exports = async ({server, sleep, login, acknowledge, command, finishCreat
     }
     throw Error("Story scene did not reach durable storage");
   }
+  const storyAdmissions = [];
   const key = server.getDescFromId(quest);
   await Promise.all(parties.map(async party => {
     const {host, guest} = party;
@@ -70,11 +71,15 @@ module.exports = async ({server, sleep, login, acknowledge, command, finishCreat
       const copies = originals.map(original => manifest.references.find(ref => ref.original === original).copy);
       // Game time and both private NPC handles come from this trusted driver.
       // The winning masters choose the quest, aliases and auto-start scene.
+      const admittedAt = performance.now();
       const started = server.startCampaignActorDialogue(host.actor, ...copies, 100, before.revision);
+      const admission = { callMs: performance.now() - admittedAt, durableMs: undefined };
+      storyAdmissions.push(admission);
       assert.equal(started.status, "submitted", JSON.stringify(started));
       assert.equal(started.storySelection.nodeId, 0x18955);
       assert.equal(started.storySelection.questId, quest);
       const handoff = await durableHandoff(host.actor);
+      admission.durableMs = performance.now() - admittedAt;
       assert.equal(handoff.questId, quest);
       assert.equal(handoff.sceneId, scene);
       party.sequence = handoff.sequence;
@@ -171,8 +176,19 @@ module.exports = async ({server, sleep, login, acknowledge, command, finishCreat
   await sleep(250);
   await request(probe, {action:"status"});
   lateness.sort((a,b) => a-b);
+  let admissionTiming;
+  if (storyStart) {
+    assert.equal(storyAdmissions.length, parties.length);
+    // The first call includes lazy initialization of the winning story tree.
+    const warm = storyAdmissions.slice(1).map(a => a.callMs).sort((a,b) => a-b);
+    const saves = storyAdmissions.map(a => a.durableMs).sort((a,b) => a-b);
+    admissionTiming = { firstNativeCallMs:Math.round(storyAdmissions[0].callMs),
+      warmMedianNativeCallMs:Math.round(warm[Math.floor(warm.length / 2)]),
+      maxWarmNativeCallMs:Math.round(warm[warm.length - 1]),
+      maxEventToDurableMs:Math.round(saves[saves.length - 1]) };
+  }
   fs.writeSync(1, JSON.stringify({kind:"concurrent-private-dialogue", parties:16, connections:32,
-    deliveries:count, authoredQuestStarts:storyStart ? parties.length : 0, endMs, voiceSlotsMs:totalMs,
+    deliveries:count, authoredQuestStarts:storyStart ? parties.length : 0, admissionTiming, endMs, voiceSlotsMs:totalMs,
     observedP95LatenessMs:Math.round(lateness[Math.ceil(count*0.95)-1]),
     observedMaxLatenessMs:Math.round(lateness[count-1]), otherPartyCues:0})+"\n");
 };
