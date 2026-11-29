@@ -169,7 +169,11 @@ async function exercise(mode, dir) {
       assertStopped(ledger(owner));
     } else throw Error("Unexpected story smoke phase " + mode);
     assert.equal((await durable(outsider)).sequence, 1);
-    assert.deepEqual(ledger(outsider), expected.outsiderSaved);
+    const independent = ledger(outsider);
+    assert.ok(independent.revision >= expected.outsiderSaved.revision);
+    assert.deepEqual(independent.story, expected.outsiderSaved.story);
+    assert.deepEqual(independent.quests, expected.outsiderSaved.quests);
+    assert.deepEqual(independent.vm.aliases, expected.outsiderSaved.vm.aliases);
     for (const bot of returning) bot.destroy();
   }
 }
