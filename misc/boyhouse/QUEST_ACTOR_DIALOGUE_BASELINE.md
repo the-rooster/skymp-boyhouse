@@ -2,9 +2,13 @@
 
 ## Current original-world checks
 
-The five unmodified masters now route Hulda and Mikael to **WhiterunBanneredMareScenes** (Skyrim 0x018955) in both speaking orders. The server reads the two NPCs' voice records to exclude ineligible conversations, then reads the personal campaign's quest stage to evaluate the MainQuestPartyScenes branch. The Bannered Mare node requests random selection from six quest entries under its no-repeat rule. Starting and persisting that scheduling decision is the next step on this route.
+The five unmodified masters selected the original Bannered Mare conversation for Hulda and Mikael in 16 independent campaigns. Each campaign received a trusted server-side actor-dialogue event and supplied its own two private NPCs. The original Whiterun node (Skyrim 0x018955) supplied six quest entries, and its conditions and alias checks admitted Skyrim 0x017F32. Skyrim supplied the quest, aliases, scene and six dialogue topics. The test enrolled the quest and supplied the event time.
 
-Across all 900 actor-dialogue records for this pair, 877 fail a story condition and 22 fail a required alias filter. The one remaining candidate is the original Bannered Mare quest (Skyrim 0x017F32). The selector must still account for its other quest entries, run history and reset times before starting a quest.
+**32 connections, 16 independent starts.** The host and guest in each party received all six timed cues with their own two speaker IDs. There were 192 deliveries and zero cross-party deliveries. The last slot ended at 35.58 seconds. The observed 95th-percentile delay from a slot's expected start to the test receiving its packet was 30 ms (34 ms maximum, with a 15 ms polling interval). Each guest's personal story revision stayed at zero.
+
+**Restart and retry.** A separate SQLite test started the same quest for two owners in opposite speaking orders. After a process restart, each returning owner could recover the original pending scene and private speakers. Acknowledging one scene survived a second restart and preserved the other owner's pending scene. Replaying an event with an old captured story revision left the schedule intact. Interrupted presentation can replay from its beginning.
+
+The diagnostic catalog still tests all 900 actor-dialogue quests for the same Bannered Mare pair. In that encounter 877 fail a story condition and 22 fail a required alias filter. Gameplay still needs a genuine NPC-initiated event and a durable game clock. These runs exercise server selection and headless party delivery. Audible responses and complete player questlines still need in-game verification.
 
 The phase planner now orders actions by their authored start and end phases. Among the 738 auto-start scenes with unambiguous named speakers, **122** produced a native plan covering **491** dialogue actions. Eight of those scenes previously stopped at the layout check. Seventy of the 122 have speakers in different original cells. Fifty ran through their original English timing slots using a simulated clock (209 cues), and two same-cell scenes lack complete timings.
 
@@ -18,7 +22,7 @@ Castle Dour now resolves the editor location and its keywords during private scr
 
 Two headless clients received the six authored topics of `DialogueWhiterunBanneredMareScene1` in order, on their projected Hulda and Mikael copies. Delivery started about 0.03 seconds into the test and the final audio slot ended at 35.45 seconds. With 32 concurrent connections, both party members received all six cues. The player in a separate instance of the inn and the 29 players in shared space received zero. A pending visitor and a kicked visitor also received zero cues in their respective checks.
 
-The startup test used a temporary route to the original quest and filled all four roles from its authored aliases in either event order. The network test resumed a running quest with seeded role bindings and invoked the new trusted server scene driver. The native startup probe rolls back at the playback boundary. Ordinary play still encounters the original Story Manager selection blocker. No rendered client was used.
+The startup test used a temporary route to the original quest and filled all four roles from its authored aliases in either event order. The network test resumed a running quest with seeded role bindings and invoked the new trusted server scene driver. The native startup probe rolls back at the playback boundary. Ordinary play still requires a source for the original NPC encounter. No rendered client was used.
 
 | Measured coverage | Count |
 | --- | ---: |
@@ -51,7 +55,7 @@ Of the 94 previously blocked on conditions, 82 now fail a story condition, five 
 
 Starting from the NPC pair alone, in either speaking order, the original tree reaches `GenericScenesSpecial` (Skyrim 0x016FA1). Its quest entry for `DialogueGenericSceneSpecial01` (Skyrim 0x016FA6) has flags whose selection behavior is unresolved. This same decision gates three candidates when Hulda speaks first, namely `DialogueGenericSceneSpecial01`, `DialogueWhiterunBanneredMareScene1` and `DialogueGenericScene04`.
 
-**An original quest reached its first scene in an isolated route test.** A temporary plugin pointed the event directly at `DialogueWhiterunBanneredMareScene1` (Skyrim 0x017F32). Skyrim.esm supplied the original quest and scene. In both speaking orders the quest filled Actor1 and Actor2 from the event, reused those campaign identities for its named Hulda and Mikael aliases, then requested scene 0x017F33. The timed playback test above exercises that scene separately. The route override is required to reach this result today.
+**An original quest reached its first scene in an isolated route test.** A temporary plugin pointed the event directly at `DialogueWhiterunBanneredMareScene1` (Skyrim 0x017F32). Skyrim.esm supplied the original quest and scene. In both speaking orders the quest filled Actor1 and Actor2 from the event, reused those campaign identities for its named Hulda and Mikael aliases, then requested scene 0x017F33. The timed playback test above exercises that scene separately. This earlier test used a route override. The trusted-event run above uses the original route.
 
 Across the 900 dialogue quests, 793 have an automatically starting scene. Of those 793 scenes, 787 contain only dialogue actions. The five masters specify 3,856 dialogue actions across these auto-start scenes. This count identifies how many original records share the playback requirement. Each scene still has its own conditions, topics, participants and callbacks to verify.
 

@@ -19,7 +19,8 @@ const phaseFixture = phases ? require("./sarethi-phase-smoke-gamemode.cjs").fixt
 const start = phaseFixture ? phaseFixture.roles[0].pos : group ? group.center : dialogue ? [0, 0, 0] : [133857, -61130, 14662];
 const cell = phaseFixture ? phaseFixture.cell : group ? group.worldOrCellId : dialogue ? 0x1605e : 60;
 if (community && !projection) throw Error("--community requires --projection");
-const concurrentParties = process.argv.includes("--parties");
+const storyParties = process.argv.includes("--story-parties");
+const concurrentParties = storyParties || process.argv.includes("--parties");
 if (concurrentParties && (!dialogue || !community || !projection || !timingFile || group))
   throw Error("--parties requires --projection --dialogue --community and an English timing index");
 const state = fs.mkdtempSync(path.join(os.tmpdir(), "boyhouse-protocol-"));
@@ -40,6 +41,7 @@ fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify({
 const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
   cwd: state, stdio: "inherit", timeout: timingFile || group ? 120000 : community ? 90000 : 25000,
   env: { ...process.env, BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
+    BOYHOUSE_STORY_PARTIES: storyParties ? "1" : "0",
     BOYHOUSE_PROTOCOL_SCENE_PHASES: phases ? "1" : "0", BOYHOUSE_CONCURRENT_PARTIES: concurrentParties ? "1" : "0",
     BOYHOUSE_PROTOCOL_DIALOGUE: dialogue ? "1" : "0", BOYHOUSE_PROTOCOL_COMMUNITY: community ? "1" : "0" },
 });

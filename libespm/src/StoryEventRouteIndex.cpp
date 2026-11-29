@@ -255,9 +255,17 @@ StoryEventRouteIndex::StoryEventRouteIndex(const CombineBrowser& browser)
   }
 }
 
+bool StoryEventRouteIndex::IsRandomSingleQuestNode(const Node& node) noexcept
+{
+  constexpr uint32_t random = 1, warn = 2, doAllBeforeRepeating = 1u << 16;
+  return node.kind == Kind::Quest && (node.flags & random) &&
+    !(node.flags & ~(random | warn | doAllBeforeRepeating)) &&
+    !node.unknownFields && !node.maxConcurrent && !node.questsToRun.value_or(0);
+}
+
 StoryEventRouteIndex::Selection StoryEventRouteIndex::Select(
   uint32_t eventType, const std::function<Check(const Node&)>& evaluateNode,
-  const std::function<Check(const Node&, uint32_t)>& evaluateQuest) const
+  const CheckQuest& evaluateQuest, const ChooseQuest& chooseQuest) const
 {
   const auto root = events.find(eventType);
   if (root == events.end())
@@ -327,6 +335,20 @@ StoryEventRouteIndex::Selection StoryEventRouteIndex::Select(
     const auto check = nodeCheck(node);
     if (check.verdict != Verdict::Pass)
       return result(check.verdict, check.detail);
+    if (mode == VisitMode::Ordered && chooseQuest &&
+        IsRandomSingleQuestNode(node)) {
+      if (children.count(node.id))
+        return result(Verdict::Unsupported,
+                      "Invalid child of Story Manager quest node");
+      const auto choice = chooseQuest(node, evaluateQuest);
+      if (choice.check.verdict != Verdict::Pass)
+        return result(choice.check.verdict, choice.check.detail);
+      if (!choice.entryIndex || *choice.entryIndex >= node.quests.size() ||
+          !node.quests[*choice.entryIndex].liveQuest)
+        return result(Verdict::Unsupported, "Invalid Story Manager choice");
+      return result(Verdict::Pass, choice.check.detail,
+                    node.quests[*choice.entryIndex].questId, *choice.entryIndex);
+    }
     const auto gate = NodeGate(node);
     if (!gate.empty()) {
       // A draw is immaterial to exclusion if every possible choice fails.

@@ -39,6 +39,16 @@ module.exports = async ({server, sleep, login, acknowledge, command, finishCreat
     throw Error("Missing instance action reply: " + JSON.stringify({actor:p.actor, action, scope:scope(p),
       epoch, serverEpoch:server.getPacketEpoch(p.user), connected:server.isConnected(p.user)}));
   }
+  const storyStart = process.env.BOYHOUSE_STORY_PARTIES === "1";
+  async function durableHandoff(owner) {
+    for (let i=0; i<500; ++i) {
+      const result = server.getCampaignStoryHandoff(owner);
+      if (result.status === "ready") return result.handoff;
+      assert.equal(result.status, "saving");
+      await sleep(20);
+    }
+    throw Error("Story scene did not reach durable storage");
+  }
   const key = server.getDescFromId(quest);
   await Promise.all(parties.map(async party => {
     const {host, guest} = party;
@@ -52,13 +62,31 @@ module.exports = async ({server, sleep, login, acknowledge, command, finishCreat
     assert.equal(scope(guest), scope(host));
     assert.equal(scope(host), "campaign:" + host.actor + ":fixture");
     server.set(host.actor, "private.boyhouse.questAdapters", [key]);
-    server.set(host.actor, "questCommand", {quest, op:"start"});
-    const ledger = server.get(host.actor, "private.boyhouse.questJournal");
-    ledger.vm = {schemaVersion:6, scripts:{}, arrays:{}, globals:{}, continuations:{}, aliases:{
-      [key + "/alias:1"]:server.getDescFromId(originals[0]), [key + "/alias:2"]:server.getDescFromId(originals[1])}};
-    server.set(host.actor, "private.boyhouse.questJournal", ledger);
     const manifest = server.get(host.actor, "campaignReferences");
-    const plan = server.getCampaignSceneDialoguePlan(host.actor, quest, scene).scenePlan;
+    let plan;
+    if (storyStart) {
+      const before = server.getCampaignStoryHandoff(host.actor);
+      assert.deepEqual(before, {status:"ready", revision:0, handoff:null});
+      const copies = originals.map(original => manifest.references.find(ref => ref.original === original).copy);
+      // Game time and both private NPC handles come from this trusted driver.
+      // The winning masters choose the quest, aliases and auto-start scene.
+      const started = server.startCampaignActorDialogue(host.actor, ...copies, 100, before.revision);
+      assert.equal(started.status, "submitted", JSON.stringify(started));
+      assert.equal(started.storySelection.nodeId, 0x18955);
+      assert.equal(started.storySelection.questId, quest);
+      const handoff = await durableHandoff(host.actor);
+      assert.equal(handoff.questId, quest);
+      assert.equal(handoff.sceneId, scene);
+      party.sequence = handoff.sequence;
+      plan = handoff.scenePlan;
+    } else {
+      server.set(host.actor, "questCommand", {quest, op:"start"});
+      const ledger = server.get(host.actor, "private.boyhouse.questJournal");
+      ledger.vm = {schemaVersion:6, scripts:{}, arrays:{}, globals:{}, continuations:{}, aliases:{
+        [key + "/alias:1"]:server.getDescFromId(originals[0]), [key + "/alias:2"]:server.getDescFromId(originals[1])}};
+      server.set(host.actor, "private.boyhouse.questJournal", ledger);
+      plan = server.getCampaignSceneDialoguePlan(host.actor, quest, scene).scenePlan;
+    }
     assert.deepEqual(plan.lines.map(l => l.topicId), topics);
     party.expected = plan.lines.map(line => {
       assert.ok(originals.includes(line.speakerFormId));
@@ -80,7 +108,8 @@ module.exports = async ({server, sleep, login, acknowledge, command, finishCreat
   const began = performance.now();
   for (const party of parties) {
     party.began = performance.now();
-    party.run = server.playCampaignSceneDialogue(party.host.actor, quest, scene);
+    party.run = storyStart ? server.playCampaignStoryHandoff(party.host.actor, party.sequence)
+      : server.playCampaignSceneDialogue(party.host.actor, quest, scene);
   }
   const lateness = [];
   let count = 0;
@@ -112,6 +141,13 @@ module.exports = async ({server, sleep, login, acknowledge, command, finishCreat
     assert.deepEqual(drain(p), []);
   }
   const endMs = Math.round(performance.now() - began);
+  if (storyStart) {
+    await Promise.all(parties.map(async ({host, guest}) => {
+      assert.equal(await durableHandoff(host.actor), null);
+      assert.equal(server.get(host.actor, "private.boyhouse.questJournal").quests[key].running, true);
+      assert.equal(server.get(guest.actor, "private.boyhouse.questJournal").story.schedule.revision, 0);
+    }));
+  }
   // A guest can accept and enter consecutively. An actual flood still has
   // a bounded reply, and the connection recovers a credit after 200 ms.
   const probe = players[0], epoch = probe.replica.packetEpoch;
@@ -130,7 +166,7 @@ module.exports = async ({server, sleep, login, acknowledge, command, finishCreat
   await request(probe, {action:"status"});
   lateness.sort((a,b) => a-b);
   fs.writeSync(1, JSON.stringify({kind:"concurrent-private-dialogue", parties:16, connections:32,
-    deliveries:count, endMs, voiceSlotsMs:totalMs,
+    deliveries:count, authoredQuestStarts:storyStart ? parties.length : 0, endMs, voiceSlotsMs:totalMs,
     observedP95LatenessMs:Math.round(lateness[Math.ceil(count*0.95)-1]),
     observedMaxLatenessMs:Math.round(lateness[count-1]), otherPartyCues:0})+"\n");
 };

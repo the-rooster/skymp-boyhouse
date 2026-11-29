@@ -131,6 +131,23 @@ export class CampaignInstances implements System {
         api.playCampaignScenePhases = (owner: number, quest: number, scene: number) =>
           playTimedScene(dialogue.begin(owner, quest, scene, true, 2), timings,
             (id: number) => api.getDescFromId(id));
+        // A trusted driver may present a durably admitted scene. Cancellation,
+        // a failed clock or a process restart leaves it available for retry.
+        api.playCampaignStoryHandoff = (owner: number, sequence: number) => {
+          const result = ctx.svr.getCampaignStoryHandoff(owner);
+          if (result.status !== "ready" || !result.handoff || result.handoff.sequence !== sequence)
+            throw Error("Campaign story handoff is not ready or has changed");
+          const {questId, sceneId} = result.handoff;
+          const playback = api.playCampaignSceneDialogue(owner, questId, sceneId);
+          return {
+            cancel: playback.cancel,
+            finished: playback.finished.then((outcome: string) => {
+              if (outcome === "completed")
+                ctx.svr.acknowledgeCampaignStoryHandoff(owner, sequence);
+              return outcome;
+            }),
+          };
+        };
       }
       ctx.svr.setCampaignVisibilityCallbacks(
         (_owner, users) => projection.prepareVisibility(users),

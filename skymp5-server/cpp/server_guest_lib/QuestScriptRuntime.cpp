@@ -11,6 +11,7 @@
 #include "QuestJobContent.h"
 #include "QuestJournal.h"
 #include "QuestVmState.h"
+#include "StoryQuestSchedule.h"
 #include "WorldState.h"
 #include "libespm/CTDA.h"
 #include "libespm/Convert.h"
@@ -18,6 +19,7 @@
 #include "libespm/NPC_.h"
 #include "libespm/QuestAliasData.h"
 #include "libespm/QuestLifecycleData.h"
+#include "libespm/QuestStartSceneIndex.h"
 #include "libespm/RecordHeaderAccess.h"
 #include "libespm/SceneActionData.h"
 #include "libespm/StoryEventRouteIndex.h"
@@ -593,12 +595,13 @@ void DiagnoseUnboundMember(VirtualMachine& vm, IGameObject& receiver,
 constexpr uint32_t kActorDialogueEvent = 0x41494441; // ENAM "ADIA"
 
 uint32_t BindActorDialogue(MpActor& owner,
-                           const QuestScriptRuntime::ActorDialogue& event)
+                           const QuestScriptRuntime::ActorDialogue& event,
+                           bool live = false)
 {
   auto& world = *owner.GetParent();
   auto& browser = world.GetEspm().GetBrowser();
   if (&owner == &event.actor1 || &owner == &event.actor2 ||
-      &event.actor1 == &event.actor2 || owner.GetProfileId() >= 0 ||
+      &event.actor1 == &event.actor2 || (!live && owner.GetProfileId() >= 0) ||
       owner.IsDead() || owner.IsDisabled())
     throw std::invalid_argument(
       "Actor dialogue requires a fresh owner and two distinct NPCs");
@@ -613,6 +616,12 @@ uint32_t BindActorDialogue(MpActor& owner,
         npc->GetDynamicFields().GetValueDump(QuestJournal::kProperty) != "null")
       throw std::invalid_argument(
         "Actor dialogue requires live NPCs in the owner's startup cell and phase");
+    if (live) {
+      if (CampaignReferenceBinding::Context(*npc).first != &owner)
+        throw std::invalid_argument(
+          "Story participant belongs to another campaign");
+      QuestJournal::ReadReference(owner, *npc);
+    }
     const auto base = browser.LookupById(npc->GetBaseId());
     if (!base.rec || base.rec->IsDeleted() || base.rec->GetType() != "NPC_")
       throw std::invalid_argument("Actor dialogue NPC has no live base");
@@ -916,7 +925,7 @@ constexpr uint16_t kStartupFlags = QuestLife::RunOnce |
 
 StoryIndex::Selection SelectActorDialogue(
   MpActor& owner, const QuestScriptRuntime::ActorDialogue& dialogue,
-  uint32_t location)
+  uint32_t location, const StoryIndex::ChooseQuest& choose = {})
 {
   auto& world = *dialogue.actor1.GetParent();
   auto checkNode = [&](const StoryIndex::Node& node) {
@@ -935,6 +944,13 @@ StoryIndex::Selection SelectActorDialogue(
     if (life.event != kActorDialogueEvent)
       return { StoryIndex::Verdict::Unsupported,
                "Quest has a different event definition" };
+    if (choose) {
+      const auto state = QuestJournal::Get(owner, id);
+      if (state.at("running") == true ||
+          ((life.flags & QuestLife::RunOnce) && state.at("started") == true))
+        return { StoryIndex::Verdict::Reject,
+                 "Story quest is unavailable in this campaign" };
+    }
     const auto conditions = CheckStoryConditions(owner, dialogue, location,
                                                  record, life.storyConditions);
     if (conditions.verdict != StoryIndex::Verdict::Pass ||
@@ -949,7 +965,8 @@ StoryIndex::Selection SelectActorDialogue(
       return { StoryIndex::Verdict::Reject, *failure };
     return conditions;
   };
-  return dialogue.routes.Select(kActorDialogueEvent, checkNode, checkQuest);
+  return dialogue.routes.Select(kActorDialogueEvent, checkNode, checkQuest,
+                                choose);
 }
 // A dialogue action references a topic, not a selected INFO or voice file.
 // Validate that the winning topic still belongs to this quest.
@@ -1326,6 +1343,25 @@ struct QuestScriptRuntime::StartupProbe
     step = next;
   }
 
+  bool live = false;
+  void ValidateStartFlags()
+  {
+    if (!life.unknownFields.empty())
+      throw StartupBlocked{ "quest.unknown-field",
+                            life.unknownFields.front().tag };
+    using Life = espm::QuestLifecycleData;
+    if (life.flags & Life::StartGameEnabled)
+      throw StartupBlocked{ "quest.start-game-enabled",
+                            "Requires new-game startup registration" };
+    if (const auto flags = life.flags & ~kStartupFlags)
+      throw StartupBlocked{
+        "quest.start-flags", "Unhandled startup flags " + std::to_string(flags)
+      };
+    for (const auto& stage : life.stages)
+      if (stage.flags & Life::Stage::StartUp)
+        selected.push_back(stage.index);
+  }
+
   Json Result(const StartupBlocked* blocked) const
   {
     Json result = { { "status", blocked ? "blocked" : "startup-exercised" },
@@ -1361,6 +1397,167 @@ Json QuestScriptRuntime::ProbeActorDialogueSelection(
            { "storySelection",
              StorySelectionJson(
                SelectActorDialogue(owner, dialogue, location)) } };
+}
+
+namespace {
+void RequireStoryOwner(MpActor& owner)
+{
+  auto* world = owner.GetParent();
+  if (!world ||
+      world->LookupFormByIdNoLoad(owner.GetFormId()).get() != &owner ||
+      owner.IsDeleted() || owner.IsDisabled() || owner.IsDead() ||
+      owner.GetProfileId() < 0 ||
+      QuestJournal::ParseCampaignOwnerId(owner.GetWorldInstance(), true) !=
+        owner.GetFormId())
+    throw std::invalid_argument(
+      "Story event requires the active personal campaign owner");
+}
+}
+
+QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
+  MpActor& owner, const ActorDialogue& dialogue,
+  const espm::QuestStartSceneIndex& scenes,
+  const std::vector<PexScript::Lazy>& scripts, double gameHours,
+  std::optional<uint64_t> expectedRevision)
+{
+  RequireStoryOwner(owner);
+  auto& world = *owner.GetParent();
+  const auto formKey = [&](uint32_t id) {
+    return FormDesc::FromFormId(id, world.espmFiles).ToString();
+  };
+  const auto ownerKey = formKey(owner.GetFormId());
+  Json result;
+  try {
+    auto receipt = QuestJournal::AtomicDurable(owner, [&] {
+      RequireStoryOwner(owner);
+      auto story = QuestJournal::Story(owner);
+      if (expectedRevision &&
+          story.at("schedule").at("revision") != *expectedRevision)
+        throw StartupBlocked{
+          "story.stale-event",
+          "Campaign advanced after this event was captured"
+        };
+      if (!story.at("pending").is_null())
+        throw StartupBlocked{ "scene.pending",
+                              "This campaign has a pending scene handoff" };
+      auto& history = story.at("schedule");
+      StoryQuestSchedule::ValidateSaved(history, ownerKey, gameHours);
+      const auto location = BindActorDialogue(owner, dialogue, true);
+      std::optional<StoryQuestSchedule::Proposal> chosen;
+      const auto select = [&](const StoryIndex::Node& node,
+                              const StoryIndex::CheckQuest& check) {
+        const auto pool = StoryQuestSchedule::Inspect(
+          history, ownerKey, node, gameHours, formKey, check);
+        if (pool.EligibleIndices().empty())
+          return pool.Probe();
+        chosen = pool.Prepare();
+        return StoryIndex::QuestChoice{ { StoryIndex::Verdict::Pass, {} },
+                                        chosen->EntryIndex() };
+      };
+      const auto picked =
+        SelectActorDialogue(owner, dialogue, location, select);
+      result["storySelection"] = StorySelectionJson(picked);
+      if (picked.verdict != StoryIndex::Verdict::Pass)
+        throw StartupBlocked{ picked.verdict == StoryIndex::Verdict::Reject
+                                ? "story.no-candidate"
+                                : "story.route-selection",
+                              picked.detail };
+      const auto questId = picked.questId;
+      if (!chosen)
+        chosen = StoryQuestSchedule::PrepareOrdered(
+          history, ownerKey, *dialogue.routes.GetNode(picked.nodeId),
+          picked.questIndex, gameHours, formKey);
+      // The selected candidate owns this attempt. Unsupported startup and
+      // missing enrollment cannot silently grant another quest its event.
+      QuestJournal::RequireAdapter(owner, questId);
+      if (scenes.HasMultiple(questId))
+        throw StartupBlocked{ "scene.concurrent-start",
+                              "Multiple scenes begin with this quest" };
+      const auto record = world.GetEspm().GetBrowser().LookupById(questId);
+      auto& cache = world.GetEspmCache();
+      StartupProbe startup;
+      startup.live = true;
+      startup.dialogue = &dialogue;
+      startup.dialogueLocation = location;
+      startup.storyEvent = ActorDialogueEventJson(dialogue, location);
+      startup.scene = scenes.Find(questId);
+      startup.life = espm::QuestLifecycleData::Read(record.rec, cache);
+      startup.ValidateStartFlags();
+      startup.aliases = espm::QuestAliasData::Read(record.rec, cache);
+      const auto meta = espm::QuestScriptData::Read(record.rec, cache);
+      if (QuestJournal::Get(owner, questId).at("started") == true) {
+        if (!startup.life.stages.empty() || !meta.scripts.empty() ||
+            !meta.aliases.empty())
+          throw StartupBlocked{
+            "quest.restart-lifecycle",
+            "Quest restart has persisted stages or script state"
+          };
+        QuestJournal::Apply(owner,
+                            { { "quest", questId }, { "op", "reset" } });
+      }
+      Execute(owner, questId, 0, meta, scripts, 0, nullptr, 0, nullptr, {},
+              false, {}, {}, {}, nullptr, &startup);
+      if (!chosen->Stage(history))
+        throw std::runtime_error("Story schedule changed before handoff");
+      if (startup.scene)
+        story["pending"] = { { "sequence", history.at("revision") },
+                             { "quest", formKey(questId) },
+                             { "scene", formKey(startup.scene) },
+                             { "instance", owner.GetWorldInstance() } };
+      QuestJournal::StageStory(owner, story);
+      result["status"] = "submitted";
+      result["sequence"] = history.at("revision");
+    });
+    return { std::move(result), std::move(receipt) };
+  } catch (const StartupBlocked& e) {
+    result["status"] = "blocked";
+    result["blocker"] = { { "code", e.code }, { "detail", e.detail } };
+    return { std::move(result), {} };
+  }
+}
+
+Json QuestScriptRuntime::StoryHandoff(MpActor& owner)
+{
+  RequireStoryOwner(owner);
+  const auto story = QuestJournal::Story(owner);
+  const auto& pending = story.at("pending");
+  Json result = { { "status", "ready" },
+                  { "revision", story.at("schedule").at("revision") },
+                  { "handoff", nullptr } };
+  if (pending.is_null())
+    return result;
+  if (pending.at("instance") != owner.GetWorldInstance())
+    throw std::runtime_error("Pending scene belongs to another campaign area");
+  const auto formId = [&](const char* key) {
+    return FormDesc::FromString(pending.at(key).get<std::string>())
+      .ToFormId(owner.GetParent()->espmFiles);
+  };
+  const auto quest = formId("quest"), scene = formId("scene");
+  const auto plan = GetCampaignSceneDialoguePlan(owner, quest, scene);
+  if (plan.at("scenePlan").is_null())
+    throw std::runtime_error("Saved story scene is no longer available: " +
+                             plan.at("blocker").dump());
+  result["handoff"] = { { "sequence", pending.at("sequence") },
+                        { "questId", quest },
+                        { "sceneId", scene },
+                        { "scenePlan", plan.at("scenePlan") } };
+  return result;
+}
+
+std::shared_ptr<const SaveReceipt> QuestScriptRuntime::AcknowledgeStoryHandoff(
+  MpActor& owner, uint64_t sequence)
+{
+  RequireStoryOwner(owner);
+  return QuestJournal::AtomicDurable(owner, [&] {
+    auto story = QuestJournal::Story(owner);
+    const auto& pending = story.at("pending");
+    if (pending.is_null() ||
+        pending.at("instance") != owner.GetWorldInstance() ||
+        pending.at("sequence") != sequence)
+      throw std::runtime_error("Stale story handoff acknowledgement");
+    story["pending"] = nullptr;
+    QuestJournal::StageStory(owner, story);
+  });
 }
 
 Json QuestScriptRuntime::ProbeStartup(
@@ -1479,20 +1676,7 @@ Json QuestScriptRuntime::ProbeStartup(
         "No event context for condition " +
           std::to_string(probe.life.storyConditions[0].data.functionIndex)
       };
-    if (!probe.life.unknownFields.empty())
-      throw StartupBlocked{ "quest.unknown-field",
-                            probe.life.unknownFields[0].tag };
-    using Life = espm::QuestLifecycleData;
-    if (probe.life.flags & Life::StartGameEnabled)
-      throw StartupBlocked{ "quest.start-game-enabled",
-                            "Requires new-game startup registration" };
-    if (const auto flags = probe.life.flags & ~kStartupFlags)
-      throw StartupBlocked{
-        "quest.start-flags", "Unhandled startup flags " + std::to_string(flags)
-      };
-    for (const auto& stage : probe.life.stages)
-      if (stage.flags & Life::Stage::StartUp)
-        probe.selected.push_back(stage.index);
+    probe.ValidateStartFlags();
     probe.Next("aliases");
     // Most quests hit an unsupported first fill. Check it before building an
     // entire VM, then validate subsequent fills in their actual probe order.
@@ -3258,7 +3442,15 @@ bool QuestScriptRuntime::Execute(
       }
     }
   };
-  if (startup) {
+  if (startup && startup->live) {
+    if (!QuestJournal::HasActiveTransaction())
+      throw std::logic_error(
+        "Live story startup requires its durable transaction");
+    run();
+    if (startup->scene)
+      startup->scenePlan =
+        BuildSceneDialoguePlan(actor, questId, startup->scene);
+  } else if (startup) {
     QuestJournal::Atomic(actor, [&] {
       run();
       startup->Next("scenes");
