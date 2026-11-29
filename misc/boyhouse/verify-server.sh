@@ -36,6 +36,7 @@ if [[ -n "${BOYHOUSE_DIALOGUE_TIMINGS:-}" ]]; then
   node misc/boyhouse/protocol-smoke.cjs --projection --scene-phases
   node misc/boyhouse/protocol-smoke.cjs --projection --story-phases
   node misc/boyhouse/protocol-smoke.cjs --projection --story-phases --body-phases
+  node misc/boyhouse/protocol-smoke.cjs --projection --dialogue --community --story-parties
 fi
 node misc/boyhouse/scene-replay-smoke.cjs --fixtures build/scene-replay-fixtures.json \
   --out build/scene-replay-report.json "${replay_timing[@]}"
