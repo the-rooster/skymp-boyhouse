@@ -28,6 +28,8 @@ node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.j
 
 # Reconstruct only speakers with unambiguous authored NPC identities.
 bash misc/boyhouse/scene-replay-fixtures.sh /game-data > build/scene-replay-fixtures.json
+node misc/boyhouse/story-encounter-corpus.cjs --fixtures build/scene-replay-fixtures.json \
+  --catalog build/quest-dependencies.json --out build/story-encounters.json
 replay_timing=()
 if [[ -n "${BOYHOUSE_DIALOGUE_TIMINGS:-}" ]]; then
   replay_timing=(--timing-index "$BOYHOUSE_DIALOGUE_TIMINGS")

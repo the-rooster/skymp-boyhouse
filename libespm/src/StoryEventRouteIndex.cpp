@@ -255,10 +255,14 @@ StoryEventRouteIndex::StoryEventRouteIndex(const CombineBrowser& browser)
   }
 }
 
-bool StoryEventRouteIndex::IsRandomSingleQuestNode(const Node& node) noexcept
+bool StoryEventRouteIndex::IsScheduledSingleQuestNode(const Node& node) noexcept
 {
   constexpr uint32_t random = 1, warn = 2, doAllBeforeRepeating = 1u << 16;
-  return node.kind == Kind::Quest && (node.flags & random) &&
+  const bool needsHistory = (node.flags & (random | doAllBeforeRepeating)) ||
+    std::any_of(node.quests.begin(), node.quests.end(), [](const auto& entry) {
+      return entry.resetHours.value_or(0) != 0;
+    });
+  return node.kind == Kind::Quest && needsHistory &&
     !(node.flags & ~(random | warn | doAllBeforeRepeating)) &&
     !node.unknownFields && !node.maxConcurrent && !node.questsToRun.value_or(0);
 }
@@ -336,7 +340,7 @@ StoryEventRouteIndex::Selection StoryEventRouteIndex::Select(
     if (check.verdict != Verdict::Pass)
       return result(check.verdict, check.detail);
     if (mode == VisitMode::Ordered && chooseQuest &&
-        IsRandomSingleQuestNode(node)) {
+        IsScheduledSingleQuestNode(node)) {
       if (children.count(node.id))
         return result(Verdict::Unsupported,
                       "Invalid child of Story Manager quest node");

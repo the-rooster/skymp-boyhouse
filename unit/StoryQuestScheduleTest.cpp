@@ -183,3 +183,31 @@ TEST_CASE("Random quest draws are per campaign and only successful startups "
   }
   REQUIRE(firstDraws == std::set<uint32_t>{ 0, 1, 2 });
 }
+
+TEST_CASE("Priority story entries keep their order through cooldown and cycle resets",
+          "[StoryQuestSchedule]")
+{
+  auto node = RandomNode();
+  node.flags = 0;
+  node.quests[0].resetHours = 576; // 24 game hours in an original SMQN
+  auto history = Schedule::Fresh(owner, 123);
+  const auto random = history.at("random");
+  const auto first = Inspect(history, node, 100,
+    { Verdict::Pass, Verdict::Unsupported, Verdict::Pass }).Prepare();
+  REQUIRE(first.EntryIndex() == 0);
+  REQUIRE(first.Stage(history));
+  REQUIRE(Inspect(history, node, 123).Prepare().EntryIndex() == 1);
+  REQUIRE(Inspect(history, node, 124).Prepare().EntryIndex() == 0);
+  REQUIRE(history.at("random") == random);
+
+  node.flags = 1u << 16;
+  node.quests[0].resetHours.reset();
+  history = Schedule::Fresh(owner, 123);
+  for (uint32_t expected : { 0, 1, 2, 0 }) {
+    auto proposal = Inspect(history, node, 0).Prepare();
+    REQUIRE(proposal.EntryIndex() == expected);
+    REQUIRE(proposal.Stage(history));
+    REQUIRE(history.at("random") == random);
+  }
+  REQUIRE(history.at("nodes").at(Key(node.id)).at("cycle") == 1);
+}

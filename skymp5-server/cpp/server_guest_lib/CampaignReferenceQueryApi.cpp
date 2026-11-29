@@ -35,10 +35,10 @@ const MpChangeFormREFR& Read(MpActor& actor, uint32_t original)
   return QuestJournal::ReadReference(actor, target);
 }
 
-espm::LookupResult Space(MpActor& actor, const MpChangeFormREFR& state)
+espm::LookupResult Space(MpActor& actor, const FormDesc& frame)
 {
   auto& world = *actor.GetParent();
-  const auto id = state.worldOrCellDesc.ToFormId(world.espmFiles);
+  const auto id = frame.ToFormId(world.espmFiles);
   const auto record = world.GetEspm().GetBrowser().LookupById(id);
   if (!record.rec || record.rec->IsDeleted() ||
       (record.rec->GetType() != "CELL" && record.rec->GetType() != "WRLD"))
@@ -93,11 +93,17 @@ std::optional<uint32_t> WorldSpaceId(MpActor& actor,
 std::pair<bool, uint32_t> CoordinateFrame(MpActor& actor,
                                          const MpChangeFormREFR& state)
 {
-  const auto space = Space(actor, state);
+  const auto space = Space(actor, state.worldOrCellDesc);
   if (const auto world = WorldSpaceId(actor, space))
     return { false, *world };
   return { true, space.ToGlobalId(space.rec->GetId()) };
 }
+}
+
+std::optional<uint32_t> CampaignReferenceQueryApi::GetWorldSpace(
+  MpActor& actor, const FormDesc& frame)
+{
+  return WorldSpaceId(actor, Space(actor, frame));
 }
 
 void CampaignReferenceQueryApi::Register(VirtualMachine& vm, MpActor& actor,
@@ -205,7 +211,7 @@ void CampaignReferenceQueryApi::Register(VirtualMachine& vm, MpActor& actor,
     "ObjectReference", "GetParentCell", FunctionType::Method,
     [&, formId, resolve](VarValue self, std::vector<VarValue> args) {
       NoArguments(args);
-      const auto record = Space(actor, Read(actor, formId(self)));
+      const auto record = Space(actor, Read(actor, formId(self)).worldOrCellDesc);
       if (record.rec->GetType() != "CELL")
         throw std::runtime_error(
           "Exterior GetParentCell requires a campaign cell index");
@@ -217,8 +223,7 @@ void CampaignReferenceQueryApi::Register(VirtualMachine& vm, MpActor& actor,
     [&, formId, resolve](VarValue self, std::vector<VarValue> args) {
       NoArguments(args);
       const auto& state = Read(actor, formId(self));
-      const auto record = Space(actor, state);
-      const auto id = WorldSpaceId(actor, record);
+      const auto id = GetWorldSpace(actor, state.worldOrCellDesc);
       return id ? VarValue(resolve(*id)) : VarValue::None();
     });
 }
