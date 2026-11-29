@@ -110,29 +110,6 @@ bool Conditional(const PexScript& pex, uint32_t flags)
   return index && (flags & (uint32_t(1) << *index));
 }
 
-uint32_t ReferenceBase(const espm::LookupResult& record, WorldState& world)
-{
-  if (!record.rec ||
-      (record.rec->GetType() != "REFR" && record.rec->GetType() != "ACHR"))
-    throw std::invalid_argument("Expected placed reference");
-  std::optional<uint32_t> base;
-  espm::RecordHeaderAccess::IterateFields(
-    record.rec,
-    [&](const char* tag, uint32_t size, const char* bytes) {
-      if (std::memcmp(tag, "NAME", 4))
-        return;
-      if (base || size != 4)
-        throw std::runtime_error("Malformed reference base record");
-      uint32_t value;
-      std::memcpy(&value, bytes, 4);
-      base = record.ToGlobalId(value);
-    },
-    world.GetEspmCache());
-  if (!base || !*base)
-    throw std::runtime_error("Reference has no base object");
-  return *base;
-}
-
 // INFO ownership is inherited from its DIAL group. SCEN reuses PNAM for
 // package actions, so only a QUST target is the scene's owning quest.
 uint32_t RecordOwningQuest(espm::LookupResult record, WorldState& world)
@@ -2493,7 +2470,8 @@ bool QuestScriptRuntime::Execute(
       const auto id = formId(self);
       const auto base = id == 0x14
         ? QuestJournal::Owner(actor).GetBaseId()
-        : ReferenceBase(world.GetEspm().GetBrowser().LookupById(id), world);
+        : espm::Loader::GetReferenceBase(
+            world.GetEspm().GetBrowser().LookupById(id), world.GetEspmCache());
       return VarValue(resolve(base).get());
     };
     vm.RegisterFunction("ObjectReference", "GetBaseObject",
@@ -2577,25 +2555,6 @@ bool QuestScriptRuntime::Execute(
                           });
     }
 
-    std::optional<std::map<uint32_t, std::vector<uint32_t>>> actorReferences;
-    const auto placedActors =
-      [&](uint32_t base) -> const std::vector<uint32_t>& {
-      if (!actorReferences) {
-        actorReferences.emplace();
-        const auto& browser = world.GetEspm().GetBrowser();
-        // The REFR index contains both placed objects and placed actors.
-        for (const auto& candidate :
-             browser.GetDistinctRecordsByType("REFR")) {
-          if (candidate.rec->GetType() != "ACHR" || candidate.rec->IsDeleted())
-            continue;
-          const auto original = candidate.ToGlobalId(candidate.rec->GetId());
-          if (browser.LookupById(original).rec == candidate.rec)
-            (*actorReferences)[ReferenceBase(candidate, world)].push_back(
-              original);
-        }
-      }
-      return (*actorReferences)[base];
-    };
     std::set<std::pair<uint32_t, uint32_t>> resolvingAliases;
     std::function<VarValue(CampaignAliasObject&, bool)> readAliasTarget;
     readAliasTarget = [&](CampaignAliasObject& object,
@@ -2675,7 +2634,7 @@ bool QuestScriptRuntime::Execute(
         if (base == 0x7) {
           target = 0x14;
         } else {
-          const auto& placements = placedActors(base);
+          const auto& placements = world.GetEspm().GetPlacedActorsByBase(base);
           if (!placements.empty()) {
             if (placements.size() != 1)
               throw std::runtime_error(
@@ -3308,8 +3267,8 @@ bool QuestScriptRuntime::Execute(
             target = ResolveDialogueAliasMember(
               actor, event, startup->dialogueLocation, record, def, *member);
           else {
-            target =
-              event.UniqueActorOriginal(actor, *unique, placedActors(*unique));
+            target = event.UniqueActorOriginal(
+              actor, *unique, world.GetEspm().GetPlacedActorsByBase(*unique));
             if (!target)
               throw StartupBlocked{ "alias.fill.unique-actor",
                                     "Alias " + std::to_string(def.id) + " (" +

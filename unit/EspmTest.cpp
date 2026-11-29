@@ -632,3 +632,28 @@ TEST_CASE("isFood flag is set for sweet roll", "[espm]")
   REQUIRE(data.isFood == true);
   REQUIRE(data.isPoison == false);
 }
+
+TEST_CASE("Authored actor placement lookup matches the full original-master "
+          "reference scan",
+          "[espm][PlacedActorIndex]")
+{
+  const auto& loader = GetEspmLoader();
+  const auto& browser = loader.GetBrowser();
+  espm::CompressedFieldsCache cache;
+  std::map<uint32_t, std::vector<uint32_t>> expected;
+  for (const auto& entry : browser.GetDistinctRecordsByType("REFR")) {
+    if (entry.rec->GetType() != "ACHR" || entry.rec->IsDeleted())
+      continue;
+    const auto placed = entry.ToGlobalId(entry.rec->GetId());
+    if (browser.LookupById(placed).rec != entry.rec)
+      continue;
+    const auto& actor = *reinterpret_cast<const espm::ACHR*>(entry.rec);
+    expected[entry.ToGlobalId(actor.GetData(cache).baseId)].push_back(placed);
+  }
+  REQUIRE_FALSE(expected.empty());
+  for (const auto& [base, originals] : expected) {
+    CAPTURE(base);
+    REQUIRE(loader.GetPlacedActorsByBase(base) == originals);
+  }
+  REQUIRE(loader.GetPlacedActorsByBase(0).empty());
+}
