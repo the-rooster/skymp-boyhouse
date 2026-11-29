@@ -140,6 +140,8 @@ Napi::Object ScampServer::Init(Napi::Env env, Napi::Object exports)
                      &ScampServer::GetCampaignSceneDialoguePlan),
       InstanceMethod("getCampaignSceneDialoguePlanV2",
                      &ScampServer::GetCampaignSceneDialoguePlanV2),
+      InstanceMethod("setCampaignSceneFacingCapability",
+                     &ScampServer::SetCampaignSceneFacingCapability),
       InstanceMethod("startCampaignActorDialogue",
                      &ScampServer::StartCampaignActorDialogue),
       InstanceMethod("getCampaignStoryHandoff",
@@ -2079,6 +2081,18 @@ bool ScampServer::StorySaveReady(uint32_t actor)
   return true;
 }
 
+Napi::Value ScampServer::SetCampaignSceneFacingCapability(
+  const Napi::CallbackInfo& info)
+{
+  if (info.Length() != 1 || (!info[0].IsNull() && !info[0].IsFunction()))
+    throw Napi::TypeError::New(info.Env(), "Expected a scene capability callback or null");
+  if (info[0].IsNull())
+    sceneFacingCapability.Reset();
+  else
+    sceneFacingCapability = Napi::Persistent(info[0].As<Napi::Function>());
+  return info.Env().Undefined();
+}
+
 Napi::Value ScampServer::StartCampaignActorDialogue(
   const Napi::CallbackInfo& info)
 {
@@ -2119,9 +2133,16 @@ Napi::Value ScampServer::StartCampaignActorDialogue(
     storySaves.emplace(id,
                        nullptr); // a reentrant trusted caller must wait too
     try {
+      // The projection system reads the authenticated owner's current release.
+      // Direct native callers and servers without timed playback default to v2.
+      bool canFace = false;
+      if (!sceneFacingCapability.IsEmpty()) {
+        const auto capability = sceneFacingCapability.Call({ info[0] });
+        canFace = capability.IsBoolean() && capability.As<Napi::Boolean>().Value();
+      }
       auto start = QuestScriptRuntime::StartActorDialogue(
         *owner, dialogue, *startupScenes, *startupScripts,
-        info[3].As<Napi::Number>().DoubleValue(), expectedRevision);
+        info[3].As<Napi::Number>().DoubleValue(), expectedRevision, canFace);
       if (start.receipt)
         storySaves.at(id) = std::move(start.receipt);
       else

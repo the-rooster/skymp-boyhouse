@@ -1269,7 +1269,8 @@ Json BuildSceneDialoguePlan(MpActor& owner, uint32_t questId, uint32_t sceneId,
 // Preserve the original dialogue packet for scenes it can represent. Only a
 // rejected layout or action can need listener choreography. Resolve every
 // required role again when rebuilding a pending handoff after a restart.
-Json BuildStoryScenePlan(MpActor& owner, uint32_t questId, uint32_t sceneId)
+Json BuildStoryScenePlan(MpActor& owner, uint32_t questId, uint32_t sceneId,
+                         bool canFace)
 {
   try {
     return BuildSceneDialoguePlan(owner, questId, sceneId, false);
@@ -1278,6 +1279,8 @@ Json BuildStoryScenePlan(MpActor& owner, uint32_t questId, uint32_t sceneId)
       throw;
   }
   auto plan = BuildSceneDialoguePlan(owner, questId, sceneId, true);
+  if (canFace)
+    return plan;
   for (const auto& line : plan.at("lines"))
     for (const auto& look : line.at("looks"))
       if (look.at("faceTarget").get<bool>())
@@ -1362,7 +1365,7 @@ struct QuestScriptRuntime::StartupProbe
     step = next;
   }
 
-  bool live = false;
+  bool live = false, canFace = false;
   void ValidateStartFlags()
   {
     if (!life.unknownFields.empty())
@@ -1470,7 +1473,7 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
   MpActor& owner, const ActorDialogue& dialogue,
   const espm::QuestStartSceneIndex& scenes,
   const std::vector<PexScript::Lazy>& scripts, double gameHours,
-  std::optional<uint64_t> expectedRevision)
+  std::optional<uint64_t> expectedRevision, bool canFace)
 {
   RequireStoryOwner(owner);
   auto& world = *owner.GetParent();
@@ -1529,6 +1532,7 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
       auto& cache = world.GetEspmCache();
       StartupProbe startup;
       startup.live = true;
+      startup.canFace = canFace;
       startup.dialogue = &dialogue;
       startup.dialogueLocation = location;
       startup.storyEvent = ActorDialogueEventJson(dialogue, location);
@@ -1595,7 +1599,7 @@ Json QuestScriptRuntime::StoryHandoff(MpActor& owner)
   try {
     result["handoff"] = {
       { "sequence", pending.at("sequence") }, { "questId", quest },
-      { "sceneId", scene }, { "scenePlan", BuildStoryScenePlan(owner, quest, scene) }
+      { "sceneId", scene }, { "scenePlan", BuildStoryScenePlan(owner, quest, scene, true) }
     };
   } catch (const StartupBlocked& block) {
     throw std::runtime_error("Saved story scene is no longer available: " +
@@ -3545,7 +3549,7 @@ bool QuestScriptRuntime::Execute(
         "Live story startup requires its durable transaction");
     run();
     if (startup->scene)
-      startup->scenePlan = BuildStoryScenePlan(actor, questId, startup->scene);
+      startup->scenePlan = BuildStoryScenePlan(actor, questId, startup->scene, startup->canFace);
   } else if (startup) {
     QuestJournal::Atomic(actor, [&] {
       run();

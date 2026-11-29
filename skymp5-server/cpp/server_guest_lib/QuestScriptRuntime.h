@@ -83,7 +83,7 @@ public:
     MpActor& owner, const ActorDialogue& dialogue,
     const espm::QuestStartSceneIndex& scenes,
     const std::vector<PexScript::Lazy>& scripts, double gameHours,
-    std::optional<uint64_t> expectedRevision = {});
+    std::optional<uint64_t> expectedRevision = {}, bool canFace = false);
   static nlohmann::json StoryHandoff(MpActor& owner);
   static std::shared_ptr<const SaveReceipt> AcknowledgeStoryHandoff(
     MpActor& owner, uint64_t sequence);

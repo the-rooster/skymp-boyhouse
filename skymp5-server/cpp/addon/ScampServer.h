@@ -62,6 +62,7 @@ public:
   Napi::Value ResumeCampaignActor(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignSceneDialoguePlan(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignSceneDialoguePlanV2(const Napi::CallbackInfo& info);
+  Napi::Value SetCampaignSceneFacingCapability(const Napi::CallbackInfo& info);
   Napi::Value StartCampaignActorDialogue(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignStoryHandoff(const Napi::CallbackInfo& info);
   Napi::Value AcknowledgeCampaignStoryHandoff(const Napi::CallbackInfo& info);
@@ -134,6 +135,7 @@ private:
   Napi::ObjectReference emitter;
   Napi::ObjectReference self;
   Napi::FunctionReference emit;
+  Napi::FunctionReference sceneFacingCapability;
   std::shared_ptr<spdlog::logger> logger;
   nlohmann::json serverSettings;
   GamemodeApi::State gamemodeApiState;

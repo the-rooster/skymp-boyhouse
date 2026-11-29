@@ -127,6 +127,10 @@ export class CampaignInstances implements System {
       if (config.dialogueTimingFile !== undefined) {
         const timings = await loadSceneTimingIndex(config.dialogueTimingFile, settings.allSettings,
           api.getEspmLoadOrder());
+        ctx.svr.setCampaignSceneFacingCapability((owner: number) => {
+          const release = dialogue.view(owner, owner)?.release;
+          return release?.scenePhaseVersion === 2 && release.sceneFacingVersion === 1;
+        });
         api.playCampaignSceneDialogue = (owner: number, quest: number, scene: number) =>
           playTimedScene(dialogue.begin(owner, quest, scene, true), timings,
             (topic: number) => api.getDescFromId(topic));

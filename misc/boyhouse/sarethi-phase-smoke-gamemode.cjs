@@ -62,12 +62,32 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
     players.push(p);
   }
   const [host, guest, outsider, legacy] = players;
-  for (const p of [host, outsider]) {
+  const journal = "private.boyhouse.questJournal";
+  const key = server.getDescFromId(quest);
+  // Pin the fresh schedule's random draw. The original node still chooses
+  // between full quest entries and fills the aliases from the original event.
+  function seedDraw(actor) {
+    const initial = server.get(actor, journal);
+    assert.equal(initial.story.schedule.revision, 0);
+    initial.story.schedule.random = [0,2];
+    server.set(actor, journal, initial);
+  }
+  for (const p of story && body ? [host, outsider, legacy] : [host, outsider]) {
     server.set(p.actor, "campaignReferences", { instanceArea: "fixture",
       references: fixture.roles.map(role => role.original), encounterLevel: 5 });
     await command(p, { action: "enter", area: "fixture" });
     await acknowledge(p);
     assert.equal(scope(p), `campaign:${p.actor}:fixture`);
+    if (story && body && p === legacy) {
+      seedDraw(p.actor);
+      server.set(p.actor, "private.boyhouse.questAdapters", [key]);
+      const before = server.get(p.actor, journal);
+      const roles = copies(p, p);
+      const blocked = server.startCampaignActorDialogue(p.actor, roles.get(2), roles.get(3), 100, 0);
+      assert.equal(blocked.storySelection.questId, quest);
+      assert.equal(blocked.blocker.code, "scene.body-facing");
+      assert.deepEqual(server.get(p.actor, journal), before);
+    }
   }
   for (const p of [guest, legacy]) {
     await command(host, { action: "invite", target: p.actor });
@@ -98,8 +118,6 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
   assert.deepEqual(copies(legacy, host), shared);
   for (const id of shared.values()) assert.ok(![...other.values()].includes(id));
 
-  const key = server.getDescFromId(quest);
-  const journal = "private.boyhouse.questJournal";
   server.set(host.actor, "private.boyhouse.questAdapters", [key]);
   async function durableHandoff() {
     for (let i = 0; i < 500; ++i) {
@@ -114,8 +132,9 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
   if (story) {
     const initial = server.getCampaignStoryHandoff(host.actor);
     assert.deepEqual(initial, {status: "ready", revision: 0, handoff: null});
-    const started = server.startCampaignActorDialogue(host.actor, shared.get(3), shared.get(4),
-      100, initial.revision);
+    if (body) seedDraw(host.actor);
+    const [first, second] = fixture.roles.map(role => shared.get(role.alias));
+    const started = server.startCampaignActorDialogue(host.actor, first, second, 100, initial.revision);
     assert.equal(started.status, "submitted", JSON.stringify(started));
     assert.equal(started.storySelection.nodeId, fixture.nodeId);
     assert.equal(started.storySelection.questId, quest);

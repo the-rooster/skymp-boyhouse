@@ -107,6 +107,7 @@ export interface ScampServer {
   getWorldBaseline(userId: number, packetEpoch: string): WorldBaseline;
   resumeCampaignActor(userId: number, actorId: number, expectedPhase: string,
     area: CampaignResumeArea): CampaignResumeState | null;
+  setCampaignSceneFacingCapability(probe: ((owner: number) => boolean) | null): void;
   startCampaignActorDialogue(ownerId: number, firstNpc: number, secondNpc: number, gameHours: number, expectedRevision?: number):
     | {status: "submitted"; sequence: number}
     | {status: "blocked"; blocker: {code: string; detail: string}};
