@@ -485,7 +485,9 @@ void Validate(const Json& ledger, bool validateHeap = true)
                                       schedule.at("gameHours").get<double>());
     const auto& handoff = story.at("pending");
     if (!handoff.is_null()) {
-      if (!handoff.is_object() || handoff.size() != 4 ||
+      const bool hasEndFlag = handoff.contains("stopQuestOnEnd");
+      if (!handoff.is_object() || handoff.size() != (hasEndFlag ? 5 : 4) ||
+          (hasEndFlag && !handoff.at("stopQuestOnEnd").is_boolean()) ||
           !handoff.at("sequence").is_number_unsigned() ||
           handoff.at("sequence") != schedule.at("revision") ||
           !handoff.at("instance").is_string())

@@ -12,6 +12,7 @@
 #include "QuestJournal.h"
 #include "QuestVmState.h"
 #include "StoryQuestSchedule.h"
+#include "StorySceneQuestEnd.h"
 #include "WorldState.h"
 #include "libespm/CTDA.h"
 #include "libespm/Convert.h"
@@ -1257,6 +1258,39 @@ Json QuestScriptRuntime::ProbeActorDialogueSelection(
 }
 
 namespace {
+bool ValidateStorySceneEnd(const espm::CombineBrowser& browser,
+                           uint32_t sceneId, uint32_t questId,
+                           const espm::LookupResult& record,
+                           const espm::QuestLifecycleData& life,
+                           const espm::QuestScriptData& scripts,
+                           const espm::QuestAliasData& aliases)
+{
+  const auto scene = espm::SceneActionData::Read(browser, sceneId);
+  if (const auto* blocker =
+        StorySceneQuestEnd::Blocker(scene, questId, life, scripts))
+    throw StartupBlocked{ blocker, "Cannot finish the authored story scene" };
+  if (!(scene.flags & espm::SceneActionData::StopQuestOnEnd))
+    return false;
+  if (life.event != kActorDialogueEvent || !life.unknownFields.empty() ||
+      (life.flags & ~kStartupFlags))
+    throw StartupBlocked{ "quest.shutdown-flags",
+                          "Unsupported quest lifecycle metadata" };
+  for (const auto& alias : aliases.aliases)
+    CheckStartupAlias(alias, record, true);
+  return true;
+}
+
+Json PrepareStoryAliasRelease(MpActor& owner, const std::string& quest,
+                              const espm::QuestAliasData& aliases)
+{
+  QuestVmState state(QuestJournal::ScriptState(owner), {}, {});
+  std::vector<uint32_t> ids;
+  for (const auto& alias : aliases.aliases)
+    ids.push_back(alias.id);
+  state.ReleaseStoryAliases(quest, ids);
+  return state.Save();
+}
+
 void RequireStoryOwner(MpActor& owner)
 {
   auto* world = owner.GetParent();
@@ -1342,6 +1376,10 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
       startup.ValidateStartFlags();
       startup.aliases = espm::QuestAliasData::Read(record.rec, cache);
       const auto meta = espm::QuestScriptData::Read(record.rec, cache);
+      const bool stopOnEnd = startup.scene &&
+        ValidateStorySceneEnd(world.GetEspm().GetBrowser(), startup.scene,
+                              questId, record, startup.life, meta,
+                              startup.aliases);
       if (QuestJournal::Get(owner, questId).at("started") == true) {
         if (!startup.life.stages.empty() || !meta.scripts.empty() ||
             !meta.aliases.empty())
@@ -1354,12 +1392,15 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
       }
       Execute(owner, questId, 0, meta, scripts, 0, nullptr, 0, nullptr, {},
               false, {}, {}, {}, nullptr, &startup);
+      if (stopOnEnd)
+        PrepareStoryAliasRelease(owner, formKey(questId), startup.aliases);
       if (!chosen->Stage(history))
         throw std::runtime_error("Story schedule changed before handoff");
       if (startup.scene)
         story["pending"] = { { "sequence", history.at("revision") },
                              { "quest", formKey(questId) },
                              { "scene", formKey(startup.scene) },
+                             { "stopQuestOnEnd", stopOnEnd },
                              { "instance", owner.GetWorldInstance() } };
       QuestJournal::StageStory(owner, story);
       result["status"] = "submitted";
@@ -1412,6 +1453,43 @@ std::shared_ptr<const SaveReceipt> QuestScriptRuntime::AcknowledgeStoryHandoff(
         pending.at("instance") != owner.GetWorldInstance() ||
         pending.at("sequence") != sequence)
       throw std::runtime_error("Stale story handoff acknowledgement");
+    auto& world = *owner.GetParent();
+    const auto& browser = world.GetEspm().GetBrowser();
+    const auto formId = [&](const char* key) {
+      return FormDesc::FromString(pending.at(key).get<std::string>())
+        .ToFormId(world.espmFiles);
+    };
+    const auto quest = formId("quest"), scene = formId("scene");
+    const auto record = browser.LookupById(quest);
+    if (!record.rec || record.rec->IsDeleted() ||
+        record.rec->GetType() != "QUST" ||
+        QuestJournal::Get(owner, quest).at("running") != true)
+      throw std::runtime_error(
+        "Story completion requires the running authored quest");
+    QuestJournal::RequireAdapter(owner, quest);
+    auto& cache = world.GetEspmCache();
+    const auto aliases = espm::QuestAliasData::Read(record.rec, cache);
+    try {
+      const bool stopOnEnd = ValidateStorySceneEnd(
+        browser, scene, quest, record,
+        espm::QuestLifecycleData::Read(record.rec, cache),
+        espm::QuestScriptData::Read(record.rec, cache), aliases);
+      // Earlier journals did not store the flag. Resolve it from the original
+      // winning scene on recovery, using the same checks as a new admission.
+      if (pending.contains("stopQuestOnEnd") &&
+          pending.at("stopQuestOnEnd") != stopOnEnd)
+        throw std::runtime_error(
+          "Authored scene end flag changed since story admission");
+      if (stopOnEnd) {
+        QuestJournal::SetScriptState(
+          owner,
+          PrepareStoryAliasRelease(
+            owner, pending.at("quest").get<std::string>(), aliases));
+        QuestJournal::Apply(owner, { { "quest", quest }, { "op", "stop" } });
+      }
+    } catch (const StartupBlocked& blocked) {
+      throw std::runtime_error(blocked.code + ": " + blocked.detail);
+    }
     story["pending"] = nullptr;
     QuestJournal::StageStory(owner, story);
   });

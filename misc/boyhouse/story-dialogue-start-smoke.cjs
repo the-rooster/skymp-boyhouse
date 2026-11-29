@@ -39,6 +39,16 @@ async function exercise(mode, dir) {
     }
     throw Error("The private story journal did not become durable");
   }
+  const questAliases = saved => Object.keys(saved.vm.aliases).filter(alias => alias.startsWith(key(quest) + "/alias:")).sort();
+  const assertStopped = saved => {
+    const status = saved.quests[key(quest)];
+    assert.equal(status.started, true);
+    assert.equal(status.running, false);
+    assert.equal(status.active, false);
+    assert.equal(status.completed, false);
+    assert.deepEqual(questAliases(saved), []);
+    assert.equal(saved.story.pending, null);
+  };
   if (mode === "write") {
     for (const [i, id] of [owner, outsider, legacy].entries()) {
       server.createActor(id, [0, 0, 0], 0, cell, 8801 + i, id !== legacy);
@@ -70,6 +80,8 @@ async function exercise(mode, dir) {
       topics.map((_, i) => copies[i % 2]));
     const saved = ledger(owner);
     assert.equal(saved.quests[key(quest)].running, true);
+    assert.equal(saved.story.pending.stopQuestOnEnd, true);
+    assert.deepEqual(questAliases(saved), [1, 2, 3, 4].map(id => key(quest) + "/alias:" + id));
     assert.equal(saved.vm.aliases[key(quest) + "/alias:1"], key(originals[0]));
     assert.equal(saved.vm.aliases[key(quest) + "/alias:2"], key(originals[1]));
     assert.equal(saved.story.schedule.nodes[key(0x18955)].runs[key(quest)].hour, 100);
@@ -81,7 +93,7 @@ async function exercise(mode, dir) {
     const other = await durable(outsider);
     assert.equal(other.sequence, 1);
     assert.notEqual(other.scenePlan.lines[0].speakerCopyId, handoff.scenePlan.lines[0].speakerCopyId);
-    fs.writeFileSync(path.join(dir, "expected.json"), JSON.stringify({saved, handoff}));
+    fs.writeFileSync(path.join(dir, "expected.json"), JSON.stringify({saved, handoff, outsiderSaved:ledger(outsider)}));
   } else {
     const expected = JSON.parse(fs.readFileSync(path.join(dir, "expected.json"), "utf8"));
     // Storage keeps returning characters disabled until Spawn reattaches their
@@ -109,21 +121,55 @@ async function exercise(mode, dir) {
       assert.deepEqual(await durable(owner), expected.handoff);
       assert.throws(() => server.acknowledgeCampaignStoryHandoff(owner, 2), /Stale/);
       assert.deepEqual(ledger(owner), resumed);
+      server.set(owner, enabled, []);
+      assert.throws(() => server.acknowledgeCampaignStoryHandoff(owner, 1), /adapter is not enabled/);
+      assert.deepEqual(ledger(owner), resumed);
+      server.set(owner, enabled, [key(quest)]);
       server.acknowledgeCampaignStoryHandoff(owner, 1);
       assert.equal(await durable(owner), null);
       const delayed = server.startCampaignActorDialogue(owner, ...speakers(owner), 124, 0);
       assert.equal(delayed.blocker.code, "story.stale-event");
       assert.deepEqual(ledger(owner).story.schedule, expected.saved.story.schedule);
-      assert.equal(ledger(owner).quests[key(quest)].running, true);
-      assert.equal((await durable(outsider)).sequence, 1);
-    } else {
+      assertStopped(ledger(owner));
+    } else if (mode === "confirmed") {
       assert.equal(await durable(owner), null);
+      const stopped = ledger(owner);
+      assertStopped(stopped);
+      assert.deepEqual(stopped.story.schedule, expected.saved.story.schedule);
       const delayed = server.startCampaignActorDialogue(owner, ...speakers(owner), 124, 0);
       assert.equal(delayed.blocker.code, "story.stale-event");
-      assert.deepEqual(ledger(owner).story.schedule, expected.saved.story.schedule);
-      assert.equal(ledger(owner).quests[key(quest)].running, true);
-      assert.equal((await durable(outsider)).sequence, 1);
-    }
+      // A lower-priority node can remain unresolved or select an unenrolled
+      // quest once the actual winning quest is excluded by its 24-hour gate.
+      try {
+        const early = start(owner, 123.999);
+        assert.equal(early.status, "blocked", JSON.stringify(early));
+      } catch (error) {
+        assert.match(error.message, /adapter is not enabled/);
+      }
+      assert.deepEqual(ledger(owner), stopped);
+      const repeat = server.startCampaignActorDialogue(owner, ...speakers(owner), 124, 1);
+      assert.equal(repeat.status, "submitted", JSON.stringify(repeat));
+      assert.equal(repeat.sequence, 2);
+      assert.equal(repeat.storySelection.questId, quest);
+      assert.equal((await durable(owner)).sequence, 2);
+    } else if (mode === "repeat-restored") {
+      const handoff = await durable(owner);
+      assert.equal(handoff.sequence, 2);
+      assert.deepEqual(handoff.scenePlan, expected.handoff.scenePlan);
+      const active = ledger(owner);
+      assert.equal(active.quests[key(quest)].running, true);
+      assert.deepEqual(questAliases(active), questAliases(expected.saved));
+      const node = active.story.schedule.nodes[key(0x18955)];
+      assert.equal(node.cycle, 1);
+      assert.equal(node.runs[key(quest)].hour, 124);
+      assert.throws(() => server.acknowledgeCampaignStoryHandoff(owner, 1), /Stale/);
+      assert.deepEqual(ledger(owner), active);
+      server.acknowledgeCampaignStoryHandoff(owner, 2);
+      assert.equal(await durable(owner), null);
+      assertStopped(ledger(owner));
+    } else throw Error("Unexpected story smoke phase " + mode);
+    assert.equal((await durable(outsider)).sequence, 1);
+    assert.deepEqual(ledger(outsider), expected.outsiderSaved);
     for (const bot of returning) bot.destroy();
   }
 }
@@ -136,11 +182,11 @@ if (process.argv[2]) {
 } else {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "story-start-"));
   fs.mkdirSync(path.join(temp, "data", "scripts"), {recursive:true});
-  for (const phase of ["write", "restore", "confirmed"]) {
+  for (const phase of ["write", "restore", "confirmed", "repeat-restored"]) {
     const child = spawnSync(process.execPath, [__filename, phase, temp], {encoding:"utf8", timeout:90000});
     assert.equal(child.status, 0, `Story ${phase} failed (${temp}): ${child.error ?? ""}\n${child.stdout}\n${child.stderr}`);
   }
   fs.rmSync(temp, {recursive:true, force:true});
   console.log(JSON.stringify({originalQuest:quest, originalScene:scene, topics:topics.length,
-    owners:2, sqliteRestarts:2, handoffAcknowledged:true}));
+    owners:2, sqliteRestarts:3, authoredQuestStops:2, replayAtGameHour:124}));
 }

@@ -10,6 +10,13 @@ class CombineBrowser;
 // while actor IDs are indices in the owning quest's alias table.
 struct SceneActionData
 {
+  // Skyrim SCEN.FNAM (Mutagen Bethesda Skyrim Scene.Flag).
+  enum Flag : uint32_t
+  {
+    BeginOnQuestStart = 1 << 0,
+    StopQuestOnEnd = 1 << 1,
+    ShowAllText = 1 << 2
+  };
   struct Phase
   {
     uint32_t startConditionCount = 0, completionConditionCount = 0;
