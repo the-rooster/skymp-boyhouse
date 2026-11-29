@@ -24,6 +24,7 @@
 #include "libespm/RecordHeaderAccess.h"
 #include "libespm/SceneActionData.h"
 #include "libespm/StoryEventRouteIndex.h"
+#include "libespm/Utils.h"
 #include "papyrus-vm/Reader.h"
 #include "script_classes/PapyrusDebug.h"
 #include "script_classes/PapyrusQuest.h"
@@ -1396,6 +1397,7 @@ struct QuestScriptRuntime::StartupProbe
   uint32_t scene = 0;
   const ActorDialogue* dialogue = nullptr;
   uint32_t dialogueLocation = 0;
+  const QuestScriptRuntime::SequenceRegistration* sequenceRegistration = nullptr;
   Json storyEvent, storyDialogueDelivery, storyRoute, storySelection,
     storyAliasBindings, storyUniqueActorBindings, scenePlan;
   std::vector<uint16_t> selected, stages;
@@ -1409,16 +1411,20 @@ struct QuestScriptRuntime::StartupProbe
   }
 
   bool live = false;
-  void ValidateStartFlags()
+  void ValidateStartFlags(bool fromSequence = false)
   {
     if (!life.unknownFields.empty())
       throw StartupBlocked{ "quest.unknown-field",
                             life.unknownFields.front().tag };
     using Life = espm::QuestLifecycleData;
-    if (life.flags & Life::StartGameEnabled)
+    if (fromSequence && !(life.flags & Life::StartGameEnabled))
+      throw std::invalid_argument("SEQ entry requires a start-game-enabled quest");
+    if (!fromSequence && (life.flags & Life::StartGameEnabled))
       throw StartupBlocked{ "quest.start-game-enabled",
                             "Requires new-game startup registration" };
-    if (const auto flags = life.flags & ~kStartupFlags)
+    const auto supported = kStartupFlags |
+      (fromSequence ? Life::StartGameEnabled | Life::StartsEnabled : 0);
+    if (const auto flags = life.flags & ~supported)
       throw StartupBlocked{
         "quest.start-flags", "Unhandled startup flags " + std::to_string(flags)
       };
@@ -1437,6 +1443,10 @@ struct QuestScriptRuntime::StartupProbe
                blocked ? Json{ { "code", blocked->code },
                                { "detail", blocked->detail } }
                        : Json(nullptr) } };
+    if (sequenceRegistration)
+      result["sequenceRegistration"] = { { "plugin", sequenceRegistration->plugin },
+                                         { "rawId", sequenceRegistration->rawId },
+                                         { "questFlags", life.flags } };
     if (!scenePlan.is_null())
       result["scenePlan"] = scenePlan;
     if (!storyEvent.is_null())
@@ -1709,11 +1719,23 @@ std::shared_ptr<const SaveReceipt> QuestScriptRuntime::AcknowledgeStoryHandoff(
 
 Json QuestScriptRuntime::ProbeStartup(
   MpActor& actor, uint32_t questId, uint32_t startScene,
-  const std::vector<PexScript::Lazy>& scripts, const ActorDialogue* dialogue)
+  const std::vector<PexScript::Lazy>& scripts, const ActorDialogue* dialogue,
+  const SequenceRegistration* registration)
 {
   CheckFreshStartupCampaign(actor);
   auto* world = actor.GetParent();
-  const auto record = world->GetEspm().GetBrowser().LookupById(questId);
+  const auto& browser = world->GetEspm().GetBrowser();
+  if (registration) {
+    const auto& files = world->espmFiles;
+    const auto src = std::find(files.begin(), files.end(), registration->plugin);
+    if (dialogue || src == files.end() || !registration->rawId)
+      throw std::invalid_argument("Invalid startup probe SEQ source");
+    const auto* map = browser.GetCombMapping(src - files.begin());
+    if (!map || (*map)[registration->rawId >> 24] == 0xff ||
+        espm::utils::GetMappedId(registration->rawId, *map) != questId)
+      throw std::invalid_argument("SEQ word does not resolve to the requested quest");
+  }
+  const auto record = browser.LookupById(questId);
   if (!record.rec || record.rec->IsDeleted() ||
       record.rec->GetType() != "QUST")
     throw std::invalid_argument("Startup probe requires a winning live quest");
@@ -1725,6 +1747,7 @@ Json QuestScriptRuntime::ProbeStartup(
 
   StartupProbe probe;
   probe.scene = startScene;
+  probe.sequenceRegistration = registration;
   auto& cache = world->GetEspmCache();
   probe.life = espm::QuestLifecycleData::Read(record.rec, cache);
   probe.aliases = espm::QuestAliasData::Read(record.rec, cache);
@@ -1823,7 +1846,7 @@ Json QuestScriptRuntime::ProbeStartup(
         "No event context for condition " +
           std::to_string(probe.life.storyConditions[0].data.functionIndex)
       };
-    probe.ValidateStartFlags();
+    probe.ValidateStartFlags(registration != nullptr);
     probe.Next("aliases");
     // Most quests hit an unsupported first fill. Check it before building an
     // entire VM, then validate subsequent fills in their actual probe order.

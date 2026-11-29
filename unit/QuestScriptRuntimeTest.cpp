@@ -3987,6 +3987,40 @@ TEST_CASE(
   }
 }
 
+TEST_CASE("A new-game SEQ probe remaps its original plugin word",
+          "[Quest][QuestStartupProbe][NewGameSequence][espm]")
+{
+  PartOne server;
+  server.AttachEspm(&GetEspmLoader());
+  const uint32_t ownerId = 0xff006105;
+  server.CreateActor(ownerId, { 1, 2, 3 }, 0, 0x3c);
+  auto& owner = server.worldState.GetFormAt<MpActor>(ownerId);
+  owner.SetWorldInstance("campaign:" + std::to_string(ownerId) + ":startup");
+
+  // CreatureDialogueSeeker is word zero in the shipped Dragonborn.seq.
+  const std::string key = "3d47c:Dragonborn.esm";
+  const auto quest = FormDesc::FromString(key).ToFormId(server.worldState.espmFiles);
+  owner.SetPropertyValueDump(QuestJournal::kEnabled,
+                             nlohmann::json::array({ key }).dump(), false, false);
+  const auto before = QuestJournal::Snapshot(owner);
+  REQUIRE(QuestScriptRuntime::ProbeStartup(owner, quest, 0, {})
+            .at("blocker").at("code") == "quest.start-game-enabled");
+  QuestScriptRuntime::SequenceRegistration registration{ "Dragonborn.esm",
+                                                         0x0203d47c };
+  auto run = [&] {
+    return QuestScriptRuntime::ProbeStartup(owner, quest, 0, {}, nullptr,
+                                           &registration);
+  };
+  REQUIRE(run().at("status") == "startup-exercised");
+  REQUIRE(QuestJournal::Snapshot(owner) == before);
+  registration.plugin = "Dawnguard.esm";
+  REQUIRE_THROWS(run());
+  registration.plugin = "Dragonborn.esm";
+  registration.rawId = 0x0403d47c;
+  REQUIRE_THROWS(run());
+  REQUIRE(QuestJournal::Snapshot(owner) == before);
+}
+
 TEST_CASE("Explicit actor dialogue binds two NPCs and checks its winning route",
           "[Quest][QuestStartupProbe][ActorDialogue][espm]")
 {

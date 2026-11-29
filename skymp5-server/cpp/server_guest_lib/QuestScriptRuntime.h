@@ -95,10 +95,18 @@ public:
   static nlohmann::json GetCampaignSceneDialoguePlanV2(MpActor& owner,
                                                        uint32_t questId,
                                                        uint32_t sceneId);
+  // The offline caller reads this word from the named plugin's SEQ. The
+  // probe independently resolves it against the native loader and winning QUST.
+  struct SequenceRegistration
+  {
+    std::string plugin;
+    uint32_t rawId;
+  };
   static nlohmann::json ProbeStartup(
     MpActor& actor, uint32_t questId, uint32_t startScene,
     const std::vector<PexScript::Lazy>& scripts,
-    const ActorDialogue* dialogue = nullptr);
+    const ActorDialogue* dialogue = nullptr,
+    const SequenceRegistration* registration = nullptr);
 
   // Explicit dependency injection for deterministic VM fixtures. Production
   // uses owned QUST metadata and PEX storage through the overload above.

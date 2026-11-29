@@ -59,7 +59,7 @@ function observation(row) {
 function compare(previous, report) {
   if (previous?.kind !== "quest-startup" || previous.schemaVersion !== 1)
     throw new Error("Expected a version 1 quest startup baseline");
-  for (const key of ["mode", "sources", "actorDialogue"]) {
+  for (const key of ["mode", "sources", "actorDialogue", "newGameSequence"]) {
     if (JSON.stringify(orderedValue(previous.provenance?.[key])) !==
         JSON.stringify(report.provenance[key]))
       throw new Error(`Cannot compare startup runs with different ${key}`);
@@ -159,6 +159,14 @@ function renderStartupMarkdown(report) {
     `**${summary.blocked}** reached a reported blocker, and **${summary.error}** returned a test error.`,
     "", "Each attempt requests a first start in a fresh campaign and rolls back its changes. Natural triggers, later quest branches and multiplayer " +
     "playthroughs require separate tests."];
+  if (report.provenance.newGameSequence) {
+    const {sequences, unresolved, flagOnly} = report.provenance.newGameSequence;
+    lines.push("", "## Original new-game registrations", "",
+      `Read ${sequences.reduce((n, file) => n + file.words, 0)} words across the five owned SEQ files. ` +
+      `${unresolved.length} entries could not select a unique live flagged quest. ` +
+      `${flagOnly.length} live flagged quests had no matching registration.`, "",
+      "Each matching quest runs independently on a disposable owner. Cross-quest ordering and persistent new-character initialization remain unverified.");
+  }
   if (report.fixtures) {
     lines.push("", "## Startup fixtures", "",
       "Every winning QUST with an ADIA event uses Hulda and Mikael as ordered dialogue participants " +

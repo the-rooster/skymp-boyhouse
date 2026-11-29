@@ -36,6 +36,18 @@ scenes marked to begin on quest start are detected from the winning SCEN record.
 Scene action flags and package references are read separately from the scene's
 own flags and parent quest. [TES5Edit SCEN definition](https://github.com/TES5Edit/TES5Edit/blob/dev-4.1.5/Core/wbDefinitionsTES5.pas#L9221-L9347)
 
+### New-game registrations
+
+The five original SEQ members in the owned `Skyrim - Misc.bsa` list plugin-relative FormIDs. The scanner preserves each file's order and resolves each word against its source plugin's TES4 master list, including overrides. It fingerprints the source masters, archive and individual members. Run the registration inventory independently with `python3 misc/boyhouse/quest_start_sequences.py --data-dir /game-data`. The tested installation contains 421 words, of which 414 resolve to a winning live quest with the Start Game Enabled flag. The seven unresolved HearthFires words refer to slot 1, which its installed header assigns to Update.esm. Nine flagged quests have no exact registration, including seven HearthFires records. The report identifies each exception.
+
+```sh
+docker compose -p skymp-quest-startup -f misc/boyhouse/compose.yaml run --rm --no-deps verify \
+  node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.json \
+  --scenario new-game-sequence --output build/quest-new-game.json --markdown build/quest-new-game.md
+```
+
+For each exact registration, the native probe independently remaps the SEQ word, attempts startup against the winning QUST on a fresh, isolated campaign, and rolls back. This includes dialogue services such as CreatureDialogueSeeker and player-facing stories such as MS01. The report records the first unsupported alias, script, stage or scene for each attempted start. SEQ membership establishes a registration. Global startup order, quest-to-quest dependencies, and initial placement or alias ownership require additional evidence before a real new character can run this sequence. The live new-character initializer seeds the Story Manager schedule. [xEdit guide to SEQ files](https://tes5edit.github.io/docs/9-mod-utilities.html) and [xEdit SEQ writer](https://github.com/TES5Edit/TES5Edit/blob/dev-4.1.5/xEdit/xeMainForm.pas#L3892-L3915)
+
 ### Actor dialogue across the five masters
 
 The verification suite also reads the winning quest's `ENAM`. For each `ADIA`
