@@ -408,3 +408,41 @@ TEST_CASE(
   REQUIRE(mixedFlags.verdict == Verdict::Unsupported);
   REQUIRE(mixedFlags.nodeId == 9);
 }
+
+TEST_CASE("A detached quest with scheduling state can only be excluded by an "
+          "independent failed prerequisite", "[StoryEventSelection]")
+{
+  for (const auto& metadata :
+       { Number("FNAM", 2), Field("RNAM", Binary(24.f)) }) {
+    const auto index = Read(
+      EventTree(Record("SMQN", 7, QuestFields(2, 13)) +
+                Record("SMQN", 9,
+                       NodeFields(2, 9, 1) + Number("QNAM", 2) +
+                         Number("NNAM", 14) + metadata + Number("NNAM", 15)) +
+                Record("QUST", 13) + Record("QUST", 14) + Record("QUST", 15)));
+    for (const auto opaque :
+         { Verdict::Pass, Verdict::Unsupported, Verdict::Reject }) {
+      std::vector<uint32_t> evaluated;
+      const auto result = index.Select(
+        kDialogue, PassNode, [&](const Index::Node& node, uint32_t i) {
+          const auto id = node.quests.at(i).questId;
+          evaluated.push_back(id);
+          if (id == 14)
+            return Check{ opaque, "prerequisite of flagged entry" };
+          return Check{ id == 15 ? Verdict::Reject : Verdict::Pass, {} };
+        });
+      if (opaque == Verdict::Reject) {
+        REQUIRE(evaluated == std::vector<uint32_t>{ 14, 15, 13 });
+        REQUIRE(result.verdict == Verdict::Pass);
+        REQUIRE(result.questId == 13);
+      } else {
+        REQUIRE(evaluated == std::vector<uint32_t>{ 14 });
+        REQUIRE(result.verdict == Verdict::Unsupported);
+        REQUIRE(result.nodeIds == std::vector<uint32_t>{ 1, 2, 9 });
+        REQUIRE(result.questId == 14);
+        REQUIRE(result.detail ==
+                "Story Manager quest entry requires selection state");
+      }
+    }
+  }
+}

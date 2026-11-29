@@ -59,6 +59,50 @@ TEST_CASE("Actor dialogue predicates use the named participant and winning "
   REQUIRE(check({ clause(359, hulda) }) == State::Unsupported);
   REQUIRE(check({ clause(72, hulda, -1) }) == State::Unsupported);
   REQUIRE(check({ clause(72, hulda, 0x3152, 4) }) == State::Unsupported);
+  SECTION(
+    "Only explicit winning NPC voices and direct VTYP operands can decide")
+  {
+    const auto femaleNord = clause(426, 0x13ae7);
+    const auto youngEager = clause(426, 0x13ad1, 0x3252);
+    REQUIRE(check({ femaleNord, youngEager }) == State::Passed);
+    REQUIRE(check({ clause(426, 0x13ae7, 0x3252) }) == State::Failed);
+    REQUIRE(check({ clause(426, 0x13ade, 0x3152, 1),
+                    clause(426, 0x13ad3, 0x3152, 1) }) == State::Failed);
+    REQUIRE(check({ clause(426, 0x13ade, 0x3152, 1), femaleNord }) ==
+            State::Passed);
+    REQUIRE(check({ clause(426, 0x13ade, 0x3152, 1), clause(426, 0x3b4a5) }) ==
+            State::Unsupported); // FLST
+    auto opposite = femaleNord;
+    opposite.data.comparisonValue = 0;
+    REQUIRE(check({ opposite }) == State::Failed);
+    opposite.data.operatorFlag = 0x20;
+    REQUIRE(check({ opposite }) == State::Passed);
+    REQUIRE(check({ clause(426, hulda) }) == State::Unsupported);
+    REQUIRE(check({ clause(426, 0) }) == State::Unsupported);
+    auto invalid = femaleNord;
+    invalid.data.functionData[4] = 1;
+    REQUIRE(check({ invalid }) == State::Unsupported);
+
+    const auto dogQuest = world.GetEspm().GetBrowser().LookupById(0x5b1b9);
+    const auto authored =
+      espm::QuestLifecycleData::Read(dogQuest.rec, world.GetEspmCache())
+        .storyConditions;
+    REQUIRE(authored.size() == 2);
+    auto voices = [&](MpActor& first, MpActor& second) {
+      return EvaluateActorDialogueConditions(first, second, location, dogQuest,
+                                             authored)
+        .state;
+    };
+    auto& dog = add(0x23a92, 0xff00600a);
+    REQUIRE(voices(actor1, actor2) == State::Failed);
+    REQUIRE(voices(dog, actor2) == State::Passed);
+    REQUIRE(voices(actor2, dog) == State::Passed);
+    // The hare's own VTCK cannot decide the inherited traits of its template.
+    auto& inherited = add(0xeb3, 0xff00600b);
+    auto& unspecified = add(0x10d3cf, 0xff00600c);
+    REQUIRE(voices(inherited, actor1) == State::Unsupported);
+    REQUIRE(voices(unspecified, actor1) == State::Unsupported);
+  }
   SECTION("A fully false AND term excludes a branch with unknown predicates")
   {
     const auto unknown = clause(58, 0);

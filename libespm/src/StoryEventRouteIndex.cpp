@@ -350,10 +350,16 @@ StoryEventRouteIndex::Selection StoryEventRouteIndex::Select(
           return result(Verdict::Unsupported,
                         "Missing winning Story Manager quest", entry.questId,
                         i);
-        if (entry.flags.value_or(0) || entry.resetHours.value_or(0) != 0)
+        if (entry.flags.value_or(0) || entry.resetHours.value_or(0) != 0) {
+          // Exclusion needs no ordering, cooldown or flag interpretation if
+          // a necessary quest prerequisite independently rules out the entry.
+          if (mode != VisitMode::Ordered &&
+              evaluateQuest(node, i).verdict == Verdict::Reject)
+            continue;
           return result(Verdict::Unsupported,
                         "Story Manager quest entry requires selection state",
                         entry.questId, i);
+        }
         const auto quest = evaluateQuest(node, i);
         if (mode != VisitMode::Ordered && quest.verdict == Verdict::Pass) {
           const auto* reason = mode == VisitMode::ExcludeRandom

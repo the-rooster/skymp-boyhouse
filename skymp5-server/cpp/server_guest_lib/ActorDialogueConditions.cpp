@@ -54,6 +54,32 @@ bool InLocation(WorldState& world, uint32_t location, uint32_t expected)
   return false;
 }
 
+bool HasAuthoredVoice(MpActor& actor, uint32_t expected)
+{
+  auto& world = *actor.GetParent();
+  RequireRecord(world, expected, "VTYP");
+  const auto base = RequireRecord(world, actor.GetBaseId(), "NPC_");
+  std::optional<uint32_t> voice;
+  espm::RecordHeaderAccess::IterateFields(
+    base.rec,
+    [&](const char* tag, uint32_t size, const char* bytes) {
+      if (!std::memcmp(tag, "TPLT", 4))
+        throw std::runtime_error("NPC voice requires template resolution");
+      if (std::memcmp(tag, "VTCK", 4))
+        return;
+      if (voice || size != sizeof(uint32_t))
+        throw std::runtime_error("invalid NPC voice type");
+      uint32_t raw;
+      std::memcpy(&raw, bytes, sizeof(raw));
+      voice = raw ? base.ToGlobalId(raw) : 0;
+    },
+    world.GetEspmCache());
+  if (!voice.value_or(0))
+    throw std::runtime_error("NPC has no explicit voice type");
+  RequireRecord(world, *voice, "VTYP");
+  return *voice == expected;
+}
+
 bool Matches(bool value, const espm::CTDA& data)
 {
   using Op = espm::CTDA::Operator;
@@ -137,6 +163,13 @@ bool EvaluateClause(MpActor& actor1, MpActor& actor2, MpActor* campaignOwner,
     }
     case 359: // GetInCurrentLoc includes children of the requested location.
       return Matches(InLocation(world, location, id), data);
+    case 426: { // GetIsVoiceType with a direct voice-type operand.
+      uint32_t unused;
+      std::memcpy(&unused, data.functionData + sizeof(raw), sizeof(unused));
+      if (unused || data.reference)
+        throw std::runtime_error("unexpected voice condition operand");
+      return Matches(HasAuthoredVoice(subject, id), data);
+    }
     case 565: // GetIsEditorLocation uses the original placement, including its
               // parents.
       return Matches(

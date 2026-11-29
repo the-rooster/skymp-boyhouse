@@ -134,8 +134,12 @@ function probe(mode) {
     let startup;
     if (mode === "owned-masters") {
       assert.equal(event.storySelection.outcome, "blocked");
-      assert.equal(event.storySelection.nodeId, 0x16fa1);
-      assert.equal(event.storySelection.questId, 0x16fa6);
+      // Both speaking orders exclude all three GenericScenesSpecial entries
+      // on their original prerequisites, without selecting or drawing one.
+      assert.deepEqual(event.storySelection.nodeIds, [0x5b, 0x15fce, 0xbc3ee]);
+      assert.equal(event.storySelection.nodeId, 0xbc3ee);
+      assert.equal(event.storySelection.questId, 0);
+      assert.match(event.storySelection.detail, /bc3ee:Skyrim\.esm: CTDA 58 at index 0/);
     } else if (mode === "vanilla-entry-fixture") {
       const {fileIndex, record} = server.lookupEspmRecordById(banneredMareQuest);
       assert.equal(fileIndex, 0);
