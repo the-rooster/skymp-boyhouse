@@ -28,7 +28,7 @@ TEST_CASE("Actor dialogue predicates use the named participant and winning "
   const auto record = world.GetEspm().GetBrowser().LookupById(cell);
   auto clause = [](uint16_t index, uint32_t raw, int32_t member = 0x3152,
                    uint8_t flags = 0) {
-    espm::QuestLifecycleData::Condition c;
+    espm::QuestLifecycleData::Condition c{};
     c.data.functionIndex = index;
     c.data.comparisonValue = 1;
     c.data.operatorFlag = flags;
@@ -60,6 +60,20 @@ TEST_CASE("Actor dialogue predicates use the named participant and winning "
   REQUIRE(check({ clause(359, hulda) }) == State::Unsupported);
   REQUIRE(check({ clause(72, hulda, -1) }) == State::Unsupported);
   REQUIRE(check({ clause(72, hulda, 0x3152, 4) }) == State::Unsupported);
+  SECTION("GetInWorldspace reads the named NPC's actual frame")
+  {
+    constexpr uint32_t tamriel = 0x3c, whiterun = 0x1a26f;
+    auto first = clause(310, tamriel);
+    auto second = clause(310, tamriel, 0x3252);
+    REQUIRE(check({ first, second }) == State::Failed);
+    actor2.SetCellOrWorldObsolete(FormDesc::Tamriel());
+    REQUIRE(check({ first }) == State::Failed);
+    REQUIRE(check({ second }) == State::Passed);
+    REQUIRE(check({ clause(310, whiterun, 0x3252) }) == State::Failed);
+    REQUIRE(check({ clause(310, cell) }) == State::Unsupported);
+    second.data.reference = 0x14;
+    REQUIRE(check({ second }) == State::Unsupported);
+  }
   SECTION(
     "Only explicit winning NPC voices and direct VTYP operands can decide")
   {

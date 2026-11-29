@@ -124,7 +124,7 @@ StoryQuestSchedule StoryQuestSchedule::Inspect(
     Validate(history, owner, gameHours);
     Require(Integer(history.at("revision"), maxRevision) < maxRevision,
             "Story schedule revision exhausted");
-    Require(Index::IsRandomSingleQuestNode(node),
+    Require(Index::IsScheduledSingleQuestNode(node),
             "Unsupported Story Manager scheduling flags or limits");
     plan.nodeKey = formKey(node.id);
     Require(node.id && ValidKey(plan.nodeKey), "Invalid story node identity");
@@ -139,6 +139,7 @@ StoryQuestSchedule StoryQuestSchedule::Inspect(
 
     std::vector<uint32_t> seen;
     std::set<std::string> unique;
+    const bool ordered = (node.flags & 1) == 0;
     const bool noRepeats = (node.flags & doAllBeforeRepeating) != 0;
     for (size_t i = 0; i < node.quests.size(); ++i) {
       const auto& entry = node.quests[i];
@@ -169,13 +170,20 @@ StoryQuestSchedule StoryQuestSchedule::Inspect(
       if (noRepeats && run &&
           Integer(run->at("cycle"), maxRevision) == plan.cycle)
         seen.push_back(static_cast<uint32_t>(i));
-      else
+      else {
         plan.indices.push_back(static_cast<uint32_t>(i));
+        // Priority nodes try the first eligible entry in authored order.
+        // A lower entry cannot supersede its choice or consume a random draw.
+        if (ordered)
+          break;
+      }
     }
     // Try every currently eligible, unplayed quest before recycling the
     // eligible ones. Entries excluded by their prerequisites or cooldown never
     // consume a draw, mark a quest played or start a new cycle on their own.
     if (plan.indices.empty() && !seen.empty()) {
+      if (ordered)
+        seen.resize(1);
       ++plan.cycle;
       plan.indices = std::move(seen);
     }
