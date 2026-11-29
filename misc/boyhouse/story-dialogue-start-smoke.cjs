@@ -84,6 +84,20 @@ async function exercise(mode, dir) {
     fs.writeFileSync(path.join(dir, "expected.json"), JSON.stringify({saved, handoff}));
   } else {
     const expected = JSON.parse(fs.readFileSync(path.join(dir, "expected.json"), "utf8"));
+    // Storage keeps returning characters disabled until Spawn reattaches their
+    // profile. Exercise the ordinary login path for these movement-unenrolled owners.
+    const returning = [owner, outsider].map((id, index) => {
+      assert.deepEqual(server.getActorsByProfileId(8801 + index), [id]);
+      assert.equal(server.get(id, "isDisabled"), true);
+      assert.throws(() => server.getCampaignStoryHandoff(id), /active personal campaign owner/);
+      const bot = server.createBot();
+      server.tick();
+      const user = bot.getUserId();
+      server.setEnabled(id, true);
+      server.setUserActor(user, id);
+      assert.equal(server.getUserActor(user), id);
+      return bot;
+    });
     if (mode === "restore") {
       assert.deepEqual(ledger(owner), expected.saved);
       assert.deepEqual(await durable(owner), expected.handoff);
@@ -104,6 +118,7 @@ async function exercise(mode, dir) {
       assert.equal(ledger(owner).quests[key(quest)].running, true);
       assert.equal((await durable(outsider)).sequence, 1);
     }
+    for (const bot of returning) bot.destroy();
   }
 }
 
