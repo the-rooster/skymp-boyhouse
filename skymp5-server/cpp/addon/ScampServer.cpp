@@ -34,6 +34,7 @@
 #include <memory>
 #include <napi.h>
 #include <prometheus/core.h>
+#include <random>
 #include <save_storages/SaveStorageFactory.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <sstream>
@@ -137,6 +138,12 @@ Napi::Object ScampServer::Init(Napi::Env env, Napi::Object exports)
       InstanceMethod("resumeCampaignActor", &ScampServer::ResumeCampaignActor),
       InstanceMethod("getCampaignSceneDialoguePlan",
                      &ScampServer::GetCampaignSceneDialoguePlan),
+      InstanceMethod("startCampaignActorDialogue",
+                     &ScampServer::StartCampaignActorDialogue),
+      InstanceMethod("getCampaignStoryHandoff",
+                     &ScampServer::GetCampaignStoryHandoff),
+      InstanceMethod("acknowledgeCampaignStoryHandoff",
+                     &ScampServer::AcknowledgeCampaignStoryHandoff),
       InstanceMethod("probeQuestStartup", &ScampServer::ProbeQuestStartup),
       InstanceMethod("probeActorDialogueSelection",
                      &ScampServer::ProbeActorDialogueSelection),
@@ -536,6 +543,10 @@ Napi::Value ScampServer::Tick(const Napi::CallbackInfo& info)
     }
 
     partOne->Tick();
+    std::erase_if(storySaves, [](const auto& entry) {
+      return entry.second &&
+        entry.second->GetState() == SaveReceipt::State::Durable;
+    });
   } catch (const std::exception& e) {
     std::string msg = e.what();
     while (antigo::HasExceptionWitness()) {
@@ -574,8 +585,21 @@ Napi::Value ScampServer::CreateActor(const Napi::CallbackInfo& info)
       userProfileId = info[4].As<Napi::Number>().Int32Value();
     }
 
+    const bool story = info.Length() > 5 && info[5].IsBoolean() &&
+      info[5].As<Napi::Boolean>().Value();
+    uint64_t seed = 0;
+    if (story) {
+      if (userProfileId < 0)
+        throw std::invalid_argument("New story requires a player profile");
+      std::random_device random;
+      seed = (static_cast<uint64_t>(random()) << 32) |
+        static_cast<uint32_t>(random());
+    }
     uint32_t res =
       partOne->CreateActor(formId, pos, angleZ, cellOrWorld, userProfileId);
+    if (story)
+      QuestJournal::InitializeNewStory(
+        partOne->worldState.GetFormAt<MpActor>(res), seed);
     return Napi::Number::New(info.Env(), res);
   } catch (std::exception& e) {
     throw Napi::Error::New(info.Env(), (std::string)e.what());
@@ -2008,9 +2032,136 @@ Napi::Value ScampServer::GetCampaignSceneDialoguePlan(
     if (!owner)
       throw std::invalid_argument(
         "Scene planning requires a loaded campaign owner");
+    if (!StorySaveReady(owner->GetFormId()))
+      return NapiHelper::ParseJson(
+        info.Env(),
+        nlohmann::json{
+          { "scenePlan", nullptr },
+          { "blocker",
+            { { "code", "story.save-pending" },
+              { "detail",
+                "Story journal has not reached durable storage" } } } });
     const auto plan = QuestScriptRuntime::GetCampaignSceneDialoguePlan(
       *owner, ProbeFormId(info[1]), ProbeFormId(info[2]));
     return NapiHelper::ParseJson(info.Env(), plan.dump());
+  } catch (const std::exception& e) {
+    throw Napi::Error::New(info.Env(), e.what());
+  }
+}
+
+bool ScampServer::StorySaveReady(uint32_t actor)
+{
+  auto it = storySaves.find(actor);
+  if (it == storySaves.end())
+    return true;
+  if (!it->second || it->second->GetState() == SaveReceipt::State::Pending)
+    return false;
+  if (it->second->GetState() == SaveReceipt::State::Abandoned)
+    throw std::runtime_error("Story save was abandoned");
+  storySaves.erase(it);
+  return true;
+}
+
+Napi::Value ScampServer::StartCampaignActorDialogue(
+  const Napi::CallbackInfo& info)
+{
+  try {
+    if (info.Length() != 4 || !info[3].IsNumber())
+      throw std::invalid_argument(
+        "Expected campaign owner, two NPCs and game hours");
+    const auto id = ProbeFormId(info[0]);
+    if (!StorySaveReady(id))
+      throw std::runtime_error("Campaign story save is pending");
+    auto& world = partOne->worldState;
+    auto lifetime = world.LookupFormByIdNoLoad(id);
+    auto* owner = lifetime ? lifetime->AsActor() : nullptr;
+    if (!owner)
+      throw std::invalid_argument("Missing campaign owner");
+    // Keep the event participants alive across storage capability callbacks;
+    // the runtime independently validates registration, identity and phase.
+    const auto first = world.LookupFormByIdNoLoad(ProbeFormId(info[1]));
+    const auto second = world.LookupFormByIdNoLoad(ProbeFormId(info[2]));
+    if (!first || !second)
+      throw std::invalid_argument("Missing story dialogue participant");
+    const auto dialogue =
+      ProbeDialogue(*partOne, startupRoutes, info[1], info[2]);
+    if (!startupScenes)
+      startupScenes.emplace(world.GetEspm().GetBrowser());
+    if (!startupScripts)
+      startupScripts = QuestScriptRuntime::LoadScripts(world);
+    storySaves.emplace(id,
+                       nullptr); // a reentrant trusted caller must wait too
+    try {
+      auto start = QuestScriptRuntime::StartActorDialogue(
+        *owner, dialogue, *startupScenes, *startupScripts,
+        info[3].As<Napi::Number>().DoubleValue());
+      if (start.receipt)
+        storySaves.at(id) = std::move(start.receipt);
+      else
+        storySaves.erase(id);
+      return NapiHelper::ParseJson(info.Env(), start.result.dump());
+    } catch (...) {
+      if (auto found = storySaves.find(id);
+          found != storySaves.end() && !found->second)
+        storySaves.erase(found);
+      throw;
+    }
+  } catch (const std::exception& e) {
+    throw Napi::Error::New(info.Env(), e.what());
+  }
+}
+
+Napi::Value ScampServer::GetCampaignStoryHandoff(
+  const Napi::CallbackInfo& info)
+{
+  try {
+    if (info.Length() != 1)
+      throw std::invalid_argument("Expected campaign owner");
+    const auto id = ProbeFormId(info[0]);
+    if (!StorySaveReady(id))
+      return NapiHelper::ParseJson(info.Env(),
+                                   nlohmann::json{ { "status", "saving" } });
+    auto lifetime = partOne->worldState.LookupFormByIdNoLoad(id);
+    auto* owner = lifetime ? lifetime->AsActor() : nullptr;
+    if (!owner)
+      throw std::invalid_argument("Missing campaign owner");
+    return NapiHelper::ParseJson(
+      info.Env(),
+      nlohmann::json{ { "status", "ready" },
+                      { "handoff", QuestScriptRuntime::StoryHandoff(*owner) } }
+        .dump());
+  } catch (const std::exception& e) {
+    throw Napi::Error::New(info.Env(), e.what());
+  }
+}
+
+Napi::Value ScampServer::AcknowledgeCampaignStoryHandoff(
+  const Napi::CallbackInfo& info)
+{
+  try {
+    if (info.Length() != 2 || !info[1].IsNumber())
+      throw std::invalid_argument(
+        "Expected campaign owner and scene sequence");
+    const auto id = ProbeFormId(info[0]);
+    const double sequence = info[1].As<Napi::Number>().DoubleValue();
+    if (!(sequence >= 1 && sequence <= 9007199254740991.0 &&
+          std::floor(sequence) == sequence))
+      throw std::invalid_argument("Invalid story scene sequence");
+    if (!StorySaveReady(id))
+      throw std::runtime_error("Campaign story save is pending");
+    auto lifetime = partOne->worldState.LookupFormByIdNoLoad(id);
+    auto* owner = lifetime ? lifetime->AsActor() : nullptr;
+    if (!owner)
+      throw std::invalid_argument("Missing campaign owner");
+    storySaves.emplace(id, nullptr);
+    try {
+      storySaves.at(id) = QuestScriptRuntime::AcknowledgeStoryHandoff(
+        *owner, static_cast<uint64_t>(sequence));
+    } catch (...) {
+      storySaves.erase(id);
+      throw;
+    }
+    return info.Env().Undefined();
   } catch (const std::exception& e) {
     throw Napi::Error::New(info.Env(), e.what());
   }

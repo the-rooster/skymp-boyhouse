@@ -64,7 +64,8 @@ export interface ScampServer {
     pos: number[],
     angleZ: number,
     cellOrWorld: number,
-    userProfileId?: number
+    userProfileId?: number,
+    initializeNewStory?: boolean
   ): number;
 
   destroyActor(formId: number): void;
@@ -90,6 +91,13 @@ export interface ScampServer {
   getWorldBaseline(userId: number, packetEpoch: string): WorldBaseline;
   resumeCampaignActor(userId: number, actorId: number, expectedPhase: string,
     area: CampaignResumeArea): CampaignResumeState | null;
+  startCampaignActorDialogue(ownerId: number, firstNpc: number, secondNpc: number, gameHours: number):
+    | {status: "submitted"; sequence: number}
+    | {status: "blocked"; blocker: {code: string; detail: string}};
+  getCampaignStoryHandoff(ownerId: number):
+    | {status: "saving"}
+    | {status: "ready"; handoff: null | {sequence: number; questId: number; sceneId: number; scenePlan: CampaignSceneDialoguePlan}};
+  acknowledgeCampaignStoryHandoff(ownerId: number, sequence: number): void;
   getCampaignSceneDialoguePlan(ownerId: number, questId: number, sceneId: number):
     | { scenePlan: CampaignSceneDialoguePlan; blocker: null }
     | { scenePlan: null; blocker: { code: string; detail: string } };

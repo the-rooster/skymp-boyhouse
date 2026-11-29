@@ -33,7 +33,8 @@ export class Spawn implements System {
           startPoints[idx].pos,
           startPoints[idx].angleZ,
           +startPoints[idx].worldOrCell,
-          userProfileId
+          userProfileId,
+          (settingsObject.allSettings?.boyhouseInstances as { experimental?: boolean } | undefined)?.experimental === true
         );
         this.log("Creating character", actorId.toString(16));
         ctx.svr.setUserActor(userId, actorId);

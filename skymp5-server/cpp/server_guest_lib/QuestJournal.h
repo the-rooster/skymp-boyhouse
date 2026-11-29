@@ -54,6 +54,10 @@ public:
   static uint32_t ParseCampaignOwnerId(const std::string& instance,
                                        bool requireCanonical = false);
   static MpActor& Owner(MpActor& actor);
+  // Provisioned only by trusted fresh player creation, before its first save.
+  static void InitializeNewStory(MpActor& actor, uint64_t seed);
+  static nlohmann::json Story(MpActor& owner);
+  static void StageStory(MpActor& owner, const nlohmann::json& story);
   static nlohmann::json Snapshot(MpActor& actor);
   static nlohmann::json Get(MpActor& actor, uint32_t questId);
   static void RequireAdapter(MpActor& actor, uint32_t questId);

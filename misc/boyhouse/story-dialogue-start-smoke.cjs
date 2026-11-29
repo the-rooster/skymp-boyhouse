@@ -1,0 +1,119 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const {spawnSync} = require("node:child_process");
+const {setTimeout: delay} = require("node:timers/promises");
+
+const masters = ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"];
+const [owner, outsider, legacy] = [0xff002100, 0xff002101, 0xff002102];
+const cell = 0x1605e, originals = [0x1a66e, 0x1a671], quest = 0x17f32, scene = 0x17f33;
+const topics = [0x17f2b, 0x17f2a, 0x17f29, 0x17f28, 0x17f27, 0x17f1f];
+const journal = "private.boyhouse.questJournal", enabled = "private.boyhouse.questAdapters";
+
+async function exercise(mode, dir) {
+  const {ScampServer} = require(path.resolve(__dirname, "../../build/dist/server/scam_native.node"));
+  const server = new ScampServer(JSON.stringify({
+    port:17784, maxPlayers:4, listenHost:"127.0.0.1", npcEnabled:false, offlineMode:true, logLevel:"error",
+    dataDir:path.join(dir, "data"), databaseDriver:"sqlite", databaseName:path.join(dir, "world.sqlite3"),
+    loadOrder:masters.map(name => path.join("/game-data", name)), archives:["/game-data/Skyrim - Misc.bsa"],
+  }));
+  server._setSelf(server);
+  server.attachSaveStorage();
+  const ledger = id => server.get(id, journal);
+  const key = id => server.getDescFromId(id);
+  const speakers = id => {
+    const manifest = server.get(id, "campaignReferences").references;
+    return originals.map(original => manifest.find(row => row.original === original).copy);
+  };
+  const start = (id, hours) => server.startCampaignActorDialogue(id, ...speakers(id), hours);
+  async function durable(id) {
+    for (let i = 0; i < 500; ++i) {
+      const result = server.getCampaignStoryHandoff(id);
+      if (result.status === "ready") return result.handoff;
+      assert.deepEqual(result, {status:"saving"});
+      server.tick();
+      await delay(20);
+    }
+    throw Error("The private story journal did not become durable");
+  }
+  if (mode === "write") {
+    for (const [i, id] of [owner, outsider, legacy].entries()) {
+      server.createActor(id, [0, 0, 0], 0, cell, 8801 + i, id !== legacy);
+      server.set(id, "worldInstance", `campaign:${id}:inn`);
+      server.set(id, "campaignReferences", {references:originals, encounterLevel:1});
+    }
+    assert.throws(() => start(legacy, 100), /initialized story history/);
+    const initial = ledger(owner);
+    assert.throws(() => start(owner, 100), /adapter is not enabled/);
+    assert.deepEqual(ledger(owner), initial);
+    server.set(owner, enabled, [key(quest)]);
+    server.set(outsider, enabled, [key(quest)]);
+    assert.throws(() => server.startCampaignActorDialogue(owner, speakers(outsider)[0], speakers(owner)[1], 100), /phase|campaign|cell/);
+    assert.deepEqual(ledger(owner), initial);
+    const result = start(owner, 100);
+    assert.equal(result.status, "submitted", JSON.stringify(result));
+    assert.equal(result.storySelection.questId, quest);
+    assert.equal(result.storySelection.nodeId, 0x18955);
+    assert.equal(ledger(outsider).story.schedule.revision, 0);
+    const handoff = await durable(owner);
+    assert.equal(handoff.sequence, 1);
+    assert.equal(handoff.questId, quest);
+    assert.equal(handoff.sceneId, scene);
+    assert.deepEqual(handoff.scenePlan.lines.map(line => line.topicId), topics);
+    const copies = speakers(owner);
+    assert.deepEqual(handoff.scenePlan.lines.map(line => line.speakerCopyId),
+      topics.map((_, i) => copies[i % 2]));
+    const saved = ledger(owner);
+    assert.equal(saved.quests[key(quest)].running, true);
+    assert.equal(saved.vm.aliases[key(quest) + "/alias:1"], key(originals[0]));
+    assert.equal(saved.vm.aliases[key(quest) + "/alias:2"], key(originals[1]));
+    assert.equal(saved.story.schedule.nodes[key(0x18955)].runs[key(quest)].hour, 100);
+    assert.deepEqual(saved.story.schedule.random, initial.story.schedule.random);
+    assert.equal(start(owner, 110).blocker.code, "scene.pending");
+    assert.deepEqual(ledger(owner), saved);
+    const independent = server.startCampaignActorDialogue(outsider, ...speakers(outsider).reverse(), 7);
+    assert.equal(independent.status, "submitted", JSON.stringify(independent));
+    const other = await durable(outsider);
+    assert.equal(other.sequence, 1);
+    assert.notEqual(other.scenePlan.lines[0].speakerCopyId, handoff.scenePlan.lines[0].speakerCopyId);
+    fs.writeFileSync(path.join(dir, "expected.json"), JSON.stringify({saved, handoff}));
+  } else {
+    const expected = JSON.parse(fs.readFileSync(path.join(dir, "expected.json"), "utf8"));
+    if (mode === "restore") {
+      assert.deepEqual(ledger(owner), expected.saved);
+      assert.deepEqual(await durable(owner), expected.handoff);
+      assert.throws(() => server.acknowledgeCampaignStoryHandoff(owner, 2), /Stale/);
+      assert.deepEqual(ledger(owner), expected.saved);
+      server.acknowledgeCampaignStoryHandoff(owner, 1);
+      assert.equal(await durable(owner), null);
+      assert.deepEqual(ledger(owner).story.schedule, expected.saved.story.schedule);
+      assert.equal(ledger(owner).quests[key(quest)].running, true);
+      assert.equal((await durable(outsider)).sequence, 1);
+    } else {
+      assert.equal(await durable(owner), null);
+      assert.deepEqual(ledger(owner).story.schedule, expected.saved.story.schedule);
+      assert.equal(ledger(owner).quests[key(quest)].running, true);
+      assert.equal((await durable(outsider)).sequence, 1);
+    }
+  }
+}
+
+if (process.argv[2]) {
+  exercise(process.argv[2], process.argv[3]).then(() => process.exit(0), e => {
+    console.error(e);
+    process.exit(1);
+  });
+} else {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "story-start-"));
+  fs.mkdirSync(path.join(temp, "data", "scripts"), {recursive:true});
+  for (const phase of ["write", "restore", "confirmed"]) {
+    const child = spawnSync(process.execPath, [__filename, phase, temp], {encoding:"utf8", timeout:90000});
+    assert.equal(child.status, 0, `Story ${phase} failed (${temp}): ${child.error ?? ""}\n${child.stdout}\n${child.stderr}`);
+  }
+  fs.rmSync(temp, {recursive:true, force:true});
+  console.log(JSON.stringify({originalQuest:quest, originalScene:scene, topics:topics.length,
+    owners:2, sqliteRestarts:2, handoffAcknowledged:true}));
+}

@@ -61,6 +61,10 @@ public:
   Napi::Value GetPacketEpoch(const Napi::CallbackInfo& info);
   Napi::Value ResumeCampaignActor(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignSceneDialoguePlan(const Napi::CallbackInfo& info);
+  Napi::Value StartCampaignActorDialogue(const Napi::CallbackInfo& info);
+  Napi::Value GetCampaignStoryHandoff(const Napi::CallbackInfo& info);
+  Napi::Value AcknowledgeCampaignStoryHandoff(const Napi::CallbackInfo& info);
+  bool StorySaveReady(uint32_t owner);
   Napi::Value ProbeQuestStartup(const Napi::CallbackInfo& info);
   Napi::Value ProbeActorDialogueSelection(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignResume(const Napi::CallbackInfo& info);
@@ -138,6 +142,7 @@ private:
   std::string defaultLanguage;
   std::optional<std::vector<std::string>> cachedAvailableLanguages;
 
+  std::map<uint32_t, std::shared_ptr<const SaveReceipt>> storySaves;
   std::optional<espm::QuestStartSceneIndex> startupScenes;
   std::optional<espm::StoryEventRouteIndex> startupRoutes;
   std::optional<std::vector<PexScript::Lazy>> startupScripts;

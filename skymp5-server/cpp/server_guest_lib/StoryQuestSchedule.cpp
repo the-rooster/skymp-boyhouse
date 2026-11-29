@@ -239,3 +239,41 @@ bool StoryQuestSchedule::Proposal::Stage(Json& current) const
   current = next;
   return true;
 }
+
+void StoryQuestSchedule::ValidateSaved(const Json& history,
+                                       const std::string& owner,
+                                       double gameHours)
+{
+  Validate(history, owner, gameHours);
+}
+
+StoryQuestSchedule::Proposal StoryQuestSchedule::PrepareOrdered(
+  const Json& history, const std::string& owner, const Index::Node& node,
+  uint32_t index, double gameHours, const FormKey& formKey)
+{
+  Validate(history, owner, gameHours);
+  Require(Integer(history.at("revision"), maxRevision) < maxRevision,
+          "Story schedule revision exhausted");
+  Require(node.kind == Index::Kind::Quest && !(node.flags & ~2u) &&
+            !node.maxConcurrent && !node.questsToRun.value_or(0) &&
+            !node.unknownFields && index < node.quests.size(),
+          "Unsupported ordered Story Manager node");
+  const auto& e = node.quests.at(index);
+  Require(e.liveQuest && !e.flags.value_or(0) && !e.resetHours.value_or(0),
+          "Unsupported ordered Story Manager entry");
+  StoryQuestSchedule plan;
+  plan.saved = history;
+  plan.hour = gameHours;
+  plan.nodeKey = formKey(node.id);
+  plan.keys.resize(index + 1);
+  plan.keys[index] = formKey(e.questId);
+  Require(ValidKey(plan.nodeKey) && ValidKey(plan.keys[index]) &&
+            plan.nodeKey != plan.keys[index],
+          "Invalid story form identity");
+  if (auto old = history.at("nodes").find(plan.nodeKey);
+      old != history.at("nodes").end())
+    plan.cycle = old->at("cycle").get<uint64_t>();
+  plan.indices.push_back(index);
+  plan.check = { Index::Verdict::Pass, {} };
+  return plan.Prepare();
+}

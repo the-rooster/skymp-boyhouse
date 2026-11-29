@@ -11,6 +11,7 @@ class MpObjectReference;
 class WorldState;
 namespace espm {
 class StoryEventRouteIndex;
+class QuestStartSceneIndex;
 }
 
 class QuestScriptRuntime
@@ -73,6 +74,18 @@ public:
   // This read-only event probe has no requested quest and does not start one.
   static nlohmann::json ProbeActorDialogueSelection(
     MpActor& owner, const ActorDialogue& dialogue);
+  struct StoryStart
+  {
+    nlohmann::json result;
+    std::shared_ptr<const SaveReceipt> receipt;
+  };
+  static StoryStart StartActorDialogue(
+    MpActor& owner, const ActorDialogue& dialogue,
+    const espm::QuestStartSceneIndex& scenes,
+    const std::vector<PexScript::Lazy>& scripts, double gameHours);
+  static nlohmann::json StoryHandoff(MpActor& owner);
+  static std::shared_ptr<const SaveReceipt> AcknowledgeStoryHandoff(
+    MpActor& owner, uint64_t sequence);
   // Read authored topics and the running quest's saved private speaker roles.
   // The trusted caller authorizes and drives playback separately.
   static nlohmann::json GetCampaignSceneDialoguePlan(MpActor& owner,

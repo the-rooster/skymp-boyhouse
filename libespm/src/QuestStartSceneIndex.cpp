@@ -52,8 +52,10 @@ QuestStartSceneIndex::QuestStartSceneIndex(const CombineBrowser& browser)
       throw std::runtime_error("Auto-start scene has invalid parent quest");
     const auto sceneId = scene.ToGlobalId(scene.rec->GetId());
     const auto entry = firstByQuest.emplace(owner, sceneId);
-    if (!entry.second)
+    if (!entry.second) {
+      multiple.insert(owner);
       entry.first->second = std::min(entry.first->second, sceneId);
+    }
   }
 }
 

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace espm {
 class CombineBrowser;
@@ -13,7 +14,13 @@ public:
   // This picks a stable example for diagnostics, not engine playback order.
   uint32_t Find(uint32_t questId) const noexcept;
 
+  bool HasMultiple(uint32_t questId) const noexcept
+  {
+    return multiple.count(questId) != 0;
+  }
+
 private:
+  std::unordered_set<uint32_t> multiple;
   std::unordered_map<uint32_t, uint32_t> firstByQuest;
 };
 }

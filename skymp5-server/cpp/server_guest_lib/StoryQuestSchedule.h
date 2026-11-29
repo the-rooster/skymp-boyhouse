@@ -13,7 +13,13 @@ public:
   using Json = nlohmann::json;
   using FormKey = std::function<std::string(uint32_t)>;
 
+  class Proposal;
   static Json Fresh(const std::string& owner, uint64_t randomSeed);
+  static void ValidateSaved(const Json& history, const std::string& owner,
+                            double gameHours);
+  static Proposal PrepareOrdered(const Json& history, const std::string& owner,
+                                 const Index::Node& node, uint32_t index,
+                                 double gameHours, const FormKey& formKey);
   static StoryQuestSchedule Inspect(const Json& history,
                                     const std::string& owner,
                                     const Index::Node& node, double gameHours,

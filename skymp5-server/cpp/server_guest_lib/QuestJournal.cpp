@@ -5,6 +5,7 @@
 #include "MpActor.h"
 #include "QuestJobRunner.h"
 #include "QuestVmState.h"
+#include "StoryQuestSchedule.h"
 #include "WorldState.h"
 #include "libespm/QUST.h"
 #include "libespm/QuestLifecycleData.h"
@@ -448,7 +449,7 @@ void Validate(const Json& ledger, bool validateHeap = true)
     for (const auto& [field, value] : ledger.items())
       if (field != "schemaVersion" && field != "revision" &&
           field != "quests" && field != "jobs" && field != "vm" &&
-          field != "referenceInit")
+          field != "referenceInit" && field != "story")
         throw std::runtime_error("Unknown private campaign journal field");
     const auto jobs = QuestJobState::Read(ledger.at("jobs"));
     if (validateHeap) {
@@ -474,6 +475,29 @@ void Validate(const Json& ledger, bool validateHeap = true)
     }
   } else if (ledger.contains("jobs"))
     throw std::runtime_error("Quest jobs require private journal schema two");
+  if (ledger.contains("story")) {
+    const auto& story = ledger.at("story");
+    if (!story.is_object() || story.size() != 2 || !story.contains("pending"))
+      throw std::runtime_error("Invalid campaign story state");
+    const auto& schedule = story.at("schedule");
+    StoryQuestSchedule::ValidateSaved(schedule,
+                                      schedule.at("owner").get<std::string>(),
+                                      schedule.at("gameHours").get<double>());
+    const auto& handoff = story.at("pending");
+    if (!handoff.is_null()) {
+      if (!handoff.is_object() || handoff.size() != 4 ||
+          !handoff.at("sequence").is_number_unsigned() ||
+          handoff.at("sequence") != schedule.at("revision") ||
+          !handoff.at("instance").is_string())
+        throw std::runtime_error("Invalid saved story scene handoff");
+      for (const auto* field : { "quest", "scene" }) {
+        const auto key = handoff.at(field).get<std::string>();
+        const auto form = FormDesc::FromString(key);
+        if (form.file.empty() || form.ToString() != key)
+          throw std::runtime_error("Invalid saved story scene identity");
+      }
+    }
+  }
   if (ledger.contains("referenceInit")) {
     const auto& initialized = ledger.at("referenceInit");
     if (!initialized.is_object() || initialized.size() > 100000)
@@ -721,6 +745,54 @@ MpActor& QuestJournal::Owner(MpActor& actor)
   return owner;
 }
 
+void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed)
+{
+  if (transaction || owner.GetProfileId() < 0 ||
+      !owner.GetWorldInstance().empty() ||
+      owner.GetDynamicFields().GetValueDump(kProperty) != "null")
+    throw std::runtime_error("New story requires a freshly created player");
+  auto journal = ReadDump("null");
+  journal["story"] = { { "schedule",
+                         StoryQuestSchedule::Fresh(
+                           owner.GetChangeForm().formDesc.ToString(), seed) },
+                       { "pending", nullptr } };
+  owner.SetPropertyValueDump(kProperty, journal.dump(), false, false);
+}
+
+nlohmann::json QuestJournal::Story(MpActor& owner)
+{
+  if (&Owner(owner) != &owner)
+    throw std::runtime_error(
+      "Only the personal owner can access a story schedule");
+  const auto journal = Read(owner);
+  if (!journal.contains("story"))
+    throw std::runtime_error("Campaign has no initialized story history");
+  const auto& story = journal.at("story");
+  if (story.at("schedule").at("owner") !=
+      owner.GetChangeForm().formDesc.ToString())
+    throw std::runtime_error(
+      "Story history belongs to another campaign owner");
+  return story;
+}
+
+void QuestJournal::StageStory(MpActor& owner, const nlohmann::json& story)
+{
+  RequireGameplayWrites();
+  RequireJobAccess(owner);
+  if (!transaction || transaction->owner != &owner || !transaction->durable ||
+      !transaction->ledger.contains("story") ||
+      story.at("schedule").at("owner") !=
+        owner.GetChangeForm().formDesc.ToString())
+    throw std::runtime_error(
+      "Story progress requires its owning durable transaction");
+  auto& ledger = transaction->ledger;
+  const auto revision = ledger.at("revision").get<uint64_t>();
+  if (revision >= kMaxRevision)
+    throw std::overflow_error("Quest revision exhausted");
+  ledger["story"] = story;
+  ledger["revision"] = revision + 1;
+}
+
 nlohmann::json QuestJournal::Snapshot(MpActor& actor)
 {
   auto& owner = Owner(actor);
@@ -741,8 +813,9 @@ nlohmann::json QuestJournal::Get(MpActor& actor, uint32_t questId)
 {
   auto& owner = Owner(actor);
   const auto def = Lookup(owner, questId);
-  const auto ledger = Read(owner);
-  return ledger.at("quests").value(def.key, EmptyQuest());
+  if (transaction && transaction->owner == &owner)
+    return transaction->ledger.at("quests").value(def.key, EmptyQuest());
+  return Read(owner).at("quests").value(def.key, EmptyQuest());
 }
 
 bool QuestJournal::Apply(MpActor& actor, const nlohmann::json& command)
