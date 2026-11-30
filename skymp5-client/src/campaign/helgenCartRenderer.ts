@@ -78,9 +78,10 @@ export class HelgenCartRenderer {
         if (p.op === 'halt' && s.ready) { s.seats.halt(); return; }
         if (p.op === 'stop') { this.reset(p.reason === 'arrived'); return; }
         if (p.op === 'drive' && s.host && s.ready && !s.drive) {
+            if (p.parked !== undefined && typeof p.parked !== 'boolean') return;
             s.drive = true;
             s.deadline = this.now()+4000;
-            for (const control of s.controls) control.enableHost();
+            if (!p.parked) for (const control of s.controls) control.enableHost();
         } else if (p.op === 'ack' && s.host && s.drive && Number.isSafeInteger(p.sequence) &&
             p.sequence > 0 && p.sequence <= s.sequence) {
             s.deadline = this.now()+4000;

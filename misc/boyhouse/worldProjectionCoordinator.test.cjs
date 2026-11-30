@@ -649,6 +649,23 @@ test('private cart host and guest leases scope native work to real handles and r
   }
 });
 
+test('parked rehearsal keeps both carts keyframed and reports their poses through dismount', async()=>{
+  const {f,owner,seats,copies,locals,epoch,renderer,clock,packet,sent}=await helgenSeatFixture(true,true);
+  packet('begin',{owner,copies,seats}); await f.drain(); renderer.tick(epoch); renderer.tick(epoch);
+  packet('drive',{parked:'true'}); renderer.tick(epoch);
+  assert.equal(sent.at(-1).op,'ready');
+  packet('drive',{parked:true}); renderer.tick(epoch); await f.drain();
+  const first=sent.at(-1);
+  assert.equal(first.op,'sample'); assert.equal(first.sequence,1);
+  assert.deepEqual(locals.map(id=>f.forms.get(id).motion),[4,4]);
+  packet('drive',{parked:false}); packet('ack',{sequence:first.sequence});
+  clock.now+=150; renderer.tick(epoch); await f.drain();
+  assert.equal(sent.at(-1).sequence,2); assert.deepEqual(sent.at(-1).poses, first.poses);
+  assert.deepEqual(locals.map(id=>f.forms.get(id).motion),[4,4]);
+  packet('halt'); renderer.tick(epoch); packet('stop',{reason:'arrived'}); await f.drain();
+  assert.equal(f.forms.get(0x14).vehicle,0); assert.equal(f.forms.get(0x14).idle,0x7592c);
+});
+
 test('authorized boarding waits for late guest 3D and discards pending work on revocation, new epoch or expiry', async()=>{
   for(const outcome of ['load','stop','epoch','timeout']) {
     const {f,owner,seats,copies,locals,otherLocal,epoch,renderer,clock,packet,sent}=await helgenSeatFixture(true,true);

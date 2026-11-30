@@ -41,7 +41,7 @@
     "serialization/include/impl/BitStreamUtil.h": "6b54880e3f0a57686a50c5ad995cb689eaa825364ec81d39452169c2fc898703",
     "serialization/include/impl/BitStreamUtil.ipp": "52ccd607a759c306fa0ce615d42afe70c0d0dc9c274990e2ed7ede0ada45275d",
     "serialization/src/BitStreamUtil.cpp": "54afd2e844d1f88ae388c0413980a89710a4bbe72fee2c5d9486e2661319527d",
-    "skymp5-client/src/campaign/helgenCartRenderer.ts": "6226775a2f1a4c97f1c4109897f6bc759262177e3b30669376127c3dc4080370",
+    "skymp5-client/src/campaign/helgenCartRenderer.ts": "6f93e3ba932663411ed2a7fc4b663a7ea4872c95f851f13c1147783f103dacd1",
     "skymp5-client/src/campaign/helgenSeats.ts": "9effb7ae6dfb240333174e92c41d8d187f509dc2e9aec1ab9b8c65c62d59cbbb",
     "skymp5-client/src/campaign/playerDialoguePanel.ts": "47d5e84324d57f47ff10d3461b9379f54ff5a5450809b35f0029fbe58f2e66d2",
     "skymp5-client/src/campaign/worldProjectionCoordinator.ts": "f9231a0ac644f35624b6037e4fe6a2ffabf9d12cd1ce09d67431084a24c32e96",
