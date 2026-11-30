@@ -17,25 +17,34 @@ export class CampaignInstances implements System {
   async initAsync(ctx: SystemContext): Promise<void> {
     const settings = await Settings.get();
     const config = settings.allSettings?.boyhouseInstances as
-      { experimental?: boolean; projection?: boolean; dialogueTimingFile?: string; areas?: unknown[] } | undefined;
+      { experimental?: boolean; projection?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: unknown[] } | undefined;
     if (config?.experimental !== true) return;
+    if (config.changedInteriors === true && config.projection !== true)
+      throw Error("Changed-interior routing requires campaign projection");
     const api = ctx.svr as any;
     this.authority = new PartyInstances({
       exists: (id: number) => {
         try { return api.get(id, "type") === "MpActor"; } catch { return false; }
       },
       getInstance: (id: number) => api.get(id, "worldInstance"),
-      prepareInstance: (id: number, area: { id: string; worldOrCell: number; center: number[]; radius: number; encounterLevel: number }) =>
-        api.set(id, "campaignReferences", {
+      prepareInstance: (id: number, area: { id: string; worldOrCell: number; center: number[]; radius: number; encounterLevel: number; changedInterior?: boolean }) => {
+        // A discovered area already owns its persisted copies. Only an
+        // authenticated crossing may add the original reciprocal door.
+        if (!area.changedInterior) api.set(id, "campaignReferences", {
           instanceArea: area.id, encounterLevel: area.encounterLevel,
           area: { worldOrCell: area.worldOrCell, center: area.center, radius: area.radius },
-        }),
+        });
+      },
+      frame: (id: number) => ctx.svr.getActorCellOrWorld(id),
+      changedInterior: config.changedInteriors === true ? (owner: number, cell: number, witness?: number) =>
+        witness === undefined ? ctx.svr.getPersonalChangedInterior(owner, cell) :
+          ctx.svr.getPersonalChangedInterior(owner, cell, witness) : undefined,
       prepareReturnDoor: (owner: number, area: {id:string; worldOrCell:number; encounterLevel:number}, returnDoor: number) =>
         api.set(owner, "campaignReferences", {
           instanceArea: area.id, encounterLevel: area.encounterLevel, returnDoor: {id: returnDoor, cell: area.worldOrCell},
         }),
-      resumeOwner: config.projection === true ? (actor: number, area: { id: string; worldOrCell: number; center: number[]; radius: number; encounterLevel: number }, user: number) => {
-        return ctx.svr.resumeCampaignActor(user, actor, api.get(actor, "worldInstance"), {
+      resumeOwner: config.projection === true ? (actor: number, area: { id: string; worldOrCell: number; center: number[]; radius: number; encounterLevel: number; changedInterior?: boolean }, user: number) => {
+        return ctx.svr.resumeCampaignActor(user, actor, api.get(actor, "worldInstance"), area.changedInterior ? {existingChangesOnly:true} : {
           id: area.id, worldOrCell: area.worldOrCell, center: [...area.center], radius: area.radius, encounterLevel: area.encounterLevel,
         });
       } : undefined,
@@ -80,8 +89,8 @@ export class CampaignInstances implements System {
       },
       hasPersonalStage: (id: number, quest: number, stage: number) => ctx.svr.hasPersonalCampaignStage(id, quest, stage),
       pause: (id: number) => this.projection!.pauseActor(id),
-      isInside: (id: number, area: { worldOrCell: number; center: number[]; radius: number; automaticInterior?: unknown }) => {
-        if (area.automaticInterior) return ctx.svr.getActorCellOrWorld(id) === area.worldOrCell;
+      isInside: (id: number, area: { worldOrCell: number; center: number[]; radius: number; automaticInterior?: unknown; changedInterior?: boolean }) => {
+        if (area.automaticInterior || area.changedInterior) return ctx.svr.getActorCellOrWorld(id) === area.worldOrCell;
         const pos = ctx.svr.getActorPos(id);
         return ctx.svr.getActorCellOrWorld(id) === area.worldOrCell &&
           pos.reduce((sum: number, n: number, i: number) => sum + (n - area.center[i]) ** 2, 0) <= area.radius ** 2;
@@ -118,7 +127,7 @@ export class CampaignInstances implements System {
     });
     if (this.projection) {
       const projection = this.projection;
-      if (this.authority.automaticCells.size) {
+      if (this.authority.automaticCells.size || config.changedInteriors === true) {
         ctx.svr.setCampaignDoorRouter((door, commit) => {
           const current = projection.captureConnection(door.user);
           if (!current() || ctx.svr.getUserActor(door.user) !== door.actor)

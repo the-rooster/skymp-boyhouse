@@ -1,6 +1,7 @@
 #include "WorldState.h"
 #include "CampaignMovement.h"
 #include "CampaignReferenceBinding.h"
+#include "CampaignReferenceFactory.h"
 #include "EvaluateTemplate.h"
 #include "FormCallbacks.h"
 #include "LeveledListUtils.h"
@@ -159,6 +160,23 @@ struct WorldState::Impl
     sealedSaves.splice(sealedSaves.end(), prepared.batches);
   }
 };
+
+// Keep the history read behind every submitted or queued write for this
+// original's private copy, including immutable batches retained for retry.
+bool CampaignReferenceFactory::IsSavedWitness(MpObjectReference& witness)
+{
+  auto& world = *witness.GetParent();
+  world.RequireDurableSaveStorage();
+  const auto idx = witness.GetIdx();
+  const auto pending = [idx](const auto& forms) {
+    return idx < forms.size() && forms[idx].has_value();
+  };
+  return !pending(world.pImpl->changesByIdx) &&
+    std::none_of(world.pImpl->sealedSaves.begin(),
+                 world.pImpl->sealedSaves.end(), [&](const auto& batch) {
+                   return pending(batch->forms);
+                 });
+}
 
 WorldState::WorldState()
   : worldStartTime(std::chrono::steady_clock::now())

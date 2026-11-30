@@ -125,6 +125,9 @@ Json PartOne::ResumeCampaignActor(Networking::UserId user, uint32_t id,
     throw std::runtime_error("Campaign resume actor is missing");
   if (!Enrolled(*actor))
     return nullptr;
+  if (area == Json{ { "existingChangesOnly", true } })
+    throw std::runtime_error(
+      "Enrolled campaign recovery requires the original configured area");
   auto& connection = *serverState.userInfo[user];
   const auto incarnation = connection.connectionIdentity;
   connection.gameplayBlocked = true;

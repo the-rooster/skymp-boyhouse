@@ -1954,3 +1954,11 @@ node misc/boyhouse/player-dialogue-smoke.cjs
 node misc/boyhouse/protocol-smoke.cjs --projection --player-dialogue
 node misc/boyhouse/protocol-smoke.cjs --projection --player-dialogue --shors
 ```
+
+### Automatic doors for persisted personal interior changes
+
+An operator can enable `boyhouseInstances.changedInteriors` alongside `experimental` and `projection`. The `areas` array can be empty. On an eligible original reciprocal door, the server resolves the interior CELL from the placed door, then checks the player's existing private reference allocations and winning records. A consumed original miscellaneous item or an unconditional visibility change to a placed static, activator, or miscellaneous item can select a saved phase. The private copy must still belong to that owner and occupy its authored position. A prepared reference alone leaves ordinary entry shared. Positive evidence requires durable storage and a confirmed write for the private copy. An unsettled write can be retried after storage catches up.
+
+An admitted party member crossing the same door follows the host already inside. Other players enter the version selected by their own history. Each entrant's authenticated return door is prepared in the chosen phase. When party access ends, the guest resumes their own history in that room. The server repeats the ownership and record checks on cold login. A configured automatic quest-stage rule takes precedence for its CELL.
+
+This path reuses existing private copies and requires a saved phase whose placed interiors are confined to a single CELL. NPC state, enable-parent mutations, moved objects, exterior regions, and enrolled trigger-movement recovery need their own handling. Malformed ownership, conflicting eligible changes, or missing records stop the crossing. Run `node misc/boyhouse/protocol-smoke.cjs --projection --changed-interiors` with the owned masters to exercise real pickups and ordinary doors in Kolskeggr Mine and the Wreck of the Brinehammer across three isolated server boots.

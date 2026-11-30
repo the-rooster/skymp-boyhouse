@@ -88,6 +88,12 @@ async function finishCreation(p) {
 }
 
 (async () => {
+  if (process.env.BOYHOUSE_CHANGED_INTERIORS) {
+    await require("./changed-interior-smoke.cjs").run({
+      server, sleep, login, acknowledge, prepared, finishCreation, command, scope,
+    }, process.env.BOYHOUSE_CHANGED_INTERIORS);
+    process.exit(0);
+  }
   if (process.env.BOYHOUSE_AUTOMATIC_DOORS === "1") {
     await require("./automatic-door-smoke.cjs").run({server, sleep, login, acknowledge, prepared, finishCreation, command, scope});
     process.exit(0);
