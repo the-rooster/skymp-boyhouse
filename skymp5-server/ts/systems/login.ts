@@ -222,6 +222,9 @@ export class Login implements System {
 
         const rolesToAssign = isMemberOfAny ? [...new Set(fetchedRoles)] : roles;
 
+        // Discord role and event-log requests above may outlive this socket.
+        if (!ctx.svr.isConnected(userId) || ctx.svr.getUserGuid(userId) !== guidBeforeAsyncOp)
+          throw Error("Connection changed before profile admission");
         this.emit(ctx, "spawnAllowed", userId, profile.id, rolesToAssign, profile.discordId);
         loginsCounter.inc();
         this.log("Logged as " + profile.id);

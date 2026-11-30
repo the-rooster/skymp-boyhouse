@@ -23,6 +23,13 @@ class ProjectionFeed {
 
   disconnect(user) { this.users.delete(user); }
 
+  holdLobby(user, waiting) {
+    const state = this.users.get(user);
+    if (!state || !this.adapter.connected(user)) throw Error("Lobby connection was lost");
+    state.lobby = waiting;
+    state.deadline = waiting ? 0 : this.now() + 30000;
+  }
+
   captureConnection(user) {
     const state = this.users.get(user);
     // The state belongs to the socket and survives ordinary epoch rotations.
@@ -58,7 +65,7 @@ class ProjectionFeed {
 
   publishNow(user, state) {
     const actor = this.adapter.actor(user);
-    if (!actor || !state.session || state.visibilityHeld) return;
+    if (!actor || !state.session || state.visibilityHeld || state.lobby) return;
     const resume = this.adapter.resume?.(user);
     if (resume) {
       if (typeof resume.attempt !== "string" || !resume.attempt ||
@@ -167,6 +174,8 @@ class ProjectionFeed {
   }
 
   pauseUser(user, state) {
+    // Lobby clients have never received a world and are already blocked.
+    if (state.lobby) return;
     const actor = this.adapter.actor(user);
     try {
       this.adapter.block(user, true);
@@ -350,6 +359,7 @@ class ProjectionFeed {
     for (const [user, state] of this.users) {
       try {
         if (!this.adapter.connected(user)) { this.disconnect(user); continue; }
+        if (state.lobby) continue;
         if (state.deadline && state.deadline <= this.now()) {
           this.fail(user, Error("Campaign projection acknowledgement timed out"));
           continue;

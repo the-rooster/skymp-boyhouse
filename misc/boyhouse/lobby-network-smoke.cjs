@@ -1,0 +1,100 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { WorldProjectionReplica } = require("../../skymp5-client/src/campaign/worldProjection.ts");
+
+// The same login, custom packets and gameplay gate used by the Windows client.
+async function run({ server, packet, sleep, finishCreation }) {
+  const players = [];
+  async function join(profile) {
+    const bot = server.createBot(true);
+    await sleep(50);
+    const session = "lobby-smoke-" + profile;
+    const p = { bot, user: bot.getUserId(), replica: new WorldProjectionReplica(), errors: [] };
+    p.replica.begin(session);
+    players.push(p);
+    packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session });
+    packet(bot, { customPacketType: "loginWithSkympIo", gameData: { profileId: profile } });
+    return p;
+  }
+  async function until(description, condition) {
+    for (let i = 0; i < 240; ++i) {
+      for (const p of players) {
+        for (const raw of p.bot.pollCustomPackets(p.replica.ready ? p.replica.packetEpoch : undefined)) {
+          const msg = JSON.parse(raw);
+          if (msg.customPacketType === "boyhouse.lobby") {
+            if (msg.op === "state") {
+              p.state = msg;
+              if (msg.error) p.errors.push(msg.error);
+            }
+            if (msg.op === "departed") p.departed = true;
+          } else if (msg.customPacketType === "boyhouse.projection") {
+            // The client must hear departure before being asked to apply a world.
+            if (msg.kind === "begin" || msg.kind === "baseline") assert.ok(p.departed);
+            assert.ok(p.replica.accept(msg));
+          } else if (msg.customPacketType === "boyhouse.instance") {
+            p.party = msg.state;
+          }
+        }
+      }
+      if (condition()) return;
+      await sleep(25);
+    }
+    throw Error("Timed out waiting for " + description + ": " + JSON.stringify(players.map(p => ({
+      state:p.state, departed:p.departed, errors:p.errors, party:p.party,
+    }))));
+  }
+  function act(p, action, fields = {}) {
+    packet(p.bot, { customPacketType: "boyhouse.lobby", version: 1, action, ...fields });
+  }
+  const leader = await join(52001);
+  const guest = await join(52002);
+  const bystander = await join(52003);
+  await until("three lobby rosters", () => players.every(p => p.state?.players.length === 3));
+  const held = p => !server.getUserActor(p.user) && server.getGameplayBlocked(p.user);
+  assert.ok(players.every(held));
+  assert.equal(leader.state.openingAvailable, false);
+  act(leader, "invite", {target: guest.state.self});
+  await until("guest invitation", () => guest.state.inviteFrom === leader.state.self);
+  act(guest, "accept", {target: leader.state.self});
+  await until("party membership", () => leader.state.players.find(row => row.id === guest.state.self)?.leader === leader.state.self);
+  act(leader, "ready", {ready:true});
+  act(leader, "explore");
+  await until("unready rejection", () => leader.errors.some(e => /ready/i.test(e)));
+  assert.ok(players.every(held));
+  act(guest, "ready", {ready:true});
+  await until("both members ready", () => leader.state.players.filter(row => row.ready).length === 2);
+  act(leader, "start");
+  await until("unsupported opening rejection", () => leader.errors.some(e => /Helgen/i.test(e)));
+  assert.ok(players.every(held));
+  await sleep(350);
+  act(leader, "explore");
+  const party = [leader, guest];
+  await until("two complete starting worlds", () => party.every(p => p.replica.preparedBaseline()));
+  for (const p of party) {
+    const baseline = p.replica.preparedBaseline();
+    assert.equal(baseline.actor, server.getUserActor(p.user));
+    assert.ok(baseline.messages.some(msg => msg.isMe && msg.refrId === baseline.actor));
+    packet(p.bot, p.replica.applied(p.replica.version));
+  }
+  await until("two released world gates", () => party.every(p => p.replica.ready && !server.getGameplayBlocked(p.user)));
+  assert.ok(held(bystander));
+  for (const p of party) {
+    p.actor = server.getUserActor(p.user);
+    await finishCreation(p);
+    p.bot.pollCustomPackets(p.replica.packetEpoch);
+  }
+  for (const p of party) p.bot.send({ t:34, epoch:p.replica.packetEpoch, message:{
+    t:1, contentJsonDump:JSON.stringify({customPacketType:"boyhouse.instance",action:"status"}),
+  }});
+  const actors = party.map(p => server.getUserActor(p.user));
+  await until("in-world party membership", () => party.every(p => p.party?.members.length === 2));
+  for (const p of party) {
+    assert.equal(p.party.leader, actors[0]);
+    assert.deepEqual([...p.party.members].sort(), [...actors].sort());
+  }
+  assert.ok(held(bystander));
+  require("node:fs").writeSync(1, "Three clients verified the pre-spawn lobby, readiness, unavailable Helgen response, two world baselines and post-spawn party membership.\n");
+}
+
+module.exports = { run };

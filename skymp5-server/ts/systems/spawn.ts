@@ -14,7 +14,7 @@ export class Spawn implements System {
 
   async initAsync(ctx: SystemContext): Promise<void> {
     const settingsObject = await Settings.get();
-    const listenerFn = (userId: number, userProfileId: number, discordRoleIds: string[], discordId?: string) => {
+    const spawn = (userId: number, userProfileId: number, discordRoleIds: string[], discordId?: string) => {
       const { startPoints } = settingsObject;
       // TODO: Show race menu if character is not created after relogging
       let actorId = ctx.svr.getActorsByProfileId(userProfileId)[0];
@@ -52,6 +52,32 @@ export class Spawn implements System {
 
         const forms = mp.findFormsByPropertyValue("private.indexed.discordId", discordId) as number[];
         console.log(`Found forms ${forms}`);
+      }
+      return actorId;
+    };
+    const listenerFn = (user: number, profile: number, roles: string[], discord?: string) => {
+      if (!ctx.campaignLobby) return spawn(user, profile, roles, discord);
+      if (!ctx.svr.isConnected(user) || ctx.svr.getUserActor(user)) return;
+      const guid = ctx.svr.getUserGuid(user);
+      const ownsConnection = () => ctx.svr.isConnected(user) && ctx.svr.getUserGuid(user) === guid;
+      const lookup = () => {
+        if (!ownsConnection() || ctx.svr.getUserActor(user))
+          throw Error("The multiplayer connection has changed.");
+        const actor = ctx.svr.getActorsByProfileId(profile)[0];
+        if (actor && ctx.svr.isConnected(ctx.svr.getUserByActor(actor)))
+          throw Error("This character is already playing.");
+        return actor;
+      };
+      try {
+        const actor = lookup();
+        const name = actor ? ctx.svr.getActorName(actor) : "";
+        ctx.campaignLobby.join(user, profile, name, () => {
+          lookup();
+          return spawn(user, profile, roles, discord);
+        });
+      } catch (error) {
+        this.log("Lobby admission failed", error);
+        if (ownsConnection()) ctx.svr.kick(user);
       }
     };
     ctx.gm.on("spawnAllowed", listenerFn);

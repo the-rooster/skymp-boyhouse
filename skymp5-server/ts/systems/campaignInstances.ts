@@ -1,5 +1,6 @@
 import { Settings } from "../settings";
 import { System, SystemContext, Content } from "./system";
+import { CampaignLobby, launchLobbyParty } from "../campaign/campaignLobby";
 import { PartyInstances } from "../campaign/partyInstances";
 import { loadSceneTimingIndex } from "../campaign/sceneTimingIndex";
 import { playTimedScene } from "../campaign/sceneDialogueClock";
@@ -10,6 +11,7 @@ import { ProjectionFeed } from "../campaign/projectionFeed";
 export class CampaignInstances implements System {
   systemName = "CampaignInstances";
   private authority: PartyInstances | undefined;
+  private lobby?: CampaignLobby;
   private projection: ProjectionFeed | undefined;
   private playerDialogue?: PlayerDialogue;
   private actionBudget = new Map<number, { next: number; notifyAfter: number }>();
@@ -17,7 +19,9 @@ export class CampaignInstances implements System {
   async initAsync(ctx: SystemContext): Promise<void> {
     const settings = await Settings.get();
     const config = settings.allSettings?.boyhouseInstances as
-      { experimental?: boolean; projection?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: unknown[] } | undefined;
+      { experimental?: boolean; projection?: boolean; campaignLobby?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: unknown[] } | undefined;
+    if (config?.campaignLobby === true && (config.experimental !== true || config.projection !== true))
+      throw Error("The pre-campaign lobby requires experimental instances and projection.");
     if (config?.experimental !== true) return;
     if (config.changedInteriors === true && config.projection !== true)
       throw Error("Changed-interior routing requires campaign projection");
@@ -127,6 +131,21 @@ export class CampaignInstances implements System {
     });
     if (this.projection) {
       const projection = this.projection;
+      if (config.campaignLobby === true) {
+        const authority = this.authority;
+        ctx.campaignLobby = this.lobby = new CampaignLobby({
+          connected: (user: number) => ctx.svr.isConnected(user),
+          hold: (user: number, waiting: boolean) => projection.holdLobby(user, waiting),
+          send: (user: number, packet: unknown) => ctx.svr.sendCustomPacket(user, JSON.stringify(packet)),
+          deliveryFailed: (user: number, error: Error) => {
+            console.error("Lobby packet delivery failed", user, error);
+            if (ctx.svr.isConnected(user)) ctx.svr.kick(user);
+          },
+          openingAvailable: () => typeof ctx.startCampaignOpening === "function",
+          launch: (group: {user:number; spawn:() => number}[], opening: boolean) =>
+            launchLobbyParty(group, authority, ctx.svr, opening ? ctx.startCampaignOpening : undefined),
+        });
+      }
       if (this.authority.automaticCells.size || config.changedInteriors === true) {
         ctx.svr.setCampaignDoorRouter((door, commit) => {
           const current = projection.captureConnection(door.user);
@@ -238,6 +257,7 @@ export class CampaignInstances implements System {
     await new Promise(resolve => setTimeout(resolve, 250));
     for (const actor of this.authority?.reconcile() ?? []) this.sendState(actor, ctx);
     this.projection?.poll();
+    this.lobby?.poll();
     this.playerDialogue?.poll();
   }
 
@@ -249,6 +269,7 @@ export class CampaignInstances implements System {
   }
 
   customPacket(userId: number, type: string, content: Content, ctx: SystemContext): void {
+    if (type === "boyhouse.lobby") { this.lobby?.command(userId, content); return; }
     if (type === "boyhouse.playerDialogue") {
       try { this.playerDialogue?.packet(userId, content); }
       catch (error) { console.debug("Player dialogue turn declined", error); }
@@ -305,6 +326,7 @@ export class CampaignInstances implements System {
   }
 
   disconnect(userId: number, ctx: SystemContext): void {
+    this.lobby?.disconnect(userId);
     this.playerDialogue?.disconnect(userId);
     this.projection?.disconnect(userId);
     this.actionBudget.delete(userId);

@@ -5,6 +5,9 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "../..");
 const projection = process.argv.includes("--projection");
+const campaignLobby = process.argv.includes("--campaign-lobby");
+if (campaignLobby && (!projection || process.argv.slice(2).some(arg => !["--projection", "--campaign-lobby"].includes(arg))))
+  throw Error("--campaign-lobby requires a dedicated projection server");
 const changed = process.argv.includes("--changed-interiors");
 if (changed && (!projection || process.argv.slice(2).some(arg => !["--projection", "--changed-interiors"].includes(arg))))
   throw Error("--changed-interiors requires a separate projection server");
@@ -81,7 +84,7 @@ const settings = {
   loadOrder: ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"].map(name => `/game-data/${name}`),
   ...(community || dialogue || doors || changed || privateCombat || playerRoute ? { archives: ["/game-data/Skyrim - Misc.bsa"] } : {}),
   startPoints: [{ pos: start, worldOrCell: "0x" + cell.toString(16), angleZ: 72 }],
-  boyhouseInstances: { experimental: true, projection, ...((playerRoute || newGame || privateCombat) ? {newGameQuests: combatParties ? ["e49e7:Skyrim.esm","2e11b:Skyrim.esm"] : "all-supported"} : {}), dialogueTimingFile: timingFile, areas: inn ? [inn.area] : [{ id: "fixture", worldOrCell: cell, center: start, radius: widerJail ? 512 : (playerRoute || privateCombat) ? 16 : phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }, ...mineAreas] }
+  boyhouseInstances: { experimental: true, projection, ...(campaignLobby ? {campaignLobby:true} : {}), ...((playerRoute || newGame || privateCombat) ? {newGameQuests: combatParties ? ["e49e7:Skyrim.esm","2e11b:Skyrim.esm"] : "all-supported"} : {}), dialogueTimingFile: timingFile, areas: inn ? [inn.area] : [{ id: "fixture", worldOrCell: cell, center: start, radius: widerJail ? 512 : (playerRoute || privateCombat) ? 16 : phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }, ...mineAreas] }
 };
 function run(mode) {
   if (changed) {
@@ -93,7 +96,7 @@ function run(mode) {
   fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify(settings));
   const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
     cwd: state, stdio: "inherit", timeout: redbellyWalk ? 900000 : redbelly || combatParties ? 240000 : timingFile || group || doors || changed || privateCombat || playerRoute ? 120000 : community ? 90000 : 25000,
-    env: { ...process.env, BOYHOUSE_CHANGED_INTERIORS: mode, BOYHOUSE_AUTOMATIC_DOORS: doors ? "1" : "0", BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
+    env: { ...process.env, BOYHOUSE_CAMPAIGN_LOBBY: campaignLobby ? "1" : "", BOYHOUSE_CHANGED_INTERIORS: mode, BOYHOUSE_AUTOMATIC_DOORS: doors ? "1" : "0", BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
       BOYHOUSE_BODY_PHASES: bodyPhases ? "1" : "0",
       BOYHOUSE_COMMUNITY_NEW_GAME: newGame ? "1" : "0",
       BOYHOUSE_REDBELLY_WALK: redbellyWalk ? walkingRoutes : "",

@@ -281,7 +281,7 @@ void ActionListener::OnCustomPacket(const RawMessageData& rawMsgData,
     // nor custom gameplay may bypass the new-character gate.
     if (content["customPacketType"].get(type) != simdjson::SUCCESS ||
         (type != "boyhouse.projection" &&
-         (type != "loginWithSkympIo" || actor)))
+         (actor || (type != "loginWithSkympIo" && type != "boyhouse.lobby"))))
       return;
   }
   for (auto& listener : partOne.GetListeners()) {

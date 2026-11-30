@@ -88,6 +88,10 @@ async function finishCreation(p) {
 }
 
 (async () => {
+  if (process.env.BOYHOUSE_CAMPAIGN_LOBBY === "1") {
+    await require("./lobby-network-smoke.cjs").run({server, packet, sleep, finishCreation});
+    process.exit(0);
+  }
   if (process.env.BOYHOUSE_CHANGED_INTERIORS) {
     await require("./changed-interior-smoke.cjs").run({
       server, sleep, login, acknowledge, prepared, finishCreation, command, scope,
