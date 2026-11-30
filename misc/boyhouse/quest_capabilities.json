@@ -137,7 +137,7 @@
     "skymp5-server/cpp/server_guest_lib/QuestJournal.h": "1dcb78967d81f4c8c7f1936e5d0f7b8d2a6f8477655f304c6a62348c79674e68",
     "skymp5-server/cpp/server_guest_lib/QuestNewGameStarts.cpp": "b82099c4280051aab6076057589b35603a22f525f5d281e690c36174ee97499b",
     "skymp5-server/cpp/server_guest_lib/QuestNewGameStarts.h": "87708f25095457adf31d272e45f25c4e1764cbfd8e3380e60addeb31304bcb11",
-    "skymp5-server/cpp/server_guest_lib/QuestScriptRuntime.cpp": "1de3ffddcedb7dc26736440014dc4ec065d1c09f3744cdac3c9f22a1ec88242c",
+    "skymp5-server/cpp/server_guest_lib/QuestScriptRuntime.cpp": "e14e725f2b0727d3b5029bb964f166610c3072fd47c6ab471f9e0fd80f42f809",
     "skymp5-server/cpp/server_guest_lib/QuestScriptRuntime.h": "6949dd88ecfe300b481b4674dc82d345d00a16baa103b36664c9adb4aea18e7e",
     "skymp5-server/cpp/server_guest_lib/QuestVmState.cpp": "c6fd3527d4c0b867ec30a57236b871a8655e3af67add42c8e47f098243e0c0ac",
     "skymp5-server/cpp/server_guest_lib/QuestVmState.h": "5263d94bed2f1ae5021cb496720a2798e559eef45ec3daa865494b006a253993",
@@ -350,7 +350,8 @@
     "A player reply can follow one invisible link to a single eligible stage-ending response in the same quest. Both original texts are presented together. Completing the turn records any Say Once flag and runs the linked stage in the same owner transaction.",
     "BlockActivation and IsActivationBlocked use transaction-scoped state on a bound private activator, furniture, container, or NPC. These copy types already route activation to the server. Blocking suppresses the default action and preserves the original OnActivate event. Old saves default to unblocked.",
     "IsFurnitureInUse reads a bound private furniture copy's current server claim and revalidates it at commit. A live claim includes reserved use. With ignoreReserved=true, a live claim requires a seated acknowledgement the protocol cannot yet supply. Empty claims return false in either mode.",
-    "SetNoFavorAllowed stores the original teammate-order restriction on the bound private copy. Its projection sets the engine flag on each temporary replica before enabling it. Player activation and scripted activation retain their existing behavior."
+    "SetNoFavorAllowed stores the original teammate-order restriction on the bound private copy. Its projection sets the engine flag on each temporary replica before enabling it. Player activation and scripted activation retain their existing behavior.",
+    "Original player dialogue can test GetItemCount on PlayerRef in both the visible response and its invisible linked response. Counts use the campaign owner's current inventory and the conditions run again on completion."
   ],
   "conditionNames": {
     "0": "GetWantBlocking",

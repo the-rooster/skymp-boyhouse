@@ -2547,8 +2547,12 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
         throw std::runtime_error("Malformed dialogue condition");
       std::memcpy(&c, data, size);
       const auto params = c.GetDefaultData();
-      if ((c.operatorFlag & 0x1f) ||
-          c.runOnType != espm::CTDA::RunOnTypeFlags::Subject || c.reference ||
+      const bool playerItemCount = c.functionIndex == 47 &&
+        c.runOnType == espm::CTDA::RunOnTypeFlags::Reference &&
+        info.ToGlobalId(c.reference) == 0x14;
+      const bool subject = c.runOnType == espm::CTDA::RunOnTypeFlags::Subject &&
+        !c.reference;
+      if ((c.operatorFlag & 0x1f) || (!subject && !playerItemCount) ||
           params.secondParameter || !params.firstParameter)
         throw std::runtime_error("Unsupported player response condition");
       const auto target = info.ToGlobalId(params.firstParameter);
@@ -2561,7 +2565,7 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
       } else {
         if (c.functionIndex == 58 && target == result.quest)
           matchedStage = true;
-        else if (c.functionIndex != 74)
+        else if (c.functionIndex != 74 && !playerItemCount)
           throw std::runtime_error("Unsupported player response predicate");
         predicates.push_back(CampaignCondition::Compile(
           c, [&](uint32_t raw) { return info.ToGlobalId(raw); }));

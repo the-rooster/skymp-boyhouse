@@ -17,6 +17,7 @@ node misc/boyhouse/story-selection-smoke.cjs
 node misc/boyhouse/story-dialogue-start-smoke.cjs
 node misc/boyhouse/quest-reward-smoke.cjs
 node misc/boyhouse/player-dialogue-smoke.cjs
+node misc/boyhouse/player-dialogue-smoke.cjs --item-count
 node misc/boyhouse/protocol-smoke.cjs
 node misc/boyhouse/protocol-smoke.cjs --projection
 node misc/boyhouse/protocol-smoke.cjs --projection --automatic-doors

@@ -39,8 +39,14 @@ const owner = 0xff009601,
   visitor = owner + 1,
   outsider = owner + 2;
 
-async function run(mode, dir, index) {
-  const r = routes[index];
+const itemCountRoutes = [
+  { key: 'e3308:Skyrim.esm', speaker: 0x19e11, cell: 90604, pos: [1026, -138, 46],
+    info: 0xe3e6c, continuation: { topic: 0xe3dfd, info: 0xe3e61 }, item: 0x6ac4a, required: 20 },
+  { key: 'e3e9b:Skyrim.esm', speaker: 0x19e15, cell: 90611, pos: [-268, -202, 64],
+    info: 0x6b998, continuation: { topic: 0xe3df2, info: 0xe3e6e }, item: 0x6b9ad, required: 1 },
+];
+
+function createServer(dir, r) {
   const { ScampServer } = require(path.resolve(__dirname, '../../build/dist/server/scam_native.node'));
   const data = process.env.BOYHOUSE_GAME_DATA_IN_CONTAINER || '/game-data';
   const svr = new ScampServer(
@@ -61,6 +67,60 @@ async function run(mode, dir, index) {
   );
   svr._setSelf(svr);
   svr.attachSaveStorage();
+  return svr;
+}
+
+function checkItemCount(dir, r) {
+  const svr = createServer(dir, r);
+  for (const [i, id] of [owner, visitor].entries()) {
+    svr.createActor(id, r.pos, 0, r.cell, 7000 + i, true);
+    svr.set(id, 'worldInstance', 'campaign:' + owner + ':fixture');
+  }
+  svr.set(owner, 'campaignReferences', { references: [r.speaker], encounterLevel: 1 });
+  const speaker = svr.get(owner, 'campaignReferences').references.find(ref => ref.original === r.speaker).copy;
+  const quest = svr.getIdFromDesc(r.key);
+  // This fixture supplies the pre-turn-in stage. The choices, capture and
+  // receipt still consult both original INFO records and the real inventories.
+  svr.set(owner, enabled, [r.key]);
+  if (!svr.get(owner, journal)?.quests?.[r.key]?.running)
+    svr.set(owner, 'questCommand', { quest, op: 'start' });
+  svr.set(owner, 'questCommand', { quest, op: 'setStage', index: 30 });
+  assert.equal(svr.get(owner, journal).quests[r.key].stage, 30);
+  const setCount = (id, count) => {
+    const inventory = svr.get(id, 'inventory');
+    const entries = inventory.entries.filter(entry => entry.baseId !== r.item);
+    if (count) entries.push({ baseId: r.item, count });
+    svr.set(id, 'inventory', { entries });
+  };
+  const offered = () => svr.playerDialogueChoices(visitor, speaker, []).some(choice =>
+    choice.info === r.info && choice.linkedReply);
+  const capture = () => svr.capturePlayerDialogue(visitor, speaker, [r.info]);
+  const snapshot = id => ({ inventory: svr.get(id, 'inventory'), journal: svr.get(id, journal) });
+  setCount(owner, r.required - 1);
+  setCount(visitor, r.required + 1);
+  assert.equal(offered(), false);
+  assert.throws(capture, /ineligible/);
+  setCount(owner, r.required);
+  setCount(visitor, 0);
+  assert.equal(offered(), true);
+  const stale = capture();
+  assert.deepEqual(stale.continuation, r.continuation);
+  setCount(owner, r.required - 1);
+  const before = [owner, visitor].map(snapshot);
+  assert.equal(offered(), false);
+  assert.throws(() => stale.finish(), /ineligible|changed/);
+  assert.deepEqual([owner, visitor].map(snapshot), before);
+  setCount(owner, r.required + 1);
+  assert.equal(offered(), true);
+  assert.deepEqual(capture().continuation, r.continuation);
+  assert.throws(() => stale.finish(), /consumed/);
+  assert.equal(svr.get(owner, journal).quests[r.key].stage, 30);
+}
+
+async function run(mode, dir, index) {
+  if (mode === 'farm') return checkItemCount(dir, itemCountRoutes[index]);
+  const r = routes[index];
+  const svr = createServer(dir, r);
   const ledger = (id) => svr.get(id, journal);
   function checkMineManager(id) {
     if (!r.manager) return;
@@ -232,7 +292,22 @@ const sharedRoute = {
   pos: [1588, 132, 240], infos: [0x10f592], topic: 0xd7931, provider: 0x730f4,
 };
 module.exports = { routes, sharedRoute };
-if (require.main === module && process.argv[2]) {
+if (require.main === module && process.argv[2] === '--item-count') {
+  for (const [i, r] of itemCountRoutes.entries()) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'farm-turn-in-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'data', 'scripts'), { recursive: true });
+      const child = spawnSync(process.execPath, [__filename, 'farm', dir, String(i)], {
+        encoding: 'utf8', timeout: 90000,
+      });
+      assert.equal(child.status, 0, r.key + '\n' + (child.error ?? '') + child.stdout + child.stderr);
+      console.log(JSON.stringify({ quest: r.key, preparedStage: 30, threshold: r.required,
+        ownerInventoryChecked: true, staleTurnRejected: true, linkedRewardInfo: r.continuation.info }));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+} else if (require.main === module && process.argv[2]) {
   run(process.argv[2], process.argv[3], Number(process.argv[4])).then(
     () => process.exit(0),
     (e) => {
