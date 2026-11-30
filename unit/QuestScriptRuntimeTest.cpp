@@ -4161,6 +4161,8 @@ TEST_CASE("Actor dialogue resolves an exterior occurrence from all three live po
   auto addOwner = [&](uint32_t id, int profile = -1) -> MpActor& {
     server.CreateActor(id, westPos, 0, tamriel, profile);
     auto& owner = world.GetFormAt<MpActor>(id);
+    if (profile >= 0)
+      QuestJournal::InitializeNewStory(owner, 0);
     owner.SetWorldInstance("campaign:" + std::to_string(id) + ":startup");
     return owner;
   };
