@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {execFileSync} = require("node:child_process");
-const {DatabaseSync} = require("node:sqlite");
+const {readSavedForms} = require("./inspect-saved-forms.cjs");
 const {setTimeout: delay} = require("node:timers/promises");
 
 const journal = "private.boyhouse.questJournal";
@@ -51,17 +51,15 @@ async function run(mode, dir) {
     }
   }
   profiles[actor] = born;
-  const db = new DatabaseSync(sqlite, {readOnly:true});
-  try {
-    const deadline = Date.now() + 15000;
-    for (;;) {
-      server.tick();
-      const row = db.prepare("SELECT body FROM change_forms WHERE form_desc = ?").get((actor & 0xffffff).toString(16));
-      if (row && JSON.stringify(JSON.parse(row.body).dynamicFields[journal]) === JSON.stringify(born)) break;
-      if (Date.now() >= deadline) throw Error("Fresh profile's quest population did not reach SQLite");
-      await delay(20);
-    }
-  } finally { db.close(); }
+  const key = server.getDescFromId(actor);
+  const deadline = Date.now() + 15000;
+  for (;;) {
+    server.tick();
+    const row = readSavedForms(sqlite, [key]).get(key);
+    if (row && JSON.stringify(row.dynamicFields[journal]) === JSON.stringify(born)) break;
+    if (Date.now() >= deadline) throw Error("Fresh profile's quest population did not reach SQLite");
+    await delay(20);
+  }
   fs.writeFileSync(file(dir, "saved"), JSON.stringify(profiles));
 }
 

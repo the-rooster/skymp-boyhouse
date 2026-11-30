@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {spawnSync} = require("node:child_process");
-const {DatabaseSync} = require("node:sqlite");
+const {readSavedForms} = require("./inspect-saved-forms.cjs");
 const {setTimeout: delay} = require("node:timers/promises");
 
 const masters = ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"];
@@ -95,12 +95,12 @@ async function exercise(mode, dir) {
     assert.equal(login(+id), +id);
     assert.deepEqual(state(+id), expected, "existing profile replayed birth with a different configuration");
   }
-  if (mode === "phase") {
+  const roleReceipt = path.join(dir, "riften-roles.json");
+  const expectedPhases = new Map();
+  if (mode === "phase" || mode === "restore-phase") {
     const {PartyInstances} = require("../../skymp5-server/ts/campaign/partyInstances.js");
     const sibbi = originals[riften][0], cell = 0xa8b23;
     const area = {id:"riftenjail", worldOrCell:cell, center:[426,657,256], radius:16, encounterLevel:1};
-    for (const id of [first, second, legacy])
-      server.set(id, "locationalData", {cellOrWorldDesc:server.getDescFromId(cell),pos:area.center,rot:[0,0,0]});
     const party = new PartyInstances({
       exists:id => server.get(id,"type") === "MpActor",
       getInstance:id => server.get(id,"worldInstance"),
@@ -111,11 +111,31 @@ async function exercise(mode, dir) {
         instanceArea:room.id, encounterLevel:room.encounterLevel, area:{worldOrCell:room.worldOrCell,center:room.center,radius:room.radius}}),
       disable:id => server.setEnabled(id,false),
     }, [area]);
+    const manifest = id => server.get(id, "campaignReferences").references;
+    if (mode === "restore-phase") {
+      const expected = JSON.parse(fs.readFileSync(roleReceipt, "utf8"));
+      for (const id of [first, second]) {
+        party.recover(id);
+        assert.deepEqual(party.snapshot(id).visit, {owner:id, area:area.id});
+        const role = manifest(id).find(r => r.original === sibbi);
+        assert.equal(role.copy, expected[id], "Restart replaced the owner's private Sibbi");
+        assert.equal(server.getActorCellOrWorld(role.copy), cell);
+        assert.equal(server.get(role.copy, "worldInstance"), party.key(id, area.id));
+      }
+      party.recover(legacy);
+      assert.equal(party.snapshot(legacy).visit, null);
+      assert.equal(server.get(legacy, "questJournal").quests[riften], undefined);
+      assert.deepEqual(state(first).quests[riften].stages, [10,20]);
+      assert.equal(state(first).quests[riften].objectives["10"].displayed, true);
+      assert.deepEqual(state(second).quests[riften].stages, [10]);
+      return;
+    }
+    for (const id of [first, second, legacy])
+      server.set(id, "locationalData", {cellOrWorldDesc:server.getDescFromId(cell),pos:area.center,rot:[0,0,0]});
     party.enter(first,first,area.id);
     assert.throws(() => party.enter(legacy,first,area.id));
     party.enter(second,second,area.id);
     party.invite(first,legacy); party.accept(legacy,first); party.enter(legacy,first,area.id);
-    const manifest = id => server.get(id, "campaignReferences").references;
     const own = manifest(first).find(r => r.original === sibbi);
     const other = manifest(second).find(r => r.original === sibbi);
     assert.ok(own.copy !== other.copy && own.copy !== sibbi);
@@ -138,9 +158,12 @@ async function exercise(mode, dir) {
     server.set(legacy, "locationalData", {cellOrWorldDesc:server.getDescFromId(cell),pos:[460,657,256],rot:[0,0,0]});
     party.exit(legacy);
     assert.equal(server.get(legacy,"questJournal").quests[riften],undefined);
-    return;
+    snapshots[first] = state(first);
+    for (const id of [first, second, legacy, own.copy, other.copy])
+      expectedPhases.set(server.getDescFromId(id), server.get(id, "worldInstance"));
+    fs.writeFileSync(roleReceipt, JSON.stringify({[first]:own.copy, [second]:other.copy}));
   }
-  const fresh = mode === "legacy" ? [legacy] : mode === "birth" ? [first, second] : mode === "partial" ? [partial,partialRetry] : [later];
+  const fresh = {legacy:[legacy], birth:[first, second], reconnect:[later], partial:[partial,partialRetry], phase:[]}[mode];
   const keys = mode === "legacy" ? [] : mode === "birth" ? [tutorial,seeker,ship,riften,shors,dremora] : mode === "partial" ? [ship,temple] : [temple];
   for (const id of fresh) {
     assert.equal(login(id), id);
@@ -178,21 +201,20 @@ async function exercise(mode, dir) {
       assert.deepEqual(Object.keys(state(id).vm.scripts), [ship + "/" + roots[ship]],
         "a rejected PEX entered the birth journal or contaminated the next owner");
   }
-  const db = new DatabaseSync(databaseName, {readOnly:true});
-  try {
-    const deadline = Date.now() + 15000;
-    for (;;) {
-      server.tick();
-      const stored = new Map(db.prepare("SELECT form_desc,body FROM change_forms").all()
-        .map(row => [row.form_desc, JSON.parse(row.body)]));
-      if (Object.entries(snapshots).every(([id, expected]) => {
-        const actual = stored.get((Number(id) & 0xffffff).toString(16));
-        return actual && JSON.stringify(actual.dynamicFields[journal]) === JSON.stringify(expected);
-      })) break;
-      if (Date.now() >= deadline) throw Error("New character journals did not become durable");
-      await delay(20);
-    }
-  } finally { db.close(); }
+  const profiles = Object.entries(snapshots).map(([id, expected]) => [server.getDescFromId(Number(id)), expected]);
+  const formKeys = new Set([...profiles.map(([key]) => key), ...expectedPhases.keys()]);
+  const deadline = Date.now() + 15000;
+  for (;;) {
+    server.tick();
+    const stored = readSavedForms(databaseName, formKeys);
+    const phasesDurable = [...expectedPhases].every(([id, phase]) => stored.get(id)?.worldInstance === phase);
+    if (phasesDurable && profiles.every(([key, expected]) => {
+      const actual = stored.get(key);
+      return actual && JSON.stringify(actual.dynamicFields[journal]) === JSON.stringify(expected);
+    })) break;
+    if (Date.now() >= deadline) throw Error("New character journals did not become durable");
+    await delay(20);
+  }
   fs.writeFileSync(previous, JSON.stringify(snapshots));
 }
 
@@ -201,10 +223,10 @@ if (process.argv[2]) {
 } else {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "new-game-quests-"));
   fs.mkdirSync(path.join(dir, "data", "scripts"), {recursive:true});
-  for (const mode of ["legacy","birth","reconnect","partial","phase"]) {
+  for (const mode of ["legacy","birth","reconnect","partial","phase","restore-phase"]) {
     const child = spawnSync(process.execPath, [__filename, mode, dir], {encoding:"utf8", timeout:90000});
-    assert.equal(child.status, 0, `New-game ${mode} failed in ${dir}: ${child.error ?? ""}\n${child.stdout}\n${child.stderr}`);
+    assert.equal(child.status, 0, `New-game ${mode} failed in ${dir}: signal=${child.signal ?? "none"} ${child.error ?? ""}\n${child.stdout}\n${child.stderr}`);
   }
   fs.rmSync(dir, {recursive:true, force:true});
-  console.log(JSON.stringify({profiles:6, sqliteRestarts:4, objectiveBearingStarts:4, fixedAliasQuests:2, privatePartyPhase:true, restoredFragment:100, failedBindingRollback:true}));
+  console.log(JSON.stringify({profiles:6, sqliteRestarts:5, restoredPrivateRoles:2, objectiveBearingStarts:4, fixedAliasQuests:2, privatePartyPhase:true, restoredFragment:100, failedBindingRollback:true}));
 }
