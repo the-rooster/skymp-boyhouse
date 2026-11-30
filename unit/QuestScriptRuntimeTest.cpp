@@ -1,8 +1,11 @@
 #include "QuestScriptRuntime.h"
+#include "ActivateMessage.h"
+#include "CampaignFrameMessage.h"
 #include "CampaignReferenceBinding.h"
 #include "CampaignReferenceFactory.h"
 #include "CampaignReferenceScripts.h"
 #include "CampaignVisibilityBarrier.h"
+#include "MessageSerializerFactory.h"
 #include "QuestJournal.h"
 #include "QuestVmState.h"
 #include "TestUtils.hpp"
@@ -19,6 +22,7 @@
 #include "script_storages/BsaArchiveScriptStorage.h"
 #include <fstream>
 #include <limits>
+#include <slikenet/BitStream.h>
 #include <spdlog/sinks/callback_sink.h>
 #include <spdlog/sinks/ostream_sink.h>
 #include <sstream>
@@ -4734,6 +4738,157 @@ TEST_CASE("An authenticated High Gate scroll pickup runs the original stage "
   REQUIRE_FALSE(copy.IsHarvested());
   REQUIRE(owner.GetInventory() == inventory);
   REQUIRE(QuestJournal::Get(owner, quest).at("stages").empty());
+  if (GENERATE(false,
+               true)) { // Exercise both the solo and visited campaign paths.
+    const std::string mode =
+      GENERATE("accept", "revoked", "old epoch", "unbound", "already visited",
+               "out of reach", "ordinary item");
+    CAPTURE(mode);
+    other.SetWorldInstance(owner.GetWorldInstance());
+    other.SetPos(copy.GetPos());
+    owner.SetPos(copy.GetPos() + NiPoint3{ 600, 0, 0 });
+    REQUIRE(copy.GetListeners().count(&other));
+    for (Networking::UserId user : { 0, 1 }) {
+      server.serverState.userInfo[user]->gameplayBlocked = true;
+      server.BeginPacketEpoch(user);
+      server.serverState.userInfo[user]->gameplayBlocked = false;
+    }
+    const auto guestEpoch = server.GetPacketEpoch(1);
+    // Restore a running quest fixture with the exact saved alias derived from
+    // the winning host QUST. No simulated quest birth or stage-90 input.
+    if (mode != "unbound") {
+      const auto winning = browser.LookupById(quest);
+      const auto aliases =
+        espm::QuestAliasData::Read(winning.rec, world.GetEspmCache());
+      const auto* scroll = aliases.Find(8);
+      REQUIRE(scroll);
+      REQUIRE(scroll->flags == 4);
+      REQUIRE(scroll->Unsigned("ALFR"));
+      const auto placed = winning.ToGlobalId(*scroll->Unsigned("ALFR"));
+      REQUIRE(placed == original);
+      QuestJournal::Atomic(owner, [&] {
+        QuestVmState vm(QuestJournal::ScriptState(owner), {}, {});
+        vm.SetAliasBinding(
+          FormDesc::FromFormId(quest, world.espmFiles).ToString() + "/alias:8",
+          FormDesc::FromFormId(placed, world.espmFiles).ToString());
+        QuestJournal::SetScriptState(owner, vm.Save());
+      });
+    }
+    constexpr uint32_t linenPile = 0x63e01; // Same ruin, ordinary MISC loot.
+    if (mode == "ordinary item") {
+      CampaignReferenceFactory::Ensure(owner, { linenPile }, 1);
+      other.ForceSubscriptionsUpdate();
+      REQUIRE(QuestJournal::ReferenceInitialized(owner, linenPile));
+    }
+    auto& target = mode == "ordinary item"
+      ? CampaignReferenceBinding::Resolve(owner, linenPile)
+      : copy;
+    if (mode == "already visited")
+      QuestJournal::Apply(
+        owner, { { "quest", quest }, { "op", "setStage" }, { "index", 90 } });
+    if (mode == "out of reach")
+      other.SetPos(owner.GetPos());
+    const auto guestJournal =
+      other.GetDynamicFields().GetValueDump(QuestJournal::kProperty);
+    const auto hostJournal = QuestJournal::Snapshot(owner);
+    const auto guestInventory = other.GetInventory();
+    bool visiting = true;
+    bool published = false;
+    auto bridge = std::make_shared<CampaignVisibilityBarrier>(
+      server,
+      [&](uint32_t, const auto& users) {
+        for (auto user : users)
+          server.BeginPacketEpoch(user);
+        if (mode == "revoked")
+          visiting = false;
+        return true;
+      },
+      [&](uint32_t, const auto&, bool synchronized) {
+        published = synchronized;
+        return true;
+      },
+      [](Networking::UserId) {});
+    world.SetCampaignVisibilityCallbacks(
+      [bridge](auto& host) { bridge->BeforeCommit(host); },
+      [bridge](auto& host, bool ok) { bridge->AfterCommit(host, ok); },
+      [&](auto& visitor, auto& host) {
+        REQUIRE(&visitor == &other);
+        REQUIRE(&host == &owner);
+        return bridge->CaptureGuestPickup(
+          visitor, host, [&]() -> WorldState::GuestPickupCheck {
+            if (mode == "old epoch") {
+              server.serverState.userInfo[1]->gameplayBlocked = true;
+              server.BeginPacketEpoch(1);
+              server.serverState.userInfo[1]->gameplayBlocked = false;
+            }
+            return [&] { return visiting; };
+          });
+      });
+    auto sendGuest = [&](const std::string& epoch) {
+      ActivateMessage message;
+      message.data.caster = 0x14;
+      message.data.target = target.GetFormId();
+      auto serializer = MessageSerializerFactory::CreateMessageSerializer();
+      SLNet::BitStream inner, outer;
+      serializer->Serialize(message, inner);
+      CampaignFrameMessage frame;
+      frame.epoch = epoch;
+      frame.payload.assign(inner.GetData(),
+                           inner.GetData() + inner.GetNumberOfBytesUsed());
+      serializer->Serialize(frame, outer);
+      PartOne::HandlePacket(&server, 1, Networking::PacketType::Message,
+                            outer.GetData(), outer.GetNumberOfBytesUsed());
+    };
+    if (mode == "accept") {
+      world.Tick();
+      storage->batches.clear();
+      sendGuest(guestEpoch);
+      REQUIRE(published);
+      auto progress = QuestJournal::Get(owner, quest);
+      CHECK(progress["stages"] == nlohmann::json::array({ 90 }));
+      CHECK(progress["objectives"]["20"]["completed"] == true);
+      CHECK(progress["objectives"]["90"]["displayed"] == true);
+      CHECK(copy.IsHarvested());
+      CHECK(copy.IsDisabled());
+      world.Tick();
+      REQUIRE(storage->batches.size() == 1);
+      const auto& saved = storage->batches.front();
+      REQUIRE(saved.at(copy.GetIdx())->isHarvested);
+      REQUIRE(saved.at(owner.GetIdx())->inv.GetItemCount(scrollBase) ==
+              inventory.GetItemCount(scrollBase) + 1);
+      REQUIRE(saved.at(owner.GetIdx())
+                ->dynamicFields.GetValueDump(QuestJournal::kProperty) ==
+              owner.GetDynamicFields().GetValueDump(QuestJournal::kProperty));
+      const auto after = QuestJournal::Snapshot(owner);
+      sendGuest(guestEpoch);
+      server.serverState.userInfo[1]->gameplayBlocked = false;
+      sendGuest(server.GetPacketEpoch(1));
+      CHECK(QuestJournal::Snapshot(owner) == after);
+      CHECK(owner.GetInventory().GetItemCount(scrollBase) ==
+            inventory.GetItemCount(scrollBase) + 1);
+    } else {
+      const std::map<std::string, std::string> errors{
+        { "revoked", "Party pickup authority" },
+        { "old epoch", "current party visit" },
+        { "unbound", "No running bound quest object" },
+        { "already visited", "did not advance" },
+        { "out of reach", "reach" },
+        { "ordinary item", "No running bound quest object" }
+      };
+      REQUIRE_THROWS_WITH(sendGuest(guestEpoch),
+                          Catch::Matchers::ContainsSubstring(errors.at(mode)));
+      CHECK_FALSE(target.IsHarvested());
+      CHECK_FALSE(published);
+      CHECK_FALSE(copy.IsHarvested());
+      CHECK_FALSE(copy.IsDisabled());
+      CHECK(QuestJournal::Snapshot(owner) == hostJournal);
+      CHECK(owner.GetInventory() == inventory);
+    }
+    CHECK(other.GetDynamicFields().GetValueDump(QuestJournal::kProperty) ==
+          guestJournal);
+    CHECK(other.GetInventory() == guestInventory);
+    return;
+  }
   int prepared = 0, committed = 0;
   world.SetCampaignVisibilityCallbacks(
     [&](MpActor& participant) {

@@ -132,7 +132,8 @@ export interface ScampServer {
   detachCampaignActor(userId: number): boolean;
   setCampaignVisibilityCallbacks(
     before: ((owner: number, users: number[]) => boolean) | null,
-    after: ((owner: number, users: number[], synchronized: boolean) => boolean) | null
+    after: ((owner: number, users: number[], synchronized: boolean) => boolean) | null,
+    captureGuestPickup?: (guest: number, owner: number) => (() => boolean) | undefined
   ): void;
 
   executeJavaScriptOnChakra(src: string): void;

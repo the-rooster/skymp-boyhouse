@@ -863,11 +863,14 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
       (msg.data.caster != 0x14 || !targetPtr->GetListeners().count(ac)))
     return; // A network request represents the subscribing player's own
             // action.
-  targetPtr->Activate(
-    msg.data.caster == 0x14 ? *ac
-                            : partOne.worldState.GetFormAt<MpObjectReference>(
-                                static_cast<uint32_t>(msg.data.caster)),
-    kDefaultProcessingOnlyFalse, msg.data.isSecondActivation);
+  if (msg.data.caster == 0x14) {
+    targetPtr->ActivateFromAssignedPlayer(*ac, msg.data.isSecondActivation);
+  } else {
+    auto& source = partOne.worldState.GetFormAt<MpObjectReference>(
+      static_cast<uint32_t>(msg.data.caster));
+    targetPtr->Activate(source, kDefaultProcessingOnlyFalse,
+                        msg.data.isSecondActivation);
+  }
   if (hosterId) {
     auto actor =
       std::dynamic_pointer_cast<MpActor>(partOne.worldState.LookupFormById(

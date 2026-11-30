@@ -83,6 +83,65 @@ bool CampaignVisibilityBarrier::HoldsGate(
   return false;
 }
 
+std::function<bool()> CampaignVisibilityBarrier::CaptureGuestPickup(
+  MpActor& guest, MpActor& owner,
+  const std::function<VisitCheck()>& captureVisit)
+{
+  if (!captureVisit || context || &guest == &owner)
+    return {};
+  auto& state = server.serverState;
+  Context::Participant pins[2];
+  size_t index = 0;
+  for (auto* actor : { &guest, &owner }) {
+    const auto user = state.UserByActor(actor);
+    if (!state.IsConnected(user) || state.ActorByUser(user) != actor)
+      return {};
+    const auto& info = *state.userInfo[user];
+    if (info.gameplayBlocked || !IsPacketEpoch(info.packetEpoch))
+      return {};
+    pins[index++] = { user,
+                      info.connectionIdentity,
+                      server.worldState.LookupFormByIdNoLoad(
+                        actor->GetFormId()),
+                      actor->GetWorldInstanceEpoch(),
+                      info.packetEpoch,
+                      {} };
+  }
+  auto stillVisiting = captureVisit();
+  if (!stillVisiting)
+    return {};
+  return [this, pins, stillVisiting = std::move(stillVisiting)] {
+    if (!stillVisiting())
+      return false;
+    auto& state = server.serverState;
+    for (const auto& pin : pins) {
+      if (!state.IsConnected(pin.user) || !pin.actor ||
+          state.ActorByUser(pin.user) != pin.actor->AsActor() ||
+          state.userInfo[pin.user]->connectionIdentity != pin.connection ||
+          pin.actor->AsActor()->GetWorldInstanceEpoch() != pin.instanceEpoch)
+        return false;
+      const auto& info = *state.userInfo[pin.user];
+      if (!context) {
+        if (info.gameplayBlocked || info.packetEpoch != pin.oldEpoch)
+          return false;
+      } else {
+        // Only this exact barrier's expected epoch transition is authorized.
+        if (!context->prepared || context->owner != pins[1].actor ||
+            !info.gameplayBlocked ||
+            std::none_of(context->participants.begin(),
+                         context->participants.end(), [&](const auto& p) {
+                           return p.user == pin.user &&
+                             p.connection == pin.connection &&
+                             p.oldEpoch == pin.oldEpoch &&
+                             p.preparedEpoch == info.packetEpoch;
+                         }))
+          return false;
+      }
+    }
+    return true;
+  };
+}
+
 void CampaignVisibilityBarrier::BeforeCommit(MpActor& owner)
 {
   if (context) {

@@ -993,13 +993,14 @@ Napi::Value ScampServer::SetCampaignVisibilityCallbacks(
   const Napi::CallbackInfo& info)
 {
   try {
-    if (info.Length() != 2)
+    if (info.Length() < 2 || info.Length() > 3 ||
+        (info.Length() == 3 && !info[2].IsFunction()))
       throw std::invalid_argument(
-        "Expected two campaign visibility callbacks");
+        "Expected paired visibility callbacks and an optional party verifier");
     if (campaignVisibilityBarrier && campaignVisibilityBarrier->IsActive())
       throw std::runtime_error(
         "Cannot replace an active campaign visibility barrier");
-    if (info[0].IsNull() && info[1].IsNull()) {
+    if (info.Length() == 2 && info[0].IsNull() && info[1].IsNull()) {
       partOne->worldState.SetCampaignVisibilityCallbacks({}, {});
       campaignVisibilityBarrier.reset();
       return info.Env().Undefined();
@@ -1022,11 +1023,34 @@ Napi::Value ScampServer::SetCampaignVisibilityCallbacks(
       [transport = server](Networking::UserId user) {
         transport->CloseConnection(user);
       });
+    WorldState::GuestPickupCapture capture;
+    if (info.Length() == 3) {
+      auto party = std::make_shared<Napi::FunctionReference>(
+        Napi::Persistent(info[2].As<Napi::Function>()));
+      capture = [party, bridge](MpActor& guest, MpActor& owner) {
+        return bridge->CaptureGuestPickup(
+          guest, owner, [&]() -> WorldState::GuestPickupCheck {
+            const auto env = party->Env();
+            auto visit =
+              party->Call({ Napi::Number::New(env, guest.GetFormId()),
+                            Napi::Number::New(env, owner.GetFormId()) });
+            if (!visit.IsFunction())
+              return {};
+            auto check = std::make_shared<Napi::FunctionReference>(
+              Napi::Persistent(visit.As<Napi::Function>()));
+            return [check] {
+              auto result = check->Call({});
+              return result.IsBoolean() && result.As<Napi::Boolean>().Value();
+            };
+          });
+      };
+    }
     partOne->worldState.SetCampaignVisibilityCallbacks(
       [bridge](MpActor& owner) { bridge->BeforeCommit(owner); },
       [bridge](MpActor& owner, bool synchronized) {
         bridge->AfterCommit(owner, synchronized);
-      });
+      },
+      std::move(capture));
     campaignVisibilityBarrier = std::move(bridge);
   } catch (const std::exception& error) {
     throw Napi::Error::New(info.Env(), error.what());

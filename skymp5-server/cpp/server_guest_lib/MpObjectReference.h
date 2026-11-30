@@ -128,6 +128,7 @@ public:
   virtual void Activate(MpObjectReference& activationSource,
                         bool defaultProcessingOnly = false,
                         bool isSecondActivation = false);
+  void ActivateFromAssignedPlayer(MpActor& player, bool isSecondActivation);
   virtual void Disable();
   // Campaign publication changes data atomically, then reconciles spatial
   // subscriptions. Occupancy needs a wider transaction and is refused first.
@@ -242,6 +243,9 @@ protected:
                                    bool reliable) const;
 
 private:
+  void ActivateImpl(MpObjectReference& source, bool defaultOnly, bool second,
+                    bool assignedPlayerPacket);
+
   void CommitVisitorPhase(
     MpChangeForm& prepared,
     const std::shared_ptr<const SaveReceipt>& receipt) noexcept;

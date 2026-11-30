@@ -135,7 +135,8 @@ public:
   // Commit rejects changes to the observed native identity, phase or state.
   static const MpChangeFormREFR& ReadReference(MpActor& actor,
                                                MpObjectReference& target);
-  static uint32_t CollectMiscItem(MpActor& actor, MpObjectReference& target);
+  static uint32_t CollectMiscItem(MpActor& actor, MpObjectReference& target,
+                                  const std::function<bool()>& guestPickup);
   static void SetReferenceDisabled(MpActor& actor, MpObjectReference& target,
                                    bool disabled);
   // Effective saved actor factions; absent snapshots are derived from
