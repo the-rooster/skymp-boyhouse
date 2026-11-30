@@ -14,6 +14,8 @@
 #include "libespm/QuestStartSceneIndex.h"
 #include "libespm/StoryEventRouteIndex.h"
 #include "papyrus-vm/Reader.h"
+#include "papyrus-vm/Utils.h"
+#include "papyrus-vm/VirtualMachine.h"
 #include "save_storages/ISaveStorage.h"
 #include "script_classes/PapyrusDebug.h"
 #include "script_objects/CampaignAliasObject.h"
@@ -2878,6 +2880,112 @@ void ReferenceLoadFixture(Fixture& f)
     state.functions.push_back({ name, handler });
   }
 }
+}
+
+TEST_CASE("Only a rendering-only loaded-model guard is projected",
+          "[Quest][ReferenceLifecycle][CampaignModelMotion]")
+{
+  Fixture f;
+  auto& world = f.server.worldState;
+  world.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+    (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa")
+      .string()
+      .c_str()));
+  VirtualMachine vm(QuestScriptRuntime::LoadScripts(world));
+  const auto script = vm.GetPexByName("defaultDisableHavokOnLoad").fn();
+  const auto& object = script->objectTable.at(0);
+  // Keep the original string table alive while testing a modified winning
+  // ObjectReference definition in a second VM.
+  const auto parent = vm.GetPexByName("ObjectReference").fn();
+  auto changed = std::make_shared<PexScript>();
+  changed->objectTable = parent->objectTable;
+  for (auto& state : changed->objectTable[0].states)
+    for (auto& named : state.functions)
+      if (!Utils::stricmp(named.name.c_str(), "Is3DLoaded"))
+        named.function.flags = 0;
+  VirtualMachine overrideVm(
+    { { "ObjectReference", [changed] { return changed; } } });
+  size_t verified = 0;
+  for (const auto& state : object.states) {
+    for (const auto& fn : state.functions) {
+      auto name = fn.name;
+      std::transform(name.begin(), name.end(), name.begin(), ::tolower);
+      if (name != "onload" && name != "oncellattach")
+        continue;
+      auto body = fn.function;
+      CampaignModelMotion::Prepare(overrideVm, object, name.c_str(), body);
+      REQUIRE(body.code.instructions[3].op == FunctionCode::kOp_CallMethod);
+      CampaignModelMotion::Prepare(vm, object, name.c_str(), body);
+      REQUIRE(body.code.instructions.size() == 9);
+      REQUIRE(body.code.instructions[3].op == FunctionCode::kOp_Jump);
+      REQUIRE(std::string(
+                static_cast<const char*>(body.code.instructions[7].args[0])) ==
+              CampaignModelMotion::kRequest);
+      body = fn.function;
+      body.code.instructions[5].args[1] = VarValue(2);
+      CampaignModelMotion::Prepare(vm, object, name.c_str(), body);
+      REQUIRE(body.code.instructions[3].op == FunctionCode::kOp_CallMethod);
+      body = fn.function;
+      body.code.instructions[7].args[5] = VarValue(false);
+      CampaignModelMotion::Prepare(vm, object, name.c_str(), body);
+      REQUIRE(body.code.instructions[3].op == FunctionCode::kOp_CallMethod);
+      body = fn.function;
+      body.code.instructions.push_back(
+        { FunctionCode::kOp_Return, { VarValue::None() } });
+      CampaignModelMotion::Prepare(vm, object, name.c_str(), body);
+      REQUIRE(body.code.instructions[3].op == FunctionCode::kOp_CallMethod);
+      ++verified;
+    }
+  }
+  REQUIRE(verified == 2);
+}
+
+TEST_CASE("Riften's private dishes run their original load and retain the "
+          "correct copy",
+          "[Quest][ReferenceLifecycle][CampaignModelMotion]")
+{
+  PartOne server;
+  server.AttachEspm(&GetEspmLoader());
+  auto& world = server.worldState;
+  world.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+    (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa")
+      .string()
+      .c_str()));
+  constexpr uint32_t cell = 0xa8b23, platter = 0xe830c;
+  const auto make = [&](uint32_t id, int profile) -> MpActor& {
+    server.CreateActor(id, { 426, 657, 256 }, 0, cell, profile);
+    return world.GetFormAt<MpActor>(id);
+  };
+  auto& owner = make(0xff002001, 41);
+  auto& guest = make(0xff002002, 42);
+  auto& other = make(0xff002003, 43);
+  const auto room = [](MpActor& a) {
+    return "campaign:" + std::to_string(a.GetFormId()) + ":riften";
+  };
+  owner.SetWorldInstance(room(owner));
+  other.SetWorldInstance(room(other));
+  const auto owned =
+    CampaignReferenceFactory::Ensure(owner, { platter }, 1).at(0);
+  const auto separate =
+    CampaignReferenceFactory::Ensure(other, { platter }, 1).at(0);
+  REQUIRE(owned != separate);
+  guest.SetWorldInstance(owner.GetWorldInstance());
+  const auto guestLedger =
+    guest.GetDynamicFields().GetValueDump(QuestJournal::kProperty);
+  QuestScriptRuntime::ExecuteReferenceLoad(guest, platter);
+  QuestScriptRuntime::ExecuteReferenceLoad(other, platter);
+  const auto ledger = [](MpActor& a) {
+    return nlohmann::json::parse(
+      a.GetDynamicFields().GetValueDump(QuestJournal::kProperty));
+  };
+  REQUIRE(ledger(owner).at("modelKeyframes").at("e830c:Skyrim.esm") == owned);
+  REQUIRE(ledger(other).at("modelKeyframes").at("e830c:Skyrim.esm") ==
+          separate);
+  REQUIRE(guest.GetDynamicFields().GetValueDump(QuestJournal::kProperty) ==
+          guestLedger);
+  const auto before = ledger(owner);
+  QuestScriptRuntime::ExecuteReferenceLoad(owner, platter);
+  REQUIRE(ledger(owner) == before);
 }
 
 TEST_CASE("Campaign reference initialization rewards run once across reloads",

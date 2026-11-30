@@ -1142,6 +1142,12 @@ Causal outbox release with lineage budgets, reference-load/OnInit generations,
 quest lifecycle and client integration remain required. No complete quest is
 certified playable.
 
+## Rendering-only motion on private props
+
+Across the five official masters, 977 winning placed references carry this script directly. Riften Jail has six placements within 512 units of Sibbi whose `defaultDisableHavokOnLoad` script checks its saved `BeenSimmed` flag and the renderer's `Is3DLoaded()` before requesting `SetMotionType(Motion_Keyframed, true)`. The server recognizes the complete instruction flow of this supported load handler and verifies that the winning `Motion_Keyframed` getter returns 4 without side effects. The original saved-property guard still runs in the VM. An accepted request records the original reference and canonical private copy in the owner's transaction.
+
+Each client's existing native spawn path waits for that copy's 3D, applies keyframed motion with activation allowed, and awaits the native promise. Projection readiness checks the resulting receipt for the same owned handle and generation. Rejected, replaced and retired objects cannot supply that receipt. This bounded operation uses the six-field world projection protocol already used by the fork. The VM continues to defer scripts where a renderer result affects quest state or controls other effects. The owner/visitor/outsider socket fixture uses `node misc/boyhouse/protocol-smoke.cjs --projection --player-dialogue --wide-riften` and checks all six copy mappings before the visitor speaks to Sibbi. In the linked five-master run the guest selected the three original INFOs. The visited owner reached Riften stage 20 while the visitor and outsider remained at stage 10. The socket clients reported dialogue events headlessly. Rendered Havok behavior still needs a Skyrim-client check. The original `OnCellAttach` body has the same supported layout. The multiplayer reference-load entry point currently dispatches `OnCellLoad` and `OnLoad`.
+
 ## Durable reference-load execution
 
 Trusted host code can submit a bound campaign reference with SubmitLoad. Its

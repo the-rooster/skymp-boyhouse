@@ -517,3 +517,53 @@ test('faction properties target their current actor model and never an authored 
   original.customPropsJsonDumps = message.customPropsJsonDumps;
   assert.throws(() => f.create(original), /authored reference/);
 });
+
+for (const outcome of ['complete', 'retire', 'reject']) test(
+  'native model keyframe waits for the current rendered prop and ' + outcome, async () => {
+    let loaded = false, current = true, resolveMotion, rejectMotion, receipt;
+    const calls = [], tasks = [];
+    const ref = { id: 0xff004321, handle: 17, generation: 2 };
+    const native = {
+      isDeleted: () => false, isDisabled: () => false, is3DLoaded: () => loaded,
+      getBaseObject: () => ({}), setPosition() {}, enable() {},
+      getPositionX: () => 1, getPositionY: () => 2, getPositionZ: () => 3,
+      setMotionType: (mode, allowActivate) => {
+        calls.push([mode, allowActivate]);
+        return new Promise((resolve, reject) => { resolveMotion = resolve; rejectMotion = reject; });
+      },
+    };
+    const { SpawnProcess } = load('view/spawnProcess.ts', {
+      skyrimPlatform: { Game: { getFormEx: id => id === ref.id ? native : null },
+        Actor: { from: () => null }, ObjectReference: { from: value => value },
+        MotionType: { Keyframed: 4 } },
+      '../sync/appearance': {},
+      '../extensions/objectReferenceEx': { ObjectReferenceEx: { dealWithRef() {} } },
+    });
+    const lifetime = {
+      isCurrent: identity => current && identity === ref,
+      enqueue: (identity, run, done) => tasks.push(async () => {
+        if (current && identity === ref) {
+          await run();
+          if (current) done?.();
+        }
+      }),
+    };
+    new SpawnProcess(null, [1,2,3], ref, lifetime, value => { receipt = value; });
+    for (let i = 0; i < 4; ++i) await tasks.shift()();
+    assert.deepEqual(calls, []);
+    assert.equal(receipt, undefined);
+    loaded = true;
+    const pending = tasks.shift()();
+    assert.deepEqual(calls, [[4,true]]);
+    assert.equal(receipt, undefined);
+    if (outcome === 'reject') {
+      rejectMotion(Error('native Havok operation failed'));
+      await assert.rejects(pending, /native Havok/);
+    } else {
+      current = outcome !== 'retire';
+      resolveMotion();
+      await pending;
+      while (tasks.length) await tasks.shift()();
+    }
+    assert.equal(receipt, outcome === 'complete' ? true : undefined);
+  });

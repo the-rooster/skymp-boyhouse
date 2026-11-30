@@ -18,10 +18,30 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
     await command(p, { action: 'enter', area: 'fixture' });
     await acknowledge(p);
   }
+  const personalMotion = server.get(guest.actor, journal).modelKeyframes ?? {};
   await command(host, { action: 'invite', target: guest.actor });
   await command(guest, { action: 'accept', leader: host.actor });
   await command(guest, { action: 'enter', owner: host.actor, area: 'fixture' });
   await acknowledge(guest);
+
+  const widerJail = process.env.BOYHOUSE_WIDE_RIFTEN === '1';
+  if (widerJail) {
+    const bindings = player => new Map(server.get(player.actor, 'campaignReferences').references
+      .map(row => [row.original, row]));
+    const hostBindings = bindings(host), guestBindings = bindings(guest), otherBindings = bindings(other);
+    const hostMotion = server.get(host.actor, journal).modelKeyframes;
+    const otherMotion = server.get(other.actor, journal).modelKeyframes;
+    for (const original of [0xe8326, 0xe8311, 0xe830c, 0xe834b, 0xe81cd, 0xe8180]) {
+      const key = original.toString(16) + ':Skyrim.esm';
+      const row = hostBindings.get(original);
+      assert.equal(row.kind, 'object');
+      assert.equal(row.copy, hostMotion[key]);
+      assert.equal(guestBindings.get(original).copy, row.copy);
+      assert.equal(otherBindings.get(original).copy, otherMotion[key]);
+      assert.notEqual(otherMotion[key], row.copy);
+    }
+    assert.deepEqual(server.get(guest.actor, journal).modelKeyframes ?? {}, personalMotion);
+  }
 
   const speaker = server
     .get(host.actor, 'campaignReferences')
@@ -98,6 +118,7 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
       outsiderStage: 10,
       observedTurns: 3,
       engineEvents: 'headless reports',
+      ...(widerJail ? { radius: 512, ownerScopedPropMotions: 6 } : {}),
     }) + '\n',
   );
 };

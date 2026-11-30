@@ -99,6 +99,10 @@ public:
     executedInstructions = 0;
   }
   bool IsStrictExecution() const { return strictExecution; }
+  // A strict host may lower a proven rendering-only event on the executable
+  // copy. Source metadata and continuation instruction offsets stay intact.
+  std::function<void(const Object&, const char*, FunctionInfo&)>
+    prepareEventBody;
   void CheckExecutionBudget();
   uint32_t GetExecutedInstructions() const noexcept;
   // Restore cumulative work when a host job reconstructs a fresh VM. This

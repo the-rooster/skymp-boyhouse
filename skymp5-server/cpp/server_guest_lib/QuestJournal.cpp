@@ -555,7 +555,8 @@ void Validate(const Json& ledger, bool validateHeap = true)
       if (field != "schemaVersion" && field != "revision" &&
           field != "quests" && field != "jobs" && field != "vm" &&
           field != "referenceInit" && field != "story" &&
-          field != "rewardContext" && field != "originalStarts")
+          field != "rewardContext" && field != "originalStarts" &&
+          field != "modelKeyframes")
         throw std::runtime_error("Unknown private campaign journal field");
     const auto jobs = QuestJobState::Read(ledger.at("jobs"));
     if (validateHeap) {
@@ -581,6 +582,20 @@ void Validate(const Json& ledger, bool validateHeap = true)
     }
   } else if (ledger.contains("jobs"))
     throw std::runtime_error("Quest jobs require private journal schema two");
+  if (ledger.contains("modelKeyframes")) {
+    const auto& entries = ledger.at("modelKeyframes");
+    if (!entries.is_object() || entries.size() > 10000)
+      throw std::runtime_error("Invalid campaign model keyframes");
+    for (const auto& [key, copy] : entries.items()) {
+      const auto original = FormDesc::FromString(key);
+      if (key != original.ToString() || original.file.empty() ||
+          !original.shortFormId || original.shortFormId > 0xffffff ||
+          (original.shortFormId == 0x14 && original.file == "Skyrim.esm") ||
+          !copy.is_number_unsigned() || copy.get<uint64_t>() < 0xff000000 ||
+          copy.get<uint64_t>() >= UINT32_MAX)
+        throw std::runtime_error("Invalid private motion target");
+    }
+  }
   if (ledger.contains("rewardContext"))
     ValidateRewardContext(ledger.at("rewardContext"));
   if (ledger.contains("story")) {
@@ -2239,6 +2254,33 @@ bool QuestJournal::CaptureContext::ReferenceInitialized(
   MpActor& actor, uint32_t original) const
 {
   return data->initialized.contains(ReferenceKey(actor, original));
+}
+
+void QuestJournal::RequestProjectedKeyframe(MpActor& actor, uint32_t original)
+{
+  RequireGameplayWrites();
+  if (!transaction || transaction->owner != &Owner(actor))
+    throw std::runtime_error("Model motion requires its campaign transaction");
+  const auto key = ReferenceKey(actor, original);
+  auto& target = CampaignReferenceBinding::Resolve(actor, original);
+  ReadReference(actor, target);
+  if (target.AsActor() || target.GetFormId() < 0xff000000 ||
+      target.IsDeleted())
+    throw std::runtime_error("Model motion requires a private object copy");
+  auto& ledger = transaction->ledger;
+  if (!ledger.contains("modelKeyframes"))
+    ledger["modelKeyframes"] = Json::object();
+  auto& entries = ledger.at("modelKeyframes");
+  const auto copy = target.GetFormId();
+  if (entries.contains(key) && entries.at(key) == copy)
+    return;
+  if (!entries.contains(key) && entries.size() >= 10000)
+    throw std::runtime_error("Campaign model keyframe limit exceeded");
+  const auto revision = ledger.at("revision").get<uint64_t>();
+  if (revision >= kMaxRevision)
+    throw std::overflow_error("Quest revision exhausted");
+  entries[key] = copy;
+  ledger["revision"] = revision + 1;
 }
 
 void QuestJournal::MarkReferenceInitialized(MpActor& actor, uint32_t original)

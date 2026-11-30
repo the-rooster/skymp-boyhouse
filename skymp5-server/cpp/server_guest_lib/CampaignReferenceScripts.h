@@ -5,6 +5,14 @@
 #include <functional>
 
 class WorldState;
+struct Object;
+struct FunctionInfo;
+class VirtualMachine;
+namespace CampaignModelMotion {
+constexpr auto kRequest = "::campaignKeyframeWhen3DLoaded";
+void Prepare(VirtualMachine& vm, const Object& object, const char* event,
+             FunctionInfo& function);
+}
 
 // Resolves base/reference VMAD layers without attaching live world objects or
 // firing events. Returned property FormIDs are in the combined load order.

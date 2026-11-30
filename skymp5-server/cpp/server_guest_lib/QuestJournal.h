@@ -159,6 +159,7 @@ public:
   static nlohmann::json PersonalScriptState(MpActor& actor);
   static void SetScriptState(MpActor& actor, const nlohmann::json& state);
   static bool ReferenceInitialized(MpActor& actor, uint32_t original);
+  static void RequestProjectedKeyframe(MpActor& actor, uint32_t original);
   static void MarkReferenceInitialized(MpActor& actor, uint32_t original);
 
 private:
