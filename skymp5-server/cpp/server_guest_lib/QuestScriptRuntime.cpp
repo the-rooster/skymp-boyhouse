@@ -2524,9 +2524,14 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
 
   const auto quest = lookup(result.quest, "QUST");
   bool prefix = true;
-  fields(quest, [&](auto tag, auto, auto) {
+  fields(quest, [&](auto tag, auto size, const char* data) {
     if (tag == "INDX" || tag == "QOBJ" || tag == "ANAM")
       prefix = false;
+    if (prefix && tag == "QTGL") {
+      // Quest text globals supply journal substitutions, not dialogue predicates.
+      lookup(quest.ToGlobalId(word(data, size)), "GLOB");
+      return;
+    }
     if (prefix && tag != "EDID" && tag != "VMAD" && tag != "FULL" &&
         tag != "DNAM" && tag != "FLTR" && tag != "NEXT")
       throw std::runtime_error("Unsupported quest-wide dialogue conditions");
