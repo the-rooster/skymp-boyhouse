@@ -7,6 +7,7 @@
 #include <vector>
 
 class MpActor;
+class MpObjectReference;
 class SaveReceipt;
 class NiPoint3;
 
@@ -41,8 +42,14 @@ public:
                                    uint32_t worldOrCell,
                                    const NiPoint3& center, float radius);
 
+  // Read the owner's existing saved mutations in the winning interior. A
+  // witness limits a recheck to the original found by the preceding scan.
+  static nlohmann::json ChangedInterior(MpActor& owner, uint32_t cell,
+                                        uint32_t witness = 0);
+
 private:
   friend class PartOne;
+  static bool IsSavedWitness(MpObjectReference& witness);
   // Return a cold-restored visitor to their own disabled personal row. The
   // caller holds network and scheduler authority until the exact receipt and
   // a subsequent owner projection complete. stillCurrent only reads that

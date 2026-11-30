@@ -1,3 +1,4 @@
+#include "CampaignReferenceFactory.h"
 #include "ScampServer.h"
 
 #include "Bot.h"
@@ -119,7 +120,8 @@ Napi::Object ScampServer::Init(Napi::Env env, Napi::Object exports)
       InstanceMethod("on", &ScampServer::On),
       InstanceMethod("createActor", &ScampServer::CreateActor),
       InstanceMethod("setUserActor", &ScampServer::SetUserActor),
-      InstanceMethod("getQuestJournalStamp", &ScampServer::GetQuestJournalStamp),
+      InstanceMethod("getQuestJournalStamp",
+                     &ScampServer::GetQuestJournalStamp),
       InstanceMethod("getUserActor", &ScampServer::GetUserActor),
       InstanceMethod("getUserGuid", &ScampServer::GetUserGuid),
       InstanceMethod("isConnected", &ScampServer::IsConnected),
@@ -170,6 +172,8 @@ Napi::Object ScampServer::Init(Napi::Env env, Napi::Object exports)
                      &ScampServer::CompleteCampaignResume),
       InstanceMethod("detachCampaignActor", &ScampServer::DetachCampaignActor),
       InstanceMethod("getWorldBaseline", &ScampServer::GetWorldBaseline),
+      InstanceMethod("getPersonalChangedInterior",
+                     &ScampServer::GetPersonalChangedInterior),
       InstanceMethod("hasPersonalCampaignStage",
                      &ScampServer::HasPersonalCampaignStage),
       InstanceMethod("setCampaignDoorRouter",
@@ -1035,6 +1039,24 @@ Napi::Value ScampServer::GetWorldBaseline(const Napi::CallbackInfo& info)
       info.Env(),
       partOne->GetWorldBaseline(id, info[1].As<Napi::String>().Utf8Value())
         .dump());
+  } catch (const std::exception& error) {
+    throw Napi::Error::New(info.Env(), error.what());
+  }
+}
+
+Napi::Value ScampServer::GetPersonalChangedInterior(
+  const Napi::CallbackInfo& info)
+{
+  try {
+    if (info.Length() < 2 || info.Length() > 3)
+      throw std::invalid_argument(
+        "Expected an owner, a destination frame and an optional witness");
+    auto& owner = partOne->worldState.GetFormAt<MpActor>(
+      NapiHelper::ExtractUInt32(info[0], "owner"));
+    const auto data = CampaignReferenceFactory::ChangedInterior(
+      owner, NapiHelper::ExtractUInt32(info[1], "cell"),
+      info.Length() == 3 ? NapiHelper::ExtractUInt32(info[2], "witness") : 0);
+    return NapiHelper::ParseJson(info.Env(), data.dump());
   } catch (const std::exception& error) {
     throw Napi::Error::New(info.Env(), error.what());
   }

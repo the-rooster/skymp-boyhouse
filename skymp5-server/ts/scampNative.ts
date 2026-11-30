@@ -110,7 +110,7 @@ export interface ScampServer {
   getPacketEpoch(userId: number): string;
   getWorldBaseline(userId: number, packetEpoch: string): WorldBaseline;
   resumeCampaignActor(userId: number, actorId: number, expectedPhase: string,
-    area: CampaignResumeArea): CampaignResumeState | null;
+    area: CampaignResumeArea | {existingChangesOnly:true}): CampaignResumeState | null;
   setCampaignSceneFacingCapability(probe: ((owner: number) => boolean) | null): void;
   captureCampaignActorDialogue(ownerId: number, firstNpc: number, secondNpc: number):
     () => ReturnType<ScampServer["startCampaignActorDialogue"]> | {status: "clock-initialized"};
@@ -143,6 +143,8 @@ export interface ScampServer {
   completeCampaignResume(userId: number, attempt: string, packetEpoch: string,
     proof: string, publishReady: () => void): boolean;
   detachCampaignActor(userId: number): boolean;
+  getPersonalChangedInterior(owner: number, cell: number, witness?: number):
+    {id: string; worldOrCell: number; witness: number; copy: number} | "pending" | null;
   hasPersonalCampaignStage(actor: number, quest: number, stage: number): boolean;
   setCampaignDoorRouter(route: (door: {
     actor: number; user: number; door: number; returnDoor: number; from: number; to: number; pos: number[];

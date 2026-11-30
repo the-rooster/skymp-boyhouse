@@ -13,6 +13,8 @@
 #include "QuestJournal.h"
 #include "QuestVmState.h"
 #include "WorldState.h"
+#include "libespm/CELL.h"
+#include "libespm/Convert.h"
 #include "libespm/GroupUtils.h"
 #include "libespm/LinkedReference.h"
 #include "libespm/RecordFlags.h"
@@ -557,6 +559,163 @@ Json CampaignReferenceFactory::Snapshot(MpActor& actor)
                            { "deleted", copy->IsDeleted() } });
   }
   return result;
+}
+
+nlohmann::json CampaignReferenceFactory::ChangedInterior(MpActor& owner,
+                                                         uint32_t cellId,
+                                                         uint32_t witness)
+{
+  auto* world = owner.GetParent();
+  if (!world ||
+      world->LookupFormByIdNoLoad(owner.GetFormId()).get() != &owner ||
+      !owner.IsCreatedAsPlayer() || owner.GetProfileId() < 0 ||
+      owner.IsDeleted() || world->IsRestoring() ||
+      !world->IsStorageRestoreReady() || QuestJournal::HasActiveTransaction())
+    throw std::runtime_error("Personal interior history is not settled");
+  const auto& browser = world->GetEspm().GetBrowser();
+  const auto frame = browser.LookupById(cellId);
+  if (!frame.rec || frame.rec->IsDeleted())
+    throw std::runtime_error(
+      "Interior history needs a live destination frame");
+  if (frame.rec->GetType() != "CELL" && frame.rec->GetType() != "WRLD")
+    throw std::runtime_error(
+      "Personal interior history requires a CELL or WRLD");
+  const auto* cell = espm::Convert<espm::CELL>(frame.rec);
+  if (!cell ||
+      !(cell->GetData(world->GetEspmCache()).flags & espm::CELL::Interior))
+    return nullptr;
+  const auto& fields = owner.GetDynamicFields();
+  const auto& stored = fields.GetAsJson();
+  if (!stored.contains(kAllocations)) {
+    if (witness || stored.contains(kIdentity))
+      throw std::runtime_error(
+        "Personal interior history has no allocation ledger");
+    return nullptr;
+  }
+  if (!stored.contains(kIdentity) || !stored.at(kIdentity).is_string())
+    throw std::runtime_error(
+      "Personal interior history has no campaign identity");
+  const auto identity = Identity(fields);
+  const auto& ledger = stored.at(kAllocations);
+  if (!ledger.is_object() || ledger.size() != 2 ||
+      ledger.at("schemaVersion") != 1 || !ledger.at("copies").is_object() ||
+      ledger.at("copies").size() > 100000)
+    throw std::runtime_error("Invalid personal interior allocation ledger");
+  const auto& copies = ledger.at("copies");
+  const auto ownerKey =
+    FormDesc::FromFormId(owner.GetFormId(), world->espmFiles).ToString();
+  const auto prefix = "campaign:" + std::to_string(owner.GetFormId()) + ":";
+  Json result = nullptr;
+  std::set<std::string> otherInteriors;
+  bool waitingForStorage = false;
+  const auto inspect = [&](const std::string& key, const Json& target) {
+    const auto original = FormDesc::FromString(key);
+    const auto id = original.ToFormId(world->espmFiles);
+    const auto source = browser.LookupById(id);
+    if (original.file.empty() || original.ToString() != key || !source.rec ||
+        source.rec->IsDeleted() ||
+        (source.rec->GetType() != "REFR" && source.rec->GetType() != "ACHR"))
+      throw std::runtime_error(
+        "Personal interior allocation has no winning placement");
+    const auto sourceFrame =
+      source.ToGlobalId(espm::GetWorldOrCell(browser, source.rec));
+    const auto& targetKey = target.get_ref<const std::string&>();
+    const auto desc = FormDesc::FromString(targetKey);
+    const auto copyId = desc.ToFormId(world->espmFiles);
+    const auto pin = world->LookupFormByIdNoLoad(copyId);
+    auto* copy = pin ? pin->AsObjectReference() : nullptr;
+    if (sourceFrame != cellId) {
+      if (witness)
+        throw std::runtime_error("Personal interior witness changed cell");
+      // A release is indexed by phase, not by room. Do not route a phase
+      // containing references placed in more than one original interior.
+      if (!copy || !copy->GetWorldInstance().starts_with(prefix))
+        throw std::runtime_error(
+          "Personal interior history has a missing or foreign copy");
+      const auto otherFrame = browser.LookupById(sourceFrame);
+      if (!otherFrame.rec || otherFrame.rec->IsDeleted())
+        throw std::runtime_error(
+          "Personal interior history has a missing source frame");
+      const auto* otherCell = espm::Convert<espm::CELL>(otherFrame.rec);
+      if (otherCell &&
+          (otherCell->GetData(world->GetEspmCache()).flags &
+           espm::CELL::Interior))
+        otherInteriors.insert(copy->GetWorldInstance());
+      return;
+    }
+    const auto binding = Json{
+      { "owner", ownerKey }, { "identity", identity }, { "original", key }
+    }.dump();
+    const auto& indexed = world->GetActorsByPrivateIndexedProperty(
+      world->MakePrivateIndexedPropertyMapKey(
+        CampaignReferenceBinding::kProperty, binding));
+    if (!desc.file.empty() || copyId < 0xff000000 ||
+        desc.ToString() != targetKey || !copy || indexed.size() != 1 ||
+        *indexed.begin() != copyId ||
+        copy->GetDynamicFields().GetValueDump(
+          CampaignReferenceBinding::kProperty) != binding ||
+        CampaignReferenceBinding::SavedOriginal(*world,
+                                                copy->GetChangeForm()) != id)
+      throw std::runtime_error(
+        "Personal interior copy no longer matches its owner and original");
+    // NPC state, inventory and quests have separate authority. A materialized
+    // historical reference by itself is never proof the room has changed.
+    if (source.rec->GetType() != "REFR")
+      return;
+    const bool baselineDisabled = (source.rec->GetFlags() & 0x800u) != 0;
+    if (!copy->IsDeleted() && !copy->IsHarvested() &&
+        copy->IsDisabled() == baselineDisabled)
+      return;
+    if (world->HasCampaignEnableLinks(id))
+      throw std::runtime_error(
+        "Conditional interior changes need enable-parent routing");
+    const auto base = browser.LookupById(copy->GetBaseId());
+    const auto* ref = espm::Convert<espm::REFR>(source.rec);
+    const auto placed = ref->GetData(world->GetEspmCache());
+    const bool pickup = base.rec && base.rec->GetType() == "MISC" &&
+      copy->IsHarvested() && copy->IsDisabled() && !baselineDisabled;
+    const bool visibility = base.rec &&
+      (base.rec->GetType() == "STAT" || base.rec->GetType() == "ACTI" ||
+       base.rec->GetType() == "MISC") &&
+      !copy->IsHarvested() && copy->IsDisabled() != baselineDisabled;
+    if (!base.rec || base.rec->IsDeleted() || copy->IsDeleted() ||
+        (!pickup && !visibility) || !placed.loc ||
+        copy->GetCellOrWorld().ToFormId(world->espmFiles) != cellId ||
+        copy->GetPos() != LocationalDataUtils::GetPos(placed.loc))
+      throw std::runtime_error(
+        "Unsupported or moved private interior mutation");
+    if (!IsSavedWitness(*copy))
+      waitingForStorage = true;
+    const auto& phase = copy->GetWorldInstance();
+    if (!phase.starts_with(prefix))
+      throw std::runtime_error("Interior mutation belongs to another owner");
+    const auto area = phase.substr(prefix.size());
+    if (Destination(owner, area) != phase ||
+        (!result.is_null() && result.at("id") != area))
+      throw std::runtime_error(
+        "Interior mutations disagree about their private area");
+    if (result.is_null() || id < result.at("witness").get<uint32_t>())
+      result = { { "id", area },
+                 { "worldOrCell", cellId },
+                 { "witness", id },
+                 { "copy", copyId } };
+  };
+  if (witness) {
+    const auto key =
+      FormDesc::FromFormId(witness, world->espmFiles).ToString();
+    if (!copies.contains(key))
+      throw std::runtime_error("Personal interior witness is missing");
+    inspect(key, copies.at(key));
+  } else {
+    for (const auto& [key, target] : copies.items())
+      inspect(key, target);
+    if (!result.is_null() &&
+        otherInteriors.contains(
+          Destination(owner, result.at("id").get<std::string>())))
+      throw std::runtime_error(
+        "A saved phase contains placements in two interiors");
+  }
+  return waitingForStorage ? Json("pending") : result;
 }
 
 std::vector<uint32_t> CampaignReferenceFactory::Ensure(

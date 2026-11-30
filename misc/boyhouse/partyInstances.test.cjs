@@ -463,3 +463,72 @@ test("automatic interiors use personal stage evidence and current party permissi
   assert.equal(parties.snapshot(3).visit, null);
   assert.deepEqual(aborted, ["check", "check", "activateSource"]);
 });
+
+test("different personal histories share one interior only while party permission holds", () => {
+  const { adapter, scopes, disabled } = fixture();
+  const frames = new Map([[1, 60], [2, 60], [3, 60]]);
+  const history = new Map([[1, "mine-history"], [2, "earlier-mine"]]);
+  const exits = [];
+  Object.assign(adapter, {
+    frame: actor => frames.get(actor),
+    changedInterior: (actor, cell) => cell === 100 && history.has(actor)
+      ? { id: history.get(actor), worldOrCell: cell, witness: actor + 100, copy: 0xff000000 + actor }
+      : null,
+    isInside: (actor, area) => frames.get(actor) === area.worldOrCell,
+    prepareReturnDoor: (actor, area, exit) => exits.push([actor, area.id, exit]),
+    isReady: () => true,
+    pause() {},
+  });
+  const party = new PartyInstances(adapter, []);
+  function cross(actor, action = () => {}) {
+    return party.crossDoor(actor, 60, 100, [0, 0, 0], (phase, operation) => {
+      action(operation);
+      if (operation === "cross") {
+        scopes.set(actor, phase);
+        frames.set(actor, 100);
+      }
+    }, 200);
+  }
+  assert.equal(cross(1), true);
+  assert.equal(cross(3), false);
+  party.invite(1, 2);
+  party.accept(2, 1);
+  assert.equal(cross(2), true);
+  assert.equal(scopes.get(2), "campaign:1:mine-history");
+  assert.deepEqual(exits.slice(-2), [[1, "mine-history", 200], [2, "earlier-mine", 200]]);
+  party.kick(1, 2);
+  assert.equal(scopes.get(2), "campaign:2:earlier-mine");
+  assert.equal(disabled.size, 0);
+  const readSettled = adapter.changedInterior;
+  adapter.changedInterior = (actor, cell, witness) =>
+    actor === 1 && cell === 100 ? "pending" : readSettled(actor, cell, witness);
+  party.reconcile();
+  assert.equal(scopes.get(1), "campaign:1:mine-history");
+  assert.equal(disabled.size, 0);
+  party.invite(1, 3);
+  party.accept(3, 1);
+  assert.throws(() => cross(3), /waiting for storage/);
+  assert.equal(scopes.get(3), "");
+  party.kick(1, 3);
+  adapter.changedInterior = readSettled;
+  party.invite(1, 3);
+  party.accept(3, 1);
+  assert.throws(() => cross(3, operation => {
+    if (operation === "activateSource") history.delete(1);
+  }), /authority changed during door activation/);
+  assert.equal(scopes.get(3), "");
+});
+
+test("invalid native destination evidence never prepares an automatic room", () => {
+  for (const overwrite of [{ id: undefined }, { worldOrCell: 60 }, { id: "../mine" }, { copy: 15 }, { witness: 0 }]) {
+    const { adapter, scopes, preparations } = fixture();
+    adapter.changedInterior = () => ({
+      id: "mine", worldOrCell: 100, witness: 101, copy: 0xff000020, ...overwrite,
+    });
+    const authority = new PartyInstances(adapter, []);
+    assert.throws(() => authority.crossDoor(1, 60, 100, [0, 0, 0], () => assert.fail(), 200),
+      /Invalid personal interior evidence/);
+    assert.equal(scopes.get(1), "");
+    assert.deepEqual(preparations, []);
+  }
+});

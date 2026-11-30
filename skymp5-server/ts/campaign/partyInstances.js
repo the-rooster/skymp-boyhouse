@@ -1,5 +1,7 @@
 "use strict";
 
+class PendingInteriorChange extends Error {}
+
 // Experimental control plane. Native worldInstance enforces replication and
 // interaction boundaries; vanilla reference overlays are a separate milestone.
 class PartyInstances {
@@ -11,6 +13,7 @@ class PartyInstances {
     this.now = now;
     this.areas = new Map();
     this.automaticCells = new Map();
+    this.changedAreas = new Map();
     this.parties = new Map();
     this.membership = new Map();
     this.invites = new Map();
@@ -59,6 +62,27 @@ class PartyInstances {
 
   key(owner, area) { return `campaign:${owner}:${area}`; }
 
+  areaFor(owner, id) {
+    return this.changedAreas.get(this.key(owner, id)) ?? this.areas.get(id);
+  }
+
+  changedArea(owner, cell, witness) {
+    const found = this.adapter.changedInterior?.(owner, cell, witness);
+    if (found === "pending") throw new PendingInteriorChange("Private interior change is waiting for storage");
+    if (found === null || found === undefined) return null;
+    if (typeof found.id !== "string" || !/^[a-zA-Z0-9_-]{1,48}$/.test(found.id) || found.worldOrCell !== cell ||
+        !Number.isInteger(found.witness) || found.witness <= 0 || found.witness >= 0xff000000 ||
+        !Number.isInteger(found.copy) || found.copy < 0xff000000 || found.copy > 0xffffffff ||
+        (witness !== undefined && found.witness !== witness))
+      throw Error("Invalid personal interior evidence");
+    const previous = this.areaFor(owner, found.id);
+    if (previous && previous.worldOrCell !== cell)
+      throw Error("A personal area cannot represent two altered interiors");
+    const area = {...found, changedInterior:true, encounterLevel:1};
+    this.changedAreas.set(this.key(owner, found.id), area);
+    return area;
+  }
+
   quarantine(actor) {
     this.visits.delete(actor);
     this.removeMembership(actor);
@@ -69,7 +93,7 @@ class PartyInstances {
     const visit = this.visits.get(owner);
     return this.adapter.exists(owner) && visit?.owner === owner && visit.area === areaId &&
       this.adapter.getInstance(owner) === this.key(owner, areaId) &&
-      this.adapter.isInside(owner, this.areas.get(areaId)) &&
+      this.adapter.isInside(owner, this.areaFor(owner, areaId)) &&
       (!requireReady || !this.adapter.isReady || this.adapter.isReady(owner));
   }
 
@@ -78,7 +102,7 @@ class PartyInstances {
     return !!visit && visit.owner === owner && this.adapter.exists(actor) && this.hostAvailable(owner, visit.area, true) &&
       (actor === owner || this.sameParty(actor, owner)) &&
       this.adapter.getInstance(actor) === this.key(owner, visit.area) &&
-      this.adapter.isInside(actor, this.areas.get(visit.area));
+      this.adapter.isInside(actor, this.areaFor(visit.owner, visit.area));
   }
 
   captureGuestPickup(guest, owner) {
@@ -91,13 +115,13 @@ class PartyInstances {
       this.parties.get(this.membership.get(guest)) === party && this.sameParty(guest, owner) &&
       this.hostAvailable(owner, visit.area) && this.adapter.exists(guest) &&
       this.adapter.getInstance(guest) === this.key(owner, visit.area) &&
-      this.adapter.isInside(guest, this.areas.get(visit.area));
+      this.adapter.isInside(guest, this.areaFor(visit.owner, visit.area));
   }
 
   transition(actor, owner, areaId) {
     // Preparation is synchronous and never changes a player's current phase.
     // Do not publish a visit until every destination reference is available.
-    if (owner !== null) this.adapter.prepareInstance(owner, this.areas.get(areaId));
+    if (owner !== null) this.adapter.prepareInstance(owner, this.areaFor(owner, areaId));
     try {
       this.adapter.setInstance(actor, owner === null ? "" : this.key(owner, areaId));
     } catch (error) {
@@ -111,46 +135,67 @@ class PartyInstances {
   }
 
   altered(actor, area) {
+    if (area.changedInterior) {
+      const proof = this.changedArea(actor, area.worldOrCell, area.witness) ??
+        this.changedArea(actor, area.worldOrCell);
+      return proof?.id === area.id;
+    }
     return this.adapter.hasPersonalStage(actor, area.automaticInterior.quest, area.automaticInterior.stage);
   }
 
   crossDoor(actor, from, to, landing, commit, returnDoor) {
-    const next = this.areas.get(this.automaticCells.get(to));
+    const explicit = this.areas.get(this.automaticCells.get(to));
     const visit = this.visits.get(actor);
     const current = this.adapter.getInstance(actor);
-    const leaving = this.automaticCells.get(from);
-    if (!next && (!current || !leaving)) return false;
-    if (current && (!visit || visit.area !== leaving || current !== this.key(visit.owner, leaving)))
-      throw Error("Campaign door does not match the current visit");
+    const source = visit && this.areaFor(visit.owner, visit.area);
+    const leaving = source?.worldOrCell === from && (source.automaticInterior || source.changedInterior);
+    const destination = owner => explicit
+      ? (this.altered(owner, explicit) ? explicit : null)
+      : this.changedArea(owner, to);
+    if (!explicit && !this.adapter.changedInterior && !leaving) return false;
 
-    let owner = null;
-    if (next) {
-      const leader = this.membership.get(actor);
-      const hosts = [...(this.parties.get(leader) ?? [])].filter(member =>
-        member !== actor && this.hostAvailable(member, next.id) && this.altered(member, next));
-      const host = hosts.includes(leader) ? leader : hosts.length === 1 ? hosts[0] : null;
-      if (host !== null) {
-        if (!this.hostAvailable(host, next.id, true))
-          throw Error("The party host is entering this interior");
-        owner = host;
-      }
-      if (owner === null && this.altered(actor, next)) owner = actor;
+    let owner = null, next = null;
+    const leader = this.membership.get(actor);
+    const hosts = [...(this.parties.get(leader) ?? [])].filter(member => {
+      const active = this.visits.get(member);
+      return member !== actor && active?.owner === member &&
+        this.areaFor(member, active.area)?.worldOrCell === to &&
+        this.hostAvailable(member, active.area) && destination(member)?.id === active.area;
+    });
+    const host = hosts.includes(leader) ? leader : hosts.length === 1 ? hosts[0] : null;
+    if (host !== null) {
+      const id = this.visits.get(host).area;
+      if (!this.hostAvailable(host, id, true)) throw Error("The party host is entering this interior");
+      owner = host;
+      next = this.areaFor(host, id);
+    } else {
+      next = destination(actor);
+      if (next) owner = actor;
     }
+    if (!next && !leaving) return false;
+    if (current && (!leaving || current !== this.key(visit.owner, visit.area)))
+      throw Error("Campaign door does not match the current visit");
     const phase = owner === null ? "" : this.key(owner, next.id);
     if (phase === current) return false;
     if (this.adapter.isReady && !this.adapter.isReady(actor))
       throw Error("The traveler has a pending campaign projection");
-    if (owner !== null && (!Array.isArray(landing) || landing.length !== 3 || !landing.every(Number.isFinite) ||
+    if (owner !== null && !next.changedInterior && (!Array.isArray(landing) || landing.length !== 3 || !landing.every(Number.isFinite) ||
         landing.reduce((d, x, i) => d + (x - next.center[i]) ** 2, 0) > next.radius ** 2))
       throw Error("Campaign door lands outside the configured preparation area");
     commit(phase, "check");
     if (owner !== null) {
       this.adapter.prepareInstance(owner, next);
       this.adapter.prepareReturnDoor(owner, next, returnDoor);
+      if (next.changedInterior && actor !== owner) {
+        // Party revocation in this room can immediately return the traveler to
+        // their own saved history. Prepare the same authenticated exit there.
+        const personal = destination(actor);
+        if (personal) this.adapter.prepareReturnDoor(actor, personal, returnDoor);
+      }
       commit(phase, "check");
     }
     const currentAuthority = () => this.adapter.getInstance(actor) === current &&
-      (owner === null || (this.altered(owner, next) && (owner === actor ||
+      (owner === null ? !destination(actor) : (destination(owner)?.id === next.id && (owner === actor ||
         (this.sameParty(actor, owner) && this.hostAvailable(owner, next.id, true)))));
     if (!currentAuthority()) throw Error("Campaign door authority changed during preparation");
     try {
@@ -243,11 +288,20 @@ class PartyInstances {
   exit(actor) {
     this.actor(actor);
     const visit = this.visits.get(actor);
-    if (visit && this.adapter.isInside(actor, this.areas.get(visit.area))) {
+    if (visit && this.adapter.isInside(actor, this.areaFor(visit.owner, visit.area))) {
       throw new Error("Leave the altered area before returning to shared space");
     }
     try { this.transition(actor, null); }
     finally { this.reconcile(); }
+  }
+
+  returnToPersonal(actor, area) {
+    if (area.changedInterior) {
+      const own = this.changedArea(actor, area.worldOrCell);
+      this.transition(actor, own ? actor : null, own?.id);
+    } else if (area.automaticInterior && !this.altered(actor, area)) {
+      this.transition(actor, null);
+    } else this.transition(actor, actor, area.id);
   }
 
   reconcile() {
@@ -262,23 +316,29 @@ class PartyInstances {
         if (this.adapter.getInstance(actor) !== this.key(visit.owner, visit.area)) {
           throw new Error("Instance visit disagrees with native phase");
         }
-        if (!this.adapter.isInside(actor, this.areas.get(visit.area))) {
+        if (!this.adapter.isInside(actor, this.areaFor(visit.owner, visit.area))) {
           this.transition(actor, null);
-        } else if (actor === visit.owner && this.areas.get(visit.area).automaticInterior &&
-                   !this.altered(actor, this.areas.get(visit.area))) {
+        } else if (actor === visit.owner && (this.areaFor(visit.owner, visit.area).automaticInterior ||
+                    this.areaFor(visit.owner, visit.area).changedInterior) &&
+                   !this.altered(actor, this.areaFor(visit.owner, visit.area))) {
           this.transition(actor, null);
         } else if (actor !== visit.owner &&
                    (!this.sameParty(actor, visit.owner) || !this.hostAvailable(visit.owner, visit.area))) {
-          const area = this.areas.get(visit.area);
-          if (area.automaticInterior && !this.altered(actor, area)) this.transition(actor, null);
-          else this.transition(actor, actor, visit.area);
+          this.returnToPersonal(actor, this.areaFor(visit.owner, visit.area));
         } else continue;
       } catch (error) {
+        // An already-admitted owner can keep their established phase while
+        // an updated copy is being saved. New admissions still require proof.
+        if (actor === visit.owner && error instanceof PendingInteriorChange) continue;
         // In contrast to voluntary entry, a failed revocation cannot retain
         // the old access even when preparation failed before switching.
         this.quarantine(actor);
       }
       changed.push(actor);
+    }
+    if (this.changedAreas.size) {
+      const visiting = new Set([...this.visits.values()].map(v => this.key(v.owner, v.area)));
+      for (const key of this.changedAreas.keys()) if (!visiting.has(key)) this.changedAreas.delete(key);
     }
     return changed;
   }
@@ -289,7 +349,7 @@ class PartyInstances {
     if (!saved) { this.visits.delete(actor); return; }
     const match = /^campaign:([0-9]+):([a-zA-Z0-9_-]{1,48})$/.exec(saved);
     const owner = match ? Number(match[1]) : 0;
-    if (!match || !this.areas.has(match[2]) || !Number.isInteger(owner) ||
+    if (!match || !Number.isInteger(owner) ||
         owner <= 0 || owner > 0xffffffff || String(owner) !== match[1]) {
       if (current() && (!request || !this.adapter.assignedElsewhere?.(actor, request.userId))) {
         this.quarantine(actor);
@@ -301,13 +361,19 @@ class PartyInstances {
     const authorizedOwner = owner === actor ||
       (this.sameParty(actor, owner) && this.hostAvailable(owner, areaId)) ? owner : actor;
     try {
+      let savedArea = this.areas.get(areaId);
+      if (!savedArea && this.adapter.changedInterior) {
+        const room = this.changedArea(owner, this.adapter.frame(actor));
+        if (room?.id === areaId) savedArea = room;
+      }
+      if (!savedArea) throw Error("Saved instance needs administrator recovery");
       if (request && typeof this.adapter.resumeOwner === "function") {
         if (!Number.isInteger(request.userId) || request.userId < 0 ||
             request.userId > 0xffffffff || request.handled !== false)
           throw new Error("Invalid campaign spawn request");
         // Only native admission can distinguish an unenrolled character from
         // an invalid enrolled context. The latter must never be rebound here.
-        const resumed = this.adapter.resumeOwner(actor, this.areas.get(areaId), request.userId);
+        const resumed = this.adapter.resumeOwner(actor, savedArea, request.userId);
         if (!current()) throw new Error("Campaign spawn connection was replaced");
         if (resumed !== null) {
           const personal = this.key(actor, areaId);
@@ -327,11 +393,9 @@ class PartyInstances {
           return;
         }
       }
-      if (this.adapter.isInside(actor, this.areas.get(areaId))) {
-        const area = this.areas.get(areaId);
-        if (area.automaticInterior && !this.altered(authorizedOwner, area)) this.transition(actor, null);
-        else this.transition(actor, authorizedOwner, areaId);
-      } else this.transition(actor, null);
+      if (!this.adapter.isInside(actor, savedArea)) this.transition(actor, null);
+      else if (authorizedOwner === actor) this.returnToPersonal(actor, savedArea);
+      else this.transition(actor, authorizedOwner, areaId);
     } catch (error) {
       // The requesting socket can lose a race to the character's existing
       // connection. Only the requester should be closed in that case.
@@ -343,7 +407,7 @@ class PartyInstances {
 
   confirmPersonalResume(actor, phase) {
     const area = phase.slice(phase.lastIndexOf(":") + 1);
-    if (!this.areas.has(area) || phase !== this.key(actor, area) ||
+    if (!this.areaFor(actor, area) || phase !== this.key(actor, area) ||
         this.adapter.getInstance(actor) !== phase)
       throw new Error("Completed recovery disagrees with the personal campaign");
     this.visits.set(actor, { owner: actor, area });
