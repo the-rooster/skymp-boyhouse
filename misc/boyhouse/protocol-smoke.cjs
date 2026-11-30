@@ -5,6 +5,9 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "../..");
 const projection = process.argv.includes("--projection");
+const rehearsal = process.argv.includes("--helgen-wagon-rehearsal");
+if (rehearsal && (!projection || process.argv.slice(2).some(arg => !["--projection","--helgen-wagon-rehearsal"].includes(arg))))
+  throw Error("--helgen-wagon-rehearsal requires its own disposable projection server");
 const seatStages = process.argv.includes("--helgen-seat-stages");
 const cartMotion = process.argv.includes("--helgen-cart-motion") || seatStages;
 if (cartMotion && (!projection || process.argv.slice(2).some(arg => !["--projection",seatStages ? "--helgen-seat-stages" : "--helgen-cart-motion"].includes(arg))))
@@ -99,6 +102,13 @@ if (cartMotion) {
   settings.boyhouseInstances[seatStages ? "helgenWagonSeats" : "helgenCartMotionTest"] = true;
   settings.boyhouseInstances.areas = [{id:seatStages ? "helgen" : "helgen_cart_test",worldOrCell:60,center:position,radius:24000,encounterLevel:1}];
 }
+if (rehearsal) {
+  const position = [22400,-93900,13905];
+  settings.databaseName = path.join(state,"helgen-wagon-rehearsal.sqlite3");
+  settings.startPoints = [{pos:position,worldOrCell:"0x3c",angleZ:0}];
+  Object.assign(settings.boyhouseInstances,{campaignLobby:true,helgenWagonSeats:true,helgenWagonRehearsal:true,
+    areas:[{id:"helgen",worldOrCell:60,center:position,radius:24000,encounterLevel:1}]});
+}
 const wagonFile = path.join(state, "helgen-wagon.json");
 if (helgenWagon || cartMotion) {
   const generated = spawnSync("python3", [path.join(__dirname, "helgen_wagon.py"), "/game-data", "--output", wagonFile],
@@ -125,9 +135,10 @@ function run(mode) {
   }
   fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify(settings));
   const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
-    cwd: state, stdio: "inherit", timeout: redbellyWalk ? 900000 : redbelly || combatParties ? 240000 : timingFile || group || doors || changed || privateCombat || playerRoute ? 120000 : community ? 90000 : 25000,
+    cwd: state, stdio: "inherit", timeout: redbellyWalk ? 900000 : redbelly || combatParties ? 240000 : timingFile || group || doors || changed || privateCombat || playerRoute || rehearsal ? 120000 : community ? 90000 : 25000,
     env: { ...process.env, BOYHOUSE_HELGEN_CART_MOTION: cartMotion ? wagonFile : "", BOYHOUSE_HELGEN_SEAT_STAGES: seatStages ? "1" : "", BOYHOUSE_HELGEN_WAGON: helgenWagon ? wagonFile : "", BOYHOUSE_CAMPAIGN_LOBBY: campaignLobby ? "1" : "", BOYHOUSE_CHANGED_INTERIORS: mode, BOYHOUSE_AUTOMATIC_DOORS: doors ? "1" : "0", BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
       BOYHOUSE_BODY_PHASES: bodyPhases ? "1" : "0",
+      BOYHOUSE_WAGON_REHEARSAL_SMOKE: rehearsal ? "1" : "",
       BOYHOUSE_COMMUNITY_NEW_GAME: newGame ? "1" : "0",
       BOYHOUSE_REDBELLY_WALK: redbellyWalk ? walkingRoutes : "",
       BOYHOUSE_REDBELLY_DOOR: redbellyDoor ? "1" : "",

@@ -4,23 +4,26 @@ const assert = require("node:assert/strict");
 const { WorldProjectionReplica } = require("../../skymp5-client/src/campaign/worldProjection.ts");
 
 // The same login, custom packets and gameplay gate used by the Windows client.
-async function run({ server, packet, sleep, finishCreation }) {
+async function run({ server, packet, sleep, finishCreation, rehearsal = false }) {
   const players = [];
   async function join(profile) {
     const bot = server.createBot(true);
     await sleep(50);
     const session = "lobby-smoke-" + profile;
-    const p = { bot, user: bot.getUserId(), replica: new WorldProjectionReplica(), errors: [] };
+    const p = { bot, user: bot.getUserId(), replica: new WorldProjectionReplica(), errors: [], carts:[] };
     p.replica.begin(session);
     players.push(p);
-    packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session });
+    packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session,
+      ...(rehearsal ? {helgenCartVersion:2} : {}) });
     packet(bot, { customPacketType: "loginWithSkympIo", gameData: { profileId: profile } });
     return p;
   }
-  async function until(description, condition) {
-    for (let i = 0; i < 240; ++i) {
+  async function until(description, condition, timeLimit = 6000) {
+    const deadline = performance.now()+timeLimit;
+    while (performance.now() < deadline) {
       for (const p of players) {
-        for (const raw of p.bot.pollCustomPackets(p.replica.ready ? p.replica.packetEpoch : undefined)) {
+        assert.ok(server.isConnected(p.user),"Lobby test client disconnected: "+p.user+" while awaiting "+description);
+        for (const raw of p.bot.pollCustomPackets(p.replica.ready && !server.getGameplayBlocked(p.user) ? p.replica.packetEpoch : undefined)) {
           const msg = JSON.parse(raw);
           if (msg.customPacketType === "boyhouse.lobby") {
             if (msg.op === "state") {
@@ -34,6 +37,8 @@ async function run({ server, packet, sleep, finishCreation }) {
             assert.ok(p.replica.accept(msg));
           } else if (msg.customPacketType === "boyhouse.instance") {
             p.party = msg.state;
+          } else if (msg.customPacketType === "boyhouse.helgenCart") {
+            p.carts.push(msg);
           }
         }
       }
@@ -41,7 +46,7 @@ async function run({ server, packet, sleep, finishCreation }) {
       await sleep(25);
     }
     throw Error("Timed out waiting for " + description + ": " + JSON.stringify(players.map(p => ({
-      state:p.state, departed:p.departed, errors:p.errors, party:p.party,
+      state:p.state, departed:p.departed, errors:p.errors, party:p.party, cart:p.carts.at(-1)?.op,
     }))));
   }
   function act(p, action, fields = {}) {
@@ -79,6 +84,46 @@ async function run({ server, packet, sleep, finishCreation }) {
   }
   await until("two released world gates", () => party.every(p => p.replica.ready && !server.getGameplayBlocked(p.user)));
   assert.ok(held(bystander));
+  if (rehearsal) {
+    await require("./helgen-wagon-rehearsal-smoke.cjs")({server,packet,sleep,finishCreation,party,bystander,until});
+    const previous = leader.carts.find(m => m.op === "begin").run;
+    // The mock transport deletes its socket immediately, while the server gets
+    // the disconnect on its next tick. Let each connection finish departing.
+    for (const p of [guest,leader]) {
+      p.bot.destroy();
+      players.splice(players.indexOf(p),1);
+      await until("native disconnect before reconnect",() => !server.isConnected(p.user));
+    }
+    const returning = [await join(52001),await join(52002)];
+    const [h,g] = returning;
+    await until("same profiles back in lobby",() => returning.every(p => p.state?.players.length === 3));
+    act(h,"invite",{target:g.state.self});
+    await until("new invitation",() => g.state.inviteFrom === h.state.self);
+    act(g,"accept",{target:h.state.self});
+    await until("same players regrouped",() => h.state.players.find(r => r.id === g.state.self)?.leader === h.state.self);
+    for (const p of returning) act(p,"ready",{ready:true});
+    await until("returning group ready",() => h.state.players.filter(r => r.ready).length === 2);
+    act(h,"explore");
+    await until("same characters seated in a fresh run",() => {
+      for (const [index,p] of returning.entries()) {
+        const manifest = p.replica.prepared();
+        if (manifest) {
+          assert.equal(manifest.actor,party[index].actor);
+          if (!manifest.instance) p.shared = true;
+          packet(p.bot,p.replica.applied(p.replica.version));
+        }
+      }
+      return returning.every(p => p.shared && p.carts.some(m => m.op === "begin" && m.run !== previous));
+    },16000);
+    g.bot.destroy();
+    players.splice(players.indexOf(g),1);
+    await until("returning group disconnect cancellation",() => h.carts.some(m => m.op === "stop" && m.reason === "cancelled"));
+    const owner = party[0].actor;
+    assert.equal(server.get(owner,"questJournal").quests["3372b:Skyrim.esm"].running,false);
+    assert.deepEqual(server.get(owner,"private.boyhouse.questAdapters"),[]);
+    require("node:fs").writeSync(1,"Same profiles and actors rejoined the lobby, acquired a new parked run and cancelled it on disconnect.\n");
+    return;
+  }
   for (const p of party) {
     p.actor = server.getUserActor(p.user);
     await finishCreation(p);

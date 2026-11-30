@@ -97,8 +97,9 @@ async function finishCreation(p) {
       JSON.parse(require("node:fs").readFileSync(process.env.BOYHOUSE_HELGEN_WAGON, "utf8")));
     process.exit(0);
   }
-  if (process.env.BOYHOUSE_CAMPAIGN_LOBBY === "1") {
-    await require("./lobby-network-smoke.cjs").run({server, packet, sleep, finishCreation});
+  if (process.env.BOYHOUSE_CAMPAIGN_LOBBY === "1" || process.env.BOYHOUSE_WAGON_REHEARSAL_SMOKE === "1") {
+    await require("./lobby-network-smoke.cjs").run({server, packet, sleep, finishCreation,
+      rehearsal:process.env.BOYHOUSE_WAGON_REHEARSAL_SMOKE === "1"});
     process.exit(0);
   }
   if (process.env.BOYHOUSE_CHANGED_INTERIORS) {

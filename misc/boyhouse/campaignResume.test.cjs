@@ -198,6 +198,7 @@ async function systemsFixture(resumeResult = { attempt: "attempt-1", actor, phas
   const dependencies = { "../settings": { Settings: { get: async () => settings } },
     "../campaign/campaignLobby": require("../../skymp5-server/ts/campaign/campaignLobby"),
     "../campaign/helgenWagonStages": require("../../skymp5-server/ts/campaign/helgenWagonStages"),
+    "../campaign/helgenWagonRehearsal": require("../../skymp5-server/ts/campaign/helgenWagonRehearsal"),
     "../campaign/helgenCartMotion": require("../../skymp5-server/ts/campaign/helgenCartMotion"),
     "../campaign/sceneTimingIndex": require("../../skymp5-server/ts/campaign/sceneTimingIndex"),
     "../campaign/sceneDialogueClock": require("../../skymp5-server/ts/campaign/sceneDialogueClock"),

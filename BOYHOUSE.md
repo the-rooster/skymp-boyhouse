@@ -14,16 +14,18 @@ In the native verification container, run `node misc/boyhouse/protocol-smoke.cjs
 
 The original stage 10 fragment enables the lead horse. Both carts and three other horses follow it. Stage 12 tethers each cart to its horse and assigns ten riders. Each horse follows five authored patrol packages. The final package callbacks advance MQ101 to stages 41 and 39 respectively.
 
-Three isolated checks exercise different parts of that opening using the installed masters.
+The following isolated checks exercise different parts of the opening using the installed masters.
 
 - `node misc/boyhouse/protocol-smoke.cjs --projection --helgen-wagon` reads the original scripts, routes and seat assignments. A disposable quest exercises the lead horse's enable group for an owner, a guest and an outsider.
 - `node misc/boyhouse/protocol-smoke.cjs --projection --helgen-cart-motion` tests host-to-guest movement for both private carts. A trusted test gamemode starts the session after both clients acknowledge their private world. Removing the guest ends it.
-
 - `node misc/boyhouse/protocol-smoke.cjs --projection --helgen-seat-stages` exercises the original quest journal in a disposable server. It records the wagon stages directly and checks both authenticated riders receive the same seat assignments and dismount. Running the original opening fragments and animations is a separate engine test.
+- `node misc/boyhouse/protocol-smoke.cjs --projection --helgen-wagon-rehearsal` exercises the player-facing rehearsal. Two native clients party up, finish character creation, acknowledge their private Helgen world, take seats and dismount, then reconnect with the same characters for a second run. A third connection stays in the lobby.
+
+The separate Boyhouse LAN rehearsal uses UDP port `17789` and HTTP port `17790`. Use **Enter shared world** with two to four ready players. The server waits for character creation and boarding before starting a 40-second seated interval and an eight-second stop. It keeps the carts parked so players can check who occupies each seat and where the prisoners reappear. The rehearsal writes its own `helgen-wagon-rehearsal.sqlite3` file.
 
 In a registered private `helgen` area, `boyhouseInstances.helgenWagonSeats` lets an already running MQ101 seat a party once stage 12 has been recorded. The Windows client supports this with `campaign-helgen-wagon-seats`. Aliases 42, 43 and 44 have no actions in either of the two verified moving-wagon scenes. Each client hides only a borrowed prisoner's private model during the ride. The server keeps the original actor and alias for the stage 50 exit events and execution scene. Ralof, Ulfric, Lokir, the drivers and the prisoner with a wagon scene action keep their seats.
 
-The previous combined development build passed 992 native tests (538,608 assertions), all 486 JavaScript tests and 71 Python tests. The pre-spawn lobby, wagon visibility and party-only cart motion each passed a three-client native transport test with the same server addon. A rendered shared ride and escape remain unverified.
+The wagon seating build passed all 507 JavaScript tests and 72 Python tests. Its native addon previously passed 992 tests (538,608 assertions). The pre-spawn lobby, wagon visibility and party-only cart motion each passed a three-client native transport test with the same server addon. A rendered shared ride and escape remain unverified.
 
 The two escape routes enter the same Helgen Keep interior (CELL `0x5DE24`). Hadvar's door leads to the stage 210 trigger and sets `FactionPath = 1`. Ralof's leads to the stage 220 trigger and sets `FactionPath = 2`. Both fragments call stage 200. Party travel needs to preserve that choice across the door crossing and commit the interior trigger once in the host campaign. The current private-door router refuses these conditional entrances.
 

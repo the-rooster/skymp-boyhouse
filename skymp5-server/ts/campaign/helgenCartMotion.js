@@ -67,6 +67,11 @@ class HelgenCartMotion {
     return this.participants.get(owner)?.owner === owner;
   }
 
+  hasSample(owner) {
+    const run = this.participants.get(owner);
+    return run?.owner === owner && run.sequence > 0;
+  }
+
   begin(owner) {
     const seats = seatsForParty(owner, this.authority.snapshot(owner));
     if (this.api.hasArrived(owner)) throw Error("The Helgen wagon has already arrived");
@@ -218,7 +223,8 @@ class HelgenCartMotion {
         if (run.viewers.every(viewer => viewer.ready)) {
           if (run.area === "helgen" && this.api.hasArrived(run.owner)) { this.stop(run); return; }
           run.lastTime = this.now();
-          this.send(run,run.viewers.find(viewer => viewer.actor === run.owner),"drive");
+          this.send(run,run.viewers.find(viewer => viewer.actor === run.owner),"drive",
+            this.api.parked?.(run.owner) ? {parked:true} : {});
           this.haltIfStopped(run);
         }
         return;
