@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Boyhouse</title>
+<style>
+html, body { background: transparent; color: #fff; font: 20px "Segoe UI", sans-serif; margin: 0; }
+#widgets { display: grid; position: fixed; inset: 0; place-content: center; gap: 1rem; pointer-events: none; }
+.widget { background: rgba(22,24,23,.94); border: 1px solid #a9a79c; padding: 1.5rem; pointer-events: auto; min-width: 16rem; }
+.widget h2 { margin: 0 0 1rem; font: 1.35rem Georgia, serif; }
+.widget label, .widget p, .widget button { display: block; margin: .6rem 0; }
+.widget input, .widget button { font: inherit; }
+.widget button { color: white; border: 1px solid #888; padding: .25rem .8rem; background: #383a37; }
+.widget button:focus, .widget button:hover { border-color: white; }
+#chat { position: fixed; left: 2vw; bottom: 8vh; max-width: 42vw; }
+#messages { max-height: 26vh; overflow: auto; white-space: pre-wrap; }
+</style></head><body><main id="widgets"></main>
+<script>
+// SPDX-License-Identifier: GPL-3.0-only
+// The game injects its own private dialogue / inventory panel beside this root.
+(() => {
+  const bridge = window.skyrimPlatform;
+  const root = document.getElementById("widgets");
+  const listeners = new Set();
+  let widgets = [];
+  const el = (tag, text) => {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    return node;
+  };
+  function control(item) {
+    let node;
+    if (item.type === "button") {
+      node = el("button", item.text);
+      if (item.click) node.addEventListener("click", item.click);
+    } else if (["inputText", "inputPass", "checkBox"].includes(item.type)) {
+      node = el("label", item.text);
+      const input = el("input");
+      input.disabled = !!item.isDisabled;
+      input.placeholder = item.placeholder || "";
+      if (item.type === "checkBox") {
+        input.type = "checkbox";
+        input.checked = !!item.initialValue;
+        input.onchange = () => item.setChecked?.(input.checked);
+      } else {
+        input.type = item.type === "inputPass" ? "password" : "text";
+        input.value = item.initialValue || "";
+        input.oninput = item.onInput;
+      }
+      node.append(input);
+    } else {
+      node = el("p", item.text);
+    }
+    node.title = item.hint || "";
+    if (node.tagName === "BUTTON") node.disabled = !!item.isDisabled;
+    return node;
+  }
+  function form(widget) {
+    const node = el("section");
+    node.className = "widget";
+    if (widget.caption) node.append(el("h2", widget.caption));
+    for (const item of widget.elements || []) node.append(control(item));
+    return node;
+  }
+  function chat(widget, draft) {
+    const node = el("form");
+    node.id = "chat";
+    node.className = "widget";
+    const log = el("div");
+    log.id = "messages";
+    for (const message of window.chatMessages || widget.messages || []) {
+      const line = el("div");
+      for (const part of Array.isArray(message.text) ? message.text : [message]) {
+        const span = el("span", typeof part === "string" ? part : part.text);
+        if (part.color) span.style.color = part.color;
+        if (part.opacity != null) span.style.opacity = part.opacity;
+        line.append(span);
+      }
+      log.append(line);
+    }
+    node.append(log);
+    if (!widget.isInputHidden) {
+      const input = el("input");
+      input.id = "chat-input";
+      input.maxLength = 2000;
+      input.setAttribute("aria-label", "Chat message");
+      input.placeholder = widget.placeholder || "";
+      input.value = draft;
+      node.append(input);
+      node.onsubmit = event => {
+        event.preventDefault();
+        const message = input.value.trim();
+        if (message) widget.send?.(message);
+        input.value = "";
+      };
+    }
+    return node;
+  }
+  window.scrollToLastMessage = () => {
+    const log = document.getElementById("messages");
+    if (log && window.needToScroll !== false) log.scrollTop = log.scrollHeight;
+  };
+  window.addEventListener("skymp5-client:browserFocused", () => document.getElementById("chat-input")?.focus());
+  bridge.widgets = {
+    get: () => widgets,
+    set(next) {
+      const prior = document.getElementById("chat-input");
+      const keepFocus = prior && prior === document.activeElement;
+      const draft = prior?.value || "";
+      widgets = next || [];
+      root.replaceChildren();
+      for (const widget of widgets) {
+        if (widget.type === "form") root.append(form(widget));
+        if (widget.type === "chat") root.append(chat(widget, draft));
+      }
+      if (keepFocus) document.getElementById("chat-input")?.focus();
+      window.scrollToLastMessage();
+      listeners.forEach(listener => listener(widgets));
+    },
+    addListener: listener => listeners.add(listener),
+    removeListener: listener => listeners.delete(listener)
+  };
+  bridge.sendMessage("front-loaded");
+})();
+</script></body></html>

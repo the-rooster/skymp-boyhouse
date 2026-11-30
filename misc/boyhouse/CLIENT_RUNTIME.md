@@ -10,6 +10,8 @@ single-client shared/private/shared projection round trip described below has
 passed on a disposable server. New-character completion, multiple real players,
 general movement/world behavior and quest playthroughs remain unverified.
 
+For the Windows playtest installer, supported Steam version and friend setup instructions, see the [Boyhouse installation guide](installer/README.md).
+
 ## Implemented port
 
 | Area | Change | Evidence and remaining limit |

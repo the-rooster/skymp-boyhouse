@@ -1,0 +1,187 @@
+{
+  "build": 24914197,
+  "game": "SkyrimSE.exe",
+  "gameSHA256": "846efccf0c1374d71f892907f46549560f2fcb0a75cb87a3eed438baa0f1402f",
+  "depots": {
+    "489831": "4940892828028256588",
+    "489832": "5728778377666085157",
+    "489833": "4886117324142477814"
+  },
+  "files": [
+    {
+      "path": "Data/Dawnguard.esm",
+      "bytes": 25884488,
+      "sha1": "ddaa3f01e177dce2d293e3d08e3513da62ce4710"
+    },
+    {
+      "path": "Data/Dragonborn.esm",
+      "bytes": 64664159,
+      "sha1": "e5ba131cb443bd53c3898d751e538422678b6450"
+    },
+    {
+      "path": "Data/HearthFires.esm",
+      "bytes": 3979105,
+      "sha1": "c5bef0e60a237a2f0a12beeedd57067411d6d017"
+    },
+    {
+      "path": "Data/MarketplaceTextures.bsa",
+      "bytes": 3224203,
+      "sha1": "3d281e94b420fc18d69cd054687e477c285ce8ac"
+    },
+    {
+      "path": "Data/Skyrim - Animations.bsa",
+      "bytes": 65155583,
+      "sha1": "cf5db82a0641ca126429db4a0ee4989eab7c7348"
+    },
+    {
+      "path": "Data/Skyrim - Interface.bsa",
+      "bytes": 106921497,
+      "sha1": "443d15650db3d9beb892a4f23f2891d470f3a4d1"
+    },
+    {
+      "path": "Data/Skyrim - Meshes0.bsa",
+      "bytes": 1153136827,
+      "sha1": "5060494d8c035c52e918a94d44a6eb330b1d00a9"
+    },
+    {
+      "path": "Data/Skyrim - Meshes1.bsa",
+      "bytes": 378759883,
+      "sha1": "15215a58d07c84d4ef295365832feba427c405be"
+    },
+    {
+      "path": "Data/Skyrim - Misc.bsa",
+      "bytes": 17658991,
+      "sha1": "b44a7f5f9f818c6c7986834359bc42fe941d1432"
+    },
+    {
+      "path": "Data/Skyrim - Shaders.bsa",
+      "bytes": 67768230,
+      "sha1": "5f6b0c024e5f05c55a64b47a7ad0f5e212feef07"
+    },
+    {
+      "path": "Data/Skyrim - Sounds.bsa",
+      "bytes": 1538656059,
+      "sha1": "66855749f446296e02b17a701498e48975a8166f"
+    },
+    {
+      "path": "Data/Skyrim - Textures0.bsa",
+      "bytes": 659448974,
+      "sha1": "efef66137afcd45ec7d8fc1a48364144c4560426"
+    },
+    {
+      "path": "Data/Skyrim - Textures1.bsa",
+      "bytes": 1511492648,
+      "sha1": "23de3eff8b70a5f601b9ed0bee10a004470afc98"
+    },
+    {
+      "path": "Data/Skyrim - Textures2.bsa",
+      "bytes": 1345109830,
+      "sha1": "b1b58553af157a147692ab67eb8bd46e8735da42"
+    },
+    {
+      "path": "Data/Skyrim - Textures3.bsa",
+      "bytes": 1406304717,
+      "sha1": "884078f407c153c152897f11ff97b7c7da56a0d5"
+    },
+    {
+      "path": "Data/Skyrim - Textures4.bsa",
+      "bytes": 1265325033,
+      "sha1": "ab76c91f40c809c65e0f5996fd36404bcb5f3594"
+    },
+    {
+      "path": "Data/Skyrim - Textures5.bsa",
+      "bytes": 810446049,
+      "sha1": "fa6070659ed4660b93fa4f9d037835124e8f4af8"
+    },
+    {
+      "path": "Data/Skyrim - Textures6.bsa",
+      "bytes": 107081915,
+      "sha1": "b3cf8b87980f9f381a504d973e84941c2d352ee1"
+    },
+    {
+      "path": "Data/Skyrim - Textures7.bsa",
+      "bytes": 700871549,
+      "sha1": "c36be221220715777cc5c4f0e748d55939ef0c60"
+    },
+    {
+      "path": "Data/Skyrim - Textures8.bsa",
+      "bytes": 214496000,
+      "sha1": "7f96c5bcdb5e13248049ee90a0e8ea0740954101"
+    },
+    {
+      "path": "Data/Skyrim - Voices_en0.bsa",
+      "bytes": 1805869173,
+      "sha1": "11a2b48a78a62958592f5ca16a85c264bc63dd99"
+    },
+    {
+      "path": "Data/Skyrim.esm",
+      "bytes": 249752131,
+      "sha1": "4ddb1442ca6546cf47c6043b23aa3e8f43393ce2"
+    },
+    {
+      "path": "Data/Update.esm",
+      "bytes": 19121864,
+      "sha1": "3a57a962c39588a4dfdd3193224063a20e03b450"
+    },
+    {
+      "path": "Data/Video/BGS_Logo.bik",
+      "bytes": 13835808,
+      "sha1": "87ca9c1a46c93262be00b1688106f3b269ebcac4"
+    },
+    {
+      "path": "Data/_ResourcePack.bsa",
+      "bytes": 916509890,
+      "sha1": "d6bc357cefa06f6e61c6c5b89d22d5319d13e954"
+    },
+    {
+      "path": "High.ini",
+      "bytes": 906,
+      "sha1": "9cc819d3bbd7b16ede914e04b5c8463dd8a0bfbd"
+    },
+    {
+      "path": "Low.ini",
+      "bytes": 898,
+      "sha1": "a95d00379824c11c92badf3a7a56dbc73a42d565"
+    },
+    {
+      "path": "Medium.ini",
+      "bytes": 898,
+      "sha1": "2057781e4ac78bc99c74d7b0704fb17a9c353d1a"
+    },
+    {
+      "path": "Skyrim/SkyrimPrefs.ini",
+      "bytes": 3498,
+      "sha1": "4eaa983a47b3f057ecf09b4e719cd30f3caa0140"
+    },
+    {
+      "path": "SkyrimSE.exe",
+      "bytes": 37910440,
+      "sha1": "2f784a183f884067a9a41338664b55f6dc198a48"
+    },
+    {
+      "path": "SkyrimSELauncher.exe",
+      "bytes": 4724064,
+      "sha1": "34732a41e2afd59ded5b37a53ed7afae89d64e11"
+    },
+    {
+      "path": "Skyrim_Default.ini",
+      "bytes": 1859,
+      "sha1": "71142431f6d1913d589cfb09b86de1c2e3affd2b"
+    },
+    {
+      "path": "Ultra.ini",
+      "bytes": 911,
+      "sha1": "105913329ba0b872809e5d25d81285fd004f8279"
+    },
+    {
+      "path": "bink2w64.dll",
+      "bytes": 391360,
+      "sha1": "b87186c17b2ab472c2d8987751f4c56ec7999470"
+    },
+    {
+      "path": "steam_api64.dll",
+      "bytes": 298384,
+      "sha1": "39cac2889d8ca497ee0d8434fc9f6966f18fa336"
+    }
+  ]
+}

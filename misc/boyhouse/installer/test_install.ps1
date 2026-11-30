@@ -1,0 +1,71 @@
+# Exercises the packaged EXE without opening Skyrim or creating a player shortcut.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Installer,
+    [Parameter(Mandatory)][string]$GameDir,
+    [Parameter(Mandatory)][string]$Evidence,
+    [string]$AddressArchive,
+    [string]$SkseArchive,
+    [string]$OrganizerArchive
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$testId = 'Boyhouse-install-test-' + [Guid]::NewGuid().ToString('N')
+$testRoot = Join-Path ([IO.Path]::GetTempPath()) $testId
+$profile = Join-Path $testRoot 'Profile with spaces'
+$evidenceRoot = [IO.Path]::GetFullPath($Evidence)
+[IO.Directory]::CreateDirectory($evidenceRoot) | Out-Null
+[IO.Directory]::CreateDirectory($testRoot) | Out-Null
+function Invoke-Setup([string]$Name, [string]$Target, [string[]]$Extra, [bool]$Success) {
+    $logFile = Join-Path $evidenceRoot ($Name + '.log')
+    $setupArgs = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/NOSHORTCUT=1',
+        ('/GAME="' + $GameDir + '"'), ('/PROFILE="' + $Target + '"'), ('/LOG="' + $logFile + '"'))
+    if ($AddressArchive) { $setupArgs += '/ADDRESS="' + $AddressArchive + '"' }
+    if ($SkseArchive) { $setupArgs += '/SKSE="' + $SkseArchive + '"' }
+    if ($OrganizerArchive) { $setupArgs += '/ORGANIZER="' + $OrganizerArchive + '"' }
+    $setupArgs += $Extra
+    $proc = Start-Process -FilePath (Resolve-Path $Installer).Path -ArgumentList $setupArgs -Wait -PassThru -WindowStyle Hidden
+    if (($proc.ExitCode -eq 0) -ne $Success) {
+        throw "Unexpected setup exit $($proc.ExitCode) on $Name. See $logFile"
+    }
+}
+function Read-State { Get-Content -LiteralPath (Join-Path $profile 'boyhouse-profile.json') -Raw | ConvertFrom-Json }
+function Check([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
+try {
+    Invoke-Setup 'fresh-install' $profile @() $true
+    $before = Read-State
+    $oldRuntime = Join-Path $profile $before.runtime
+    Check ($before.serverHost -eq '' -and $before.profileId -gt 0) 'Expected an unconfigured server with a persistent player identity'
+    $playerData = Join-Path $profile 'Player/profiles/Boyhouse/saves'
+    $sentinel = Join-Path $playerData 'repair-test.txt'
+    [IO.File]::WriteAllText($sentinel, $testId)
+    Invoke-Setup 'repair-install' $profile @('/SERVER=friend.example.invalid','/PORT=17777') $true
+    $after = Read-State
+    Check ($after.profileId -eq $before.profileId -and $after.owner -eq $before.owner) 'Repair changed the player identity'
+    Check ([IO.File]::ReadAllText($sentinel) -eq $testId) 'Repair changed player data'
+    Check ($after.runtime -ne $before.runtime -and -not [IO.Directory]::Exists($oldRuntime)) 'Repair failed to replace the previous managed runtime'
+    $game = Join-Path (Join-Path $profile $after.runtime) 'Game'
+    $settings = Get-Content -LiteralPath (Join-Path $game 'Data/Platform/Plugins/skymp5-client-settings.txt') -Raw | ConvertFrom-Json
+    Check ($settings.'server-ip' -eq 'friend.example.invalid' -and $settings.gameData.profileId -eq $before.profileId -and $settings.'campaign-projection') 'Incorrect multiplayer configuration'
+    Check ($settings.'server-http-url' -eq 'http://friend.example.invalid:17778') 'Incorrect companion manifest address'
+    foreach ($name in @('Play Boyhouse.cmd','Boyhouse settings.cmd')) { Check ([IO.File]::Exists((Join-Path $profile $name))) "Missing $name" }
+    $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'vanilla-files.json') -Raw | ConvertFrom-Json
+    foreach ($item in $manifest.files) {
+        $path = Join-Path $game $item.path
+        Check ((Get-Item -LiteralPath $path).Length -eq $item.bytes) "Game copy failed for $($item.path)"
+    }
+    $foreign = Join-Path $testRoot 'Existing unrelated folder'
+    [IO.Directory]::CreateDirectory($foreign) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $foreign 'keep.txt'), $testId)
+    Invoke-Setup 'foreign-folder' $foreign @() $false
+    Check ([IO.File]::ReadAllText((Join-Path $foreign 'keep.txt')) -eq $testId) 'Unrelated directory was changed'
+    [ordered]@{ freshInstall = $true; repair = $true; offlineIdentityPreserved = $true; playerDataPreserved = $true;
+        unrelatedFolderRefused = $true; originalFilesCopied = $manifest.files.Count;
+        installerSha256 = (Get-FileHash -LiteralPath $Installer).Hash; launchedSkyrim = $false } |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidenceRoot 'result.json') -Encoding UTF8
+    Write-Output 'Installer acceptance checks passed.'
+} finally {
+    $full = (Resolve-Path -LiteralPath $testRoot).ProviderPath
+    if ((Split-Path -Parent $full) -eq ([IO.Path]::GetTempPath().TrimEnd('\')) -and
+        (Split-Path -Leaf $full) -eq $testId) { Remove-Item -LiteralPath $full -Recurse -Force }
+}

@@ -1,0 +1,36 @@
+Boyhouse multiplayer client — sources and notices
+
+The multiplayer overlay, network transport, Skyrim Platform bootstrap, CEF
+subprocess, supporting Papyrus scripts and native implementation are built from
+the Boyhouse fork at 7a6ff2626993dd6bbdb5bf28a7a0a01e8a5c662e. Source,
+build files, dependency recipes and the project's distribution terms:
+https://github.com/the-rooster/skymp-boyhouse/tree/7a6ff2626993dd6bbdb5bf28a7a0a01e8a5c662e
+
+The JavaScript overlay includes EventEmitter3. See eventemitter3.txt.
+https://github.com/primus/eventemitter3
+
+Compiled dependencies use the x64-windows-sp vcpkg triplet. Per-port notices
+are in vcpkg/. The corresponding dependency recipes are in overlay_ports/,
+vcpkg.json and the vcpkg submodule at the source revision above. THIRD_PARTY_LICENSES
+contains the project's notices for Tilted and other vendored libraries.
+https://github.com/microsoft/vcpkg/tree/cb2981c4e03d421fa03b9bb5044cd1986180e7e4
+
+CEF is 108.4.13+ga98cd4c with Chromium 108.0.5359.125. See
+vcpkg/cef-prebuilt.txt and Chromium-credits.html. The credits were extracted
+from the shipped Chromium resources.pak.
+https://bitbucket.org/chromiumembedded/cef/src/a98cd4c/
+https://chromium.googlesource.com/chromium/src/+/108.0.5359.125/
+
+The embedded Node.js runtime reports 23.2.0. See node-23.2.0.txt for its
+license and bundled dependency notices.
+https://github.com/nodejs/node/tree/v23.2.0
+
+The native nameplate font uses a bitmap rendering of Barlow Regular, distributed
+under the SIL Open Font License. Tavern.spritefont is Skyrim Platform's required
+lookup filename. See Barlow-OFL.txt for the copyright and license.
+https://github.com/google/fonts/tree/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/barlow
+
+The local Boyhouse browser page and loader are provided in source form under
+GPL-3.0-only at Data/Platform/UI/index.html and Data/Platform/Plugins/boyhouse-ui.js.
+The build recipe is misc/boyhouse/installer/payload_build.py in the installer
+source. See skymp5-client.txt for the full GPL terms.

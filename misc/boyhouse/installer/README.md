@@ -1,0 +1,35 @@
+# Boyhouse Skyrim setup for Windows
+
+## Installing
+
+1. Install the English edition of Skyrim Special Edition through Steam. This build supports the 64-bit Windows Steam executable version 1.7.104.0 on Windows 10 (1809 or later) or Windows 11. Allow about 20 GB of free disk space for a separate multiplayer installation.
+2. Open **Boyhouse-Skyrim-Setup.exe**. Check the detected game folder, then choose a folder to hold your multiplayer profile.
+3. If this is a fresh Skyrim installation, use the two **Get** buttons in the wizard. Download **SKSE64 2.3.1 for Steam** and **Address Library All in One for 1.7.104.0 v13**. Leave both archives in Downloads. Setup verifies and extracts them. If you already have the matching files installed, setup can reuse them. [SKSE download](https://www.nexusmods.com/skyrimspecialedition/mods/30379?tab=files&show_file=795992) · [Address Library download](https://www.nexusmods.com/skyrimspecialedition/mods/32444?tab=files&show_file=795954)
+4. Enter the address and game port from your host, or leave the address blank for first launch. Keep Steam running and open **Play Boyhouse** when your host has a compatible server available. **Boyhouse settings** in the multiplayer folder changes the address later.
+
+Setup includes the Boyhouse client, Skyrim Platform, the browser runtime and the multiplayer network plugin. It downloads portable Mod Organizer 2, copies game files from your Steam installation and gives multiplayer its own saves, settings and mod list. On a fresh Windows system it also checks for the Microsoft Visual C++ x64 and legacy DirectX runtimes. Windows may ask for administrator approval to install a missing system runtime. [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2) · [Visual C++ runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) · [DirectX runtime](https://www.microsoft.com/en-us/download/details.aspx?id=8109)
+
+This profile targets the Boyhouse fork's five-master server and its offline player identities. A friend needs a reachable game port (default UDP 17777) and HTTP manifest (default TCP 17778) to join. The development server on Boyhouse currently listens on its own loopback interfaces.
+
+## Repair and removal
+
+To repair, run setup again with the same multiplayer folder. The launch and settings commands live in that folder. To remove the standalone profile, close the game and Mod Organizer, back up any multiplayer profile data you want to keep, then remove the dedicated Boyhouse folder and its shortcut.
+
+## Building the installer
+
+Use Python 3.11 or newer with Pillow and Brotli, and Inno Setup 6 with `ExecAndLogOutput` support. The staging script reads the clean client checkout at `7a6ff26` with Release targets `skyrim_platform_entry` and `SkyrimPlatformCEF` built, and the pinned vcpkg tree, verified scripts and client overlay under the build repository. Its defaults use the sibling checkouts `skymp-client-quest-release` and `skymp-boyhouse`. The packager checks every staged file against `runtime-files.json` before embedding the runtime and setup scripts.
+
+```powershell
+python misc/boyhouse/installer/payload_build.py --output C:\build\friend-installer
+python misc/boyhouse/installer/build_setup.py --payload C:\build\friend-installer\payload --output C:\build\friend-installer\release
+```
+
+The output directory contains the setup executable and its SHA-256 checksum. Game data, player credentials, SKSE and Address Library downloads stay on the installing player's machine.
+
+The wizard also supports unattended installation with `/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART`. Optional switches include `/GAME="..."`, `/PROFILE="..."`, `/SKSE="..."`, `/ADDRESS="..."`, `/SERVER=...`, `/PORT=17777`, `/HTTPURL="..."`, `/ORGANIZER="..."` (cached official portable archive), `/NOSHORTCUT=1` and `/LOG="..."`. Setup returns a nonzero exit status when installation fails.
+
+To test a packaged executable, use the installer acceptance script on Windows with the supported game and prerequisites available. It creates a disposable multiplayer installation, records the result in the selected evidence directory, and checks repair, identity and save preservation, and refusal of an unrelated destination. Allow about 35 GB for the two game copies present during repair.
+
+```powershell
+.\misc\boyhouse\installer\test_install.ps1 -Installer C:\build\friend-installer\release\Boyhouse-Skyrim-Setup.exe -GameDir 'C:\Program Files (x86)\Steam\steamapps\common\Skyrim Special Edition' -Evidence C:\build\friend-installer\acceptance
+```
