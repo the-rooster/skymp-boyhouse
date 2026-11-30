@@ -1,5 +1,13 @@
 # Actor dialogue in the Bannered Mare
 
+## Original encounters across the five masters
+
+The server derived 217 distinct pairs of placed NPCs from 395 original scenes whose two speakers start enabled in the same cell. It tested each speaking order on a fresh personal campaign using the installed Skyrim, Update, Dawnguard, HearthFires and Dragonborn masters. The fixture privately materialized the two original NPC references and enrolled the 900 dialogue quests. It supplied the encounter and game hour. The original actor IDs seeded the campaign's random draw so successive builds saw the same choices.
+
+Of **434 ordered encounters**, **75 started a quest** and **48 distinct quests** started. The test checked each accepted journal after SQLite acknowledged the write. Every declined start preserved the owner's journal. Ten exterior events were outside the interior-only fixture used for these numbers. Story conditions, unavailable participants and unsupported scene or shutdown behavior account for the other results. A controlled earlier comparison showed one shared record-reader change moving 8 starts across 6 quests to 71 starts across 46. It recognizes an empty Creation Kit fragment header paired with its owning quest. Nonempty or ambiguous fragment records still require execution support.
+
+**32-player admission and storage.** On Boyhouse, 16 parties concurrently triggered Hulda and Mikael's original Bannered Mare exchange. In the baseline run, the median warm native quest start took 211 ms, and the last party waited 3,137 ms for a durable handoff. With the winning placed-actor index and an async saver that wakes when work arrives, the clean build measured 24 ms and 354 ms respectively. All 192 expected topic packets reached their own parties. Zero reached another party. The final run's 95th-percentile packet observation delay was 43 ms with a 15 ms polling interval. A separate process-restart scenario restored the two owners and admitted the repeat at game hour 124. These timings cover this encounter and host load.
+
 ## Current original-world checks
 
 The five unmodified masters selected the original Bannered Mare conversation for Hulda and Mikael in 16 independent campaigns. Each campaign received a trusted server-side actor-dialogue event and supplied its own two private NPCs. The original Whiterun node (Skyrim 0x018955) supplied six quest entries, and its conditions and alias checks admitted Skyrim 0x017F32. Skyrim supplied the quest, aliases, scene and six dialogue topics. The test enrolled the quest and supplied the event time.
