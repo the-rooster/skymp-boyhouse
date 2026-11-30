@@ -476,6 +476,18 @@ void SendToCampaignObservers(MpActor& actor, const IMessageBase& message)
 }
 }
 
+void MpActor::NotifyCampaignDeath(MpActor& killer, const ActorValues& previous)
+{
+  // Publication and re-projection have succeeded. The original private NPC
+  // can only revive through its world reset or an authored effect.
+  auto message = GetDeathStateMsg({}, true, false);
+  message.tIsDead->refrId = 0;
+  SendToCampaignObservers(*this, message);
+  DeathEvent event(this, &killer, previous.healthPercentage,
+                   previous.magickaPercentage, previous.staminaPercentage, false);
+  event.Fire(GetParent());
+}
+
 void MpActor::SendCampaignFactionsUpdate()
 {
   UpdatePropertyMessage message;
@@ -1486,6 +1498,8 @@ void MpActor::Init(WorldState* worldState, uint32_t formId, bool hasChangeForm)
 
 void MpActor::Kill(MpActor* killer, bool shouldTeleport)
 {
+  if (GetDynamicFields().GetValueDump(CampaignReferenceBinding::kProperty) != "null")
+    throw std::runtime_error("Private actor death and reset require a campaign transaction");
   if (shouldTeleport)
     RequireActorPositionMutation(*this);
   spdlog::trace("MpActor::Kill {:x} - killer is {:x}", GetFormId(),
@@ -1590,6 +1604,8 @@ void MpActor::RespawnWithDelay(bool shouldTeleport)
 
 void MpActor::Respawn(bool shouldTeleport)
 {
+  if (GetDynamicFields().GetValueDump(CampaignReferenceBinding::kProperty) != "null")
+    throw std::runtime_error("Private actor death and reset require a campaign transaction");
   if (IsDead() == false) {
     return;
   }
@@ -1694,6 +1710,8 @@ void MpActor::SetRespawnTime(float time)
 
 void MpActor::SetIsDead(bool isDead)
 {
+  if (GetDynamicFields().GetValueDump(CampaignReferenceBinding::kProperty) != "null")
+    throw std::runtime_error("Private actor death and reset require a campaign transaction");
   spdlog::trace("MpActor::SetIsDead {:x} - isDead: {}", GetFormId(), isDead);
 
   constexpr bool kShouldTeleport = false;

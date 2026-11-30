@@ -98,7 +98,15 @@ class ProjectionFeed {
     const { references, ...metadata } = manifest;
     if (state.sequence >= Number.MAX_SAFE_INTEGER) throw Error("Projection sequence exhausted");
     ++state.sequence;
-    const pending = { token, actor, encoded, scenePhaseVersion: state.scenePhaseVersion, sceneFacingVersion: state.sceneFacingVersion, playerDialogueVersion: state.playerDialogueVersion, sharedDialogueVersion: state.sharedDialogueVersion, attempt: captured?.attempt, proof: captured?.proof };
+    const pending = {
+      token, actor, encoded,
+      scenePhaseVersion: state.scenePhaseVersion,
+      sceneFacingVersion: state.sceneFacingVersion,
+      playerDialogueVersion: state.playerDialogueVersion,
+      sharedDialogueVersion: state.sharedDialogueVersion,
+      linkedDialogueVersion: state.linkedDialogueVersion,
+      attempt: captured?.attempt, proof: captured?.proof,
+    };
     state.released = null;
     state.pending = pending;
     state.context = this.context(user);
@@ -284,6 +292,7 @@ class ProjectionFeed {
         state.sceneFacingVersion = state.scenePhaseVersion === 2 && packet.sceneFacingVersion === 1 ? 1 : 0;
         state.playerDialogueVersion = packet.playerDialogueVersion === 2 ? 2 : 0;
         state.sharedDialogueVersion = packet.sharedDialogueVersion === 1 ? 1 : 0;
+        state.linkedDialogueVersion = state.playerDialogueVersion === 2 && packet.linkedDialogueVersion === 1 ? 1 : 0;
         state.session = packet.sessionId;
         this.publish(user, state);
         return;

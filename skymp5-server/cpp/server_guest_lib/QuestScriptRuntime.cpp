@@ -1,6 +1,8 @@
 #include "QuestScriptRuntime.h"
 #include "ActorDialogueConditions.h"
 #include "CampaignCondition.h"
+#include "CampaignDeathHandlers.h"
+#include "EvaluateTemplate.h"
 #include "CampaignFactionApi.h"
 #include "CampaignInventoryApi.h"
 #include "CampaignReferenceBinding.h"
@@ -12,6 +14,7 @@
 #include "QuestJobContent.h"
 #include "QuestJobRunner.h"
 #include "QuestJournal.h"
+#include "CampaignDialogueHistory.h"
 #include "QuestNewGameStarts.h"
 #include "QuestVmState.h"
 #include "StoryQuestSchedule.h"
@@ -2341,6 +2344,8 @@ struct PlayerDialogueRecord
   uint32_t topic = 0, quest = 0, branch = 0, rootTopic = 0;
   espm::SharedDialogueResponse shared;
   std::vector<uint32_t> links;
+  bool topLevel = false, invisibleContinue = false, sayOnce = false;
+  uint32_t nextInfo = 0, nextTopic = 0;
   std::optional<espm::DialogueEndFragment> end;
 };
 
@@ -2436,7 +2441,7 @@ bool RequiresDifferentSpeaker(const espm::LookupResult& info, uint32_t speaker,
 }
 
 PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
-                                        uint32_t id)
+                                        uint32_t id, bool visibleChoice = true)
 {
   auto& world = *actor.GetParent();
   auto& browser = world.GetEspm().GetBrowser();
@@ -2502,7 +2507,8 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
   const auto tv =
     words(topic, { "QNAM", "BNAM", "TIFC", "DATA", "SNAM", "FULL" },
           { "PNAM", "EDID" });
-  if (!tv.at("FULL") || tv.at("DATA") || tv.at("TIFC") != siblings.size() ||
+  if ((visibleChoice && (!tv.count("FULL") || !tv.at("FULL"))) ||
+      tv.at("DATA") || tv.at("TIFC") != siblings.size() ||
       tv.at("SNAM") != 0x54535543 ||
       topic.ToGlobalId(tv.at("QNAM")) != result.quest)
     throw std::runtime_error("Unsupported original player topic");
@@ -2511,8 +2517,9 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
   const auto bv =
     words(branch, { "QNAM", "TNAM", "DNAM", "SNAM" }, { "EDID" });
   if (branch.ToGlobalId(bv.at("QNAM")) != result.quest || bv.at("TNAM") ||
-      bv.at("DNAM") != 1 || !bv.at("SNAM"))
+      bv.at("DNAM") > 1 || !bv.at("SNAM"))
     throw std::runtime_error("Unsupported original dialogue branch");
+  result.topLevel = bv.at("DNAM") == 1;
   result.rootTopic = branch.ToGlobalId(bv.at("SNAM"));
 
   const auto quest = lookup(result.quest, "QUST");
@@ -2570,8 +2577,13 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
         throw std::runtime_error("Invalid player dialogue topic links");
       result.links.push_back(info.ToGlobalId(raw));
     } else if (tag == "ENAM") {
-      if (flags || word(data, size))
+      const auto bits = word(data, size);
+      if (flags || (bits != 0 && bits != 0x40 && bits != 0x44))
         throw std::runtime_error("Unsupported player INFO flags or timer");
+      result.invisibleContinue = (bits & 0x40) != 0;
+      result.sayOnce = (bits & 4) != 0;
+      if (result.sayOnce && CampaignDialogueHistory::Completed(actor, id))
+        throw std::runtime_error("Original response was already completed");
       flags = true;
     } else if (tag == "CNAM") {
       if (size != 1 || *data)
@@ -2610,6 +2622,28 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
   return result;
 }
 
+// A single invisible continuation has two original NPC replies and one
+// player choice. Only a unique, unlinked stage-ending target can be folded.
+void ResolveDialogueContinuation(MpActor& actor, MpActor& speaker,
+                                 PlayerDialogueRecord& source)
+{
+  if (!source.invisibleContinue) return;
+  if (source.end || source.links.size() != 1)
+    throw std::runtime_error("Unsupported invisible dialogue continuation");
+  const auto topic = source.links.front();
+  const auto& infos = actor.GetParent()->GetEspm().GetBrowser().PlayerTopicInfos(topic);
+  if (infos.size() != 1)
+    throw std::runtime_error("Invisible continuation requires one original response");
+  const auto child = ReadPlayerDialogue(actor, speaker, infos.front(), false);
+  if (child.quest != source.quest || child.topic != topic || child.topLevel ||
+      child.rootTopic != topic || !child.links.empty() || !child.end ||
+      child.invisibleContinue || child.shared.info)
+    throw std::runtime_error("Unsupported linked dialogue stage");
+  source.nextInfo = infos.front();
+  source.nextTopic = topic;
+  source.end = child.end;
+}
+
 PlayerDialogueRecord PlayerDialoguePath(MpActor& actor, MpActor& speaker,
                                         const std::vector<uint32_t>& history)
 {
@@ -2619,7 +2653,8 @@ PlayerDialogueRecord PlayerDialoguePath(MpActor& actor, MpActor& speaker,
   std::set<uint32_t> seen;
   for (const auto id : history) {
     auto current = ReadPlayerDialogue(actor, speaker, id);
-    if (!seen.insert(id).second ||
+    ResolveDialogueContinuation(actor, speaker, current);
+    if (!current.topLevel || !seen.insert(id).second ||
         (previous ? previous->end || previous->branch != current.branch ||
              std::find(previous->links.begin(), previous->links.end(),
                        current.topic) == previous->links.end()
@@ -2716,17 +2751,20 @@ Json QuestScriptRuntime::PlayerDialogueChoices(
       std::optional<PlayerDialogueRecord> item;
       try {
         item = ReadPlayerDialogue(actor, speaker, id);
+        ResolveDialogueContinuation(actor, speaker, *item);
       } catch (const std::exception&) {
         continue; // Unsupported or ineligible choices never enter the offer.
       }
-      if (previous ? item->branch != previous->branch
-                   : item->topic != item->rootTopic)
+      if (!item->topLevel || (previous ? item->branch != previous->branch
+                   : item->topic != item->rootTopic))
         continue;
       if (choices.size() >= 64)
         throw std::runtime_error("Too many player dialogue choices");
       Json choice = { { "info", id }, { "topic", item->topic } };
       if (item->shared.info)
         choice["sharedResponse"] = true;
+      if (item->nextInfo)
+        choice["linkedReply"] = true;
       choices.push_back(std::move(choice));
     }
   });
@@ -2758,7 +2796,7 @@ QuestScriptRuntime::DialogueTurn QuestScriptRuntime::CapturePlayerDialogue(
   const bool scripted = turn.end.has_value();
   snapshot.Validate(actor);
   return {
-    turn.topic, turn.shared.info, turn.shared.lines,
+    turn.topic, turn.shared.info, turn.shared.lines, turn.nextInfo, turn.nextTopic,
     [snapshot, who, validate, scripted, original, id = history.back(),
      used = false]() mutable -> std::shared_ptr<const SaveReceipt> {
       if (used)
@@ -2778,7 +2816,9 @@ QuestScriptRuntime::DialogueTurn QuestScriptRuntime::CapturePlayerDialogue(
           world.GetEspm().GetBrowser().LookupById(current.quest);
         const auto metadata =
           espm::QuestScriptData::Read(record.rec, world.GetEspmCache());
-        const PlayerDialogueEnd end{ id, original, current.end.value() };
+        if (current.sayOnce) CampaignDialogueHistory::Complete(actor, id);
+        const PlayerDialogueEnd end{ current.nextInfo ? current.nextInfo : id,
+                                     original, current.end.value() };
         Execute(actor, current.quest, 0, metadata, LoadCampaignScripts(world),
                 0, nullptr, 0, nullptr, {}, false, {}, {}, {}, nullptr,
                 nullptr, Pickup::None, {}, &end);
@@ -2839,6 +2879,56 @@ void QuestScriptRuntime::CollectMiscItem(
           context.target, "OnActivate", context.source, nullptr, {}, false, {},
           {}, {}, nullptr, nullptr,
           defaultOnly ? Pickup::DefaultOnly : Pickup::Activate, guestPickup);
+}
+
+std::shared_ptr<const SaveReceipt> QuestScriptRuntime::KillPrivateActor(
+  MpActor& player, MpActor& target, float previousHealth)
+{
+  const auto original = PrivateNpcInReach(player, target);
+  auto& owner = QuestJournal::Owner(player);
+  auto& world = *player.GetParent();
+  const bool ordinary = EvaluateTemplate<espm::NPC_::UseBaseData>(
+    &world, target.GetBaseId(), target.GetTemplateChain(),
+    [&](const auto& record, const auto& npc) {
+      std::optional<uint32_t> flags;
+      espm::RecordHeaderAccess::IterateFields(record.rec,
+        [&](const char* tag, uint32_t size, const char* bytes) {
+          if (std::memcmp(tag, "ACBS", 4)) return;
+          if (flags || size != 24) throw std::runtime_error("Invalid actor base death flags");
+          uint32_t raw;
+          std::memcpy(&raw, bytes, 4);
+          flags = raw;
+        }, world.GetEspmCache());
+      // Female, Respawn and Auto-calc stats do not alter first-death
+      // dispatch. An original cell reset is a distinct occurrence.
+      return flags && !(*flags & ~0x19u) && !npc.isEssential && !npc.isProtected;
+    });
+  if (!ordinary)
+    throw std::runtime_error("Private lethal hit requires ordinary actor death flags");
+  const auto visit = &player == &owner ? WorldState::GuestPickupCheck{} :
+    world.CaptureGuestPickup(player, owner);
+  if (&player != &owner && !visit)
+    throw std::runtime_error("Private death requires a released party visitor");
+  const auto epoch = target.GetWorldInstanceEpoch();
+  auto current = [&] {
+    return (!visit || visit()) && target.GetWorldInstanceEpoch() == epoch &&
+      target.GetActorValues().healthPercentage == previousHealth &&
+      PrivateNpcInReach(player, target) == original;
+  };
+  const auto previous = target.GetActorValues();
+  const auto receipt = QuestJournal::AtomicDurable(player, [&] {
+    QuestJournal::StagePrivateDeath(player, target, current);
+    Execute(player, 0, 0, {}, LoadCampaignScripts(world), original, "OnDeath", 0x14,
+            nullptr, {}, false, {}, {}, {}, nullptr, nullptr, Pickup::None, {}, nullptr, current);
+  });
+  // Notification reentry cannot roll back a sealed physical death or repeat
+  // its original script. A replacement projection includes the corpse state.
+  try {
+    target.NotifyCampaignDeath(player, previous);
+  } catch (const std::exception& error) {
+    world.logger->error("Private death notification failed: {}", error.what());
+  }
+  return receipt;
 }
 
 void QuestScriptRuntime::ValidateNonlethalPlayerHit(MpActor& player,
@@ -2934,7 +3024,7 @@ bool QuestScriptRuntime::Execute(
   const std::string& contentManifest, const QuestJobClock& clock,
   std::optional<QuestJobTimerAnchor>* timerAnchor, StartupProbe* startup,
   Pickup pickup, const std::function<bool()>& guestPickup,
-  const PlayerDialogueEnd* dialogue)
+  const PlayerDialogueEnd* dialogue, const std::function<bool()>& death)
 {
   if (!actor.GetParent())
     throw std::runtime_error("Unregistered campaign actor");
@@ -3447,20 +3537,19 @@ bool QuestScriptRuntime::Execute(
                                         .ToFormId(world.espmFiles),
             event.added });
     }
-    CampaignInventoryApi::Register(
-      vm, actor, formId,
-      [&](auto event) {
+    const auto queueInventory = [&](CampaignInventoryApi::Event event) {
         if (inventoryEvents.size() >= 4096)
           throw std::runtime_error("Campaign inventory event limit exceeded");
         inventoryEvents.push_back(event);
-      },
-      [&](uint32_t id) {
+      };
+    const auto readItemGlobal = [&](uint32_t id) {
         const auto key = FormDesc::FromFormId(id, world.espmFiles).ToString();
         const auto saved = state.GetGlobal(key);
         return saved
           ? *saved
           : GlobalDefault(world.GetEspm().GetBrowser().LookupById(id), world);
-      });
+      };
+    CampaignInventoryApi::Register(vm, actor, formId, queueInventory, readItemGlobal);
 
     for (const auto& [cls, type] :
          std::vector<std::pair<std::string, std::string>>{
@@ -4032,6 +4121,7 @@ bool QuestScriptRuntime::Execute(
     };
     uint32_t guestQuest = 0;
     execute = [&](uint32_t targetId, uint16_t targetStage, bool managedEntry) {
+      QuestJournal::RequireDeathStage(actor, targetId, targetStage);
       if (guestPickup && targetId != guestQuest)
         throw std::runtime_error("Guest pickup reached another quest");
       if (pickup != Pickup::None &&
@@ -4710,6 +4800,33 @@ bool QuestScriptRuntime::Execute(
         throw std::runtime_error(
           "Original INFO did not reach its authored stage");
       changed = true;
+    } else if (death) {
+      auto& target = *loaded->AsActor();
+      // A live alias can confer protection or additional events even without
+      // a script attached directly to the actor record.
+      const auto journal = QuestJournal::Snapshot(actor);
+      for (const auto& [key, progress] : journal.at("quests").items()) {
+        if (progress.at("running") != true) continue;
+        const auto id = FormDesc::FromString(key).ToFormId(world.espmFiles);
+        for (const auto& alias : definitions(id).aliases) {
+          if (alias.kind != espm::QuestAliasDefinition::Kind::Reference) continue;
+          const auto saved = state.GetAliasBinding(key + "/alias:" + std::to_string(alias.id));
+          if (!saved || (saved->is_null() && !(alias.flags & 2)) ||
+              (!saved->is_null() && (!saved->is_string() || *saved == questKey(loadedReference))))
+            throw std::runtime_error("Private death requires a known actor outside live quest aliases");
+        }
+      }
+      const auto receiver = resolve(loadedReference);
+      for (const auto& [id, stage] : CampaignDeathHandlers::Inspect(
+             actor, target, loadedReference, vm, receiver, formId, resolve))
+        QuestJournal::AuthorizeDeathStage(actor, id, stage);
+      const auto killer = &QuestJournal::Owner(actor) == &actor ?
+        resolve(0x14) : actor.ToGameObject();
+      vm.SendEventSynchronous(receiver, "OnDying", { VarValue(killer.get()) }, stack);
+      vm.SendEventSynchronous(receiver, "OnDeath", { VarValue(killer.get()) }, stack);
+      CampaignInventoryApi::AddDeathItems(actor, target, loadedReference,
+                                          queueInventory, readItemGlobal);
+      changed = true;
     } else if (referenceEvent && !job) {
       if (std::string_view(referenceEvent) == "OnHit") {
         dispatchReferenceEvent(loadedReference, referenceEvent, {}, true);
@@ -4844,7 +4961,7 @@ bool QuestScriptRuntime::Execute(
       // a rejected diagnostic. Unwind before the journal can publish anything.
       throw StartupExercised{};
     });
-  } else if (job || dialogue)
+  } else if (job || dialogue || death)
     run();
   else
     QuestJournal::Atomic(actor, run);

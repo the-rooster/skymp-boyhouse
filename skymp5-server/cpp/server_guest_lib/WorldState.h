@@ -181,7 +181,8 @@ private:
     const std::vector<CampaignVisibilityChange>& visibility,
     const std::vector<CampaignFactionChange>& factions,
     const std::function<void()>& validateReads, bool durable = false,
-    const std::shared_ptr<CampaignMovementPlan>& movement = {});
+    const std::shared_ptr<CampaignMovementPlan>& movement = {},
+    MpActor* dying = nullptr);
 
 public:
   // Storage capabilities can be supplied by the host. Call this before

@@ -159,6 +159,7 @@ export class CampaignProjectionService extends ClientListener {
             content.responseCount >= 1 && content.responseCount <= 64 ?
                 { responseInfo: content.responseInfo, responseCount: content.responseCount } : undefined;
         if (!shared) return;
+        const continuation = content.continuation === undefined ? {} : { continuation: content.continuation };
         try {
             if (typeof content.conversation !== 'string' || !/^[a-f0-9]{32}$/.test(content.conversation))
                 return;
@@ -181,7 +182,7 @@ export class CampaignProjectionService extends ClientListener {
                 const text = engine.playerDialogueText(
                     speaker,
                     epoch,
-                    { topic: content.topic, info: content.info, ...shared },
+                    { topic: content.topic, info: content.info, ...shared, ...continuation },
                     true
                 );
                 if (text) {
@@ -270,7 +271,7 @@ export class CampaignProjectionService extends ClientListener {
                 const text = engine.playerDialogueText(
                     speaker,
                     epoch,
-                    { topic: content.topic, info: content.info, ...shared },
+                    { topic: content.topic, info: content.info, ...shared, ...continuation },
                     true
                 );
                 if (!text || !text.lines.length) throw Error('Original dialogue reply unavailable');

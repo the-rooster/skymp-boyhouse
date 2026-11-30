@@ -184,4 +184,25 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
       ...(widerJail ? { radius: 512, ownerScopedPropMotions: 6 } : {}),
     }) + '\n',
   );
+  async function turnIn() {
+    activate(guest);
+    const first = await expectPacket(guest, 'open', 1);
+    const info = 0x6a6fa;
+    assert.ok(first.choices.some(choice => choice.info === info && choice.linkedReply),
+      "Missing original linked choice in " + JSON.stringify(first.choices));
+    assert.ok(!first.choices.some(choice => choice.info === 0xe4905));
+    const turn = {conversation: first.conversation, index: 1, info};
+    send(guest, {action: 'begin', ...turn});
+    for (const packet of [await expectPacket(guest, 'read', 1), await expectPacket(host, 'observe', 1)]) {
+      assert.equal(packet.info, info);
+      assert.deepEqual(packet.continuation, {topic: 0xe48f0, info: 0xe4905});
+    }
+    send(guest, {action: 'end', ...turn});
+    await expectPacket(guest, 'close');
+    await expectPacket(host, 'observeEnd', 1);
+    send(guest, {action: 'end', ...turn});
+    await sleep(150);
+    assert.deepEqual(drain(other), []);
+  }
+  return {players, turnIn};
 };

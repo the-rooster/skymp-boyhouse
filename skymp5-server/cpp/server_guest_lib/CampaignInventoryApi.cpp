@@ -119,6 +119,65 @@ void RequireWornDefault(MpActor& actor, uint32_t original, uint32_t outfitId)
 }
 }
 
+namespace {
+void AddOriginalItems(MpActor& actor, MpObjectReference& target, uint32_t targetId,
+                      uint32_t requested, uint32_t count,
+                      const std::function<void(CampaignInventoryApi::Event)>& queueEvent,
+                      const std::function<float(uint32_t)>& readGlobal)
+{
+  const auto& browser = actor.GetParent()->GetEspm().GetBrowser();
+  const auto record = browser.LookupById(requested);
+  std::map<uint32_t, uint32_t> items;
+  if (record.rec && !record.rec->IsDeleted() &&
+      record.rec->GetType() == "LVLI") {
+    if (!count)
+      return;
+    const auto roll = CampaignRewardContext::Start(actor);
+    std::seed_seq seed{ 0x4c564c49u, roll.seedHigh, roll.seedLow,
+                        roll.ordinal, requested };
+    std::mt19937 random(seed);
+    LeveledListUtils::Options options{ readGlobal, &random, true };
+    items = LeveledListUtils::EvaluateListRecurse(
+      browser, record, count, roll.level, nullptr, &options);
+  } else {
+    CampaignInventoryApi::RequireBaseItem(actor, requested);
+    if (count)
+      items.emplace(requested, count);
+  }
+  if (!items.empty()) {
+    QuestJournal::EditInventory(actor, target, [&](Inventory& inventory) {
+      for (const auto& [item, amount] : items) {
+        CampaignInventoryApi::RequireBaseItem(actor, item);
+        if (Total(inventory, item) + amount > INT_MAX)
+          throw std::overflow_error("Papyrus inventory count overflow");
+        inventory.AddItem(item, amount);
+      }
+    });
+    for (const auto& [item, amount] : items)
+      queueEvent({ targetId, item, amount, 0, true });
+  }
+}
+}
+
+void CampaignInventoryApi::AddDeathItems(
+  MpActor& actor, MpActor& corpse, uint32_t original,
+  const std::function<void(Event)>& queueEvent,
+  const std::function<float(uint32_t)>& readGlobal)
+{
+  auto& world = *corpse.GetParent();
+  const auto item = EvaluateTemplate<espm::NPC_::UseTraits>(
+    &world, corpse.GetBaseId(), corpse.GetTemplateChain(),
+    [](const auto& record, const auto& npc) {
+      return record.ToGlobalId(npc.deathItem);
+    });
+  if (item) {
+    const auto record = world.GetEspm().GetBrowser().LookupById(item);
+    if (!record.rec || record.rec->IsDeleted() || record.rec->GetType() != "LVLI")
+      throw std::runtime_error("Private death item requires an original leveled item list");
+    AddOriginalItems(actor, corpse, original, item, 1, queueEvent, readGlobal);
+  }
+}
+
 void CampaignInventoryApi::Register(VirtualMachine& vm, MpActor& actor,
                                     FormId formId,
                                     std::function<void(Event)> queueEvent,
@@ -158,37 +217,7 @@ void CampaignInventoryApi::Register(VirtualMachine& vm, MpActor& actor,
       const auto count = Count(args[1]);
       Silent(args[2]);
       auto& target = CampaignReferenceBinding::Resolve(actor, targetId);
-      const auto& browser = actor.GetParent()->GetEspm().GetBrowser();
-      const auto record = browser.LookupById(requested);
-      std::map<uint32_t, uint32_t> items;
-      if (record.rec && !record.rec->IsDeleted() &&
-          record.rec->GetType() == "LVLI") {
-        if (!count)
-          return VarValue::None();
-        const auto roll = CampaignRewardContext::Start(actor);
-        std::seed_seq seed{ 0x4c564c49u, roll.seedHigh, roll.seedLow,
-                            roll.ordinal, requested };
-        std::mt19937 random(seed);
-        LeveledListUtils::Options options{ readGlobal, &random, true };
-        items = LeveledListUtils::EvaluateListRecurse(
-          browser, record, count, roll.level, nullptr, &options);
-      } else {
-        RequireBaseItem(actor, requested);
-        if (count)
-          items.emplace(requested, count);
-      }
-      if (!items.empty()) {
-        QuestJournal::EditInventory(actor, target, [&](Inventory& inventory) {
-          for (const auto& [item, amount] : items) {
-            RequireBaseItem(actor, item);
-            if (Total(inventory, item) + amount > INT_MAX)
-              throw std::overflow_error("Papyrus inventory count overflow");
-            inventory.AddItem(item, amount);
-          }
-        });
-        for (const auto& [item, amount] : items)
-          queueEvent({ targetId, item, amount, 0, true });
-      }
+      AddOriginalItems(actor, target, targetId, requested, count, queueEvent, readGlobal);
       return VarValue::None();
     });
   vm.RegisterFunction(

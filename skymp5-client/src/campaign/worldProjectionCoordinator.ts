@@ -47,7 +47,7 @@ export class WorldProjectionCoordinator {
         try {
             this.transport.block(); this.engine.cancel();
             this.transport.send({ customPacketType: 'boyhouse.projection', protocolVersion: 2,
-                action: 'hello', scenePhaseVersion: 2, playerDialogueVersion: 2, ...(this.engine.supportsSharedDialogue ? {sharedDialogueVersion: 1} : {}), ...(this.engine.supportsSceneFacing ? {sceneFacingVersion: 1} : {}), sessionId: session });
+                action: 'hello', scenePhaseVersion: 2, playerDialogueVersion: 2, linkedDialogueVersion: 1, ...(this.engine.supportsSharedDialogue ? {sharedDialogueVersion: 1} : {}), ...(this.engine.supportsSceneFacing ? {sceneFacingVersion: 1} : {}), sessionId: session });
         } catch (error) { this.fail(error); }
     }
 

@@ -3,6 +3,11 @@
 const { randomBytes } = require('node:crypto');
 const TYPE = 'boyhouse.playerDialogue';
 
+function canPresentTurn(turn, release) {
+  return (turn.responseInfo === undefined || release.sharedDialogueVersion === 1) &&
+    (!turn.continuation || release.linkedDialogueVersion === 1);
+}
+
 // A normal, accepted player activation mints the conversation. The socket can
 // choose an offered INFO and finish reading its original reply. The server retains
 // the original response path, phase identity and one-use native completion.
@@ -87,7 +92,8 @@ class PlayerDialogue {
 
   choices(actor, speaker, path, release) {
     return this.adapter.choices(actor, speaker, path).filter(
-      choice => !choice.sharedResponse || release.sharedDialogueVersion === 1,
+      choice => (!choice.sharedResponse || release.sharedDialogueVersion === 1) &&
+        (!choice.linkedReply || release.linkedDialogueVersion === 1),
     );
   }
 
@@ -171,9 +177,15 @@ class PlayerDialogue {
           throw Error('Unissued dialogue choice');
         const path = [...c.path, packet.info];
         const turn = this.adapter.capture(c.actor, c.speaker, path);
-        const shared = turn.responseInfo === undefined ? {} :
-          { responseInfo: turn.responseInfo, responseCount: turn.responseCount };
-        c.turn = { info: packet.info, finish: turn.finish, shared };
+        if (!canPresentTurn(turn, c.release))
+          throw Error('Client cannot present this dialogue turn');
+        const response = {};
+        if (turn.responseInfo !== undefined) {
+          response.responseInfo = turn.responseInfo;
+          response.responseCount = turn.responseCount;
+        }
+        if (turn.continuation) response.continuation = turn.continuation;
+        c.turn = { info: packet.info, finish: turn.finish, response };
         c.expires = this.now() + 120000;
         this.adapter.send(user, {
           customPacketType: TYPE,
@@ -184,7 +196,7 @@ class PlayerDialogue {
           speaker: c.speaker,
           topic: turn.topic,
           info: packet.info,
-          ...shared,
+          ...response,
         });
         try {
           this.observe(c, turn.topic);
@@ -233,7 +245,7 @@ class PlayerDialogue {
       const user = this.adapter.user(actor);
       const view = this.view(user, actor, c.speaker, c.owner);
       if (!view || view.manifest.identity !== c.identity ||
-          (c.turn.shared.responseInfo && view.release.sharedDialogueVersion !== 1)) continue;
+          !canPresentTurn(c.turn.response, view.release)) continue;
       c.observers.set(user, view.release);
       this.adapter.send(user, {
         customPacketType: TYPE,
@@ -242,7 +254,7 @@ class PlayerDialogue {
         speaker: c.speaker,
         topic,
         info: c.turn.info,
-        ...c.turn.shared,
+        ...c.turn.response,
         conversation: c.id,
         index: c.index,
       });

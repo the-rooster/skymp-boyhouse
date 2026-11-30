@@ -23,6 +23,7 @@ node misc/boyhouse/protocol-smoke.cjs --projection --automatic-doors
 node misc/boyhouse/protocol-smoke.cjs --projection --changed-interiors
 node misc/boyhouse/protocol-smoke.cjs --projection --player-dialogue
 node misc/boyhouse/protocol-smoke.cjs --projection --player-dialogue --shors
+node misc/boyhouse/protocol-smoke.cjs --projection --player-dialogue --shors --redbelly
 node misc/boyhouse/protocol-smoke.cjs --projection --community --new-game
 node misc/boyhouse/protocol-smoke.cjs --projection --dialogue
 node misc/boyhouse/storage-smoke.cjs

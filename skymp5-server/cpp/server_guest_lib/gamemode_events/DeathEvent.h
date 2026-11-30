@@ -10,7 +10,7 @@ public:
   DeathEvent(MpActor* actor_, MpActor* optionalKiller_,
              float healthPercentageBeforeDeath_,
              float magickaPercentageBeforeDeath_,
-             float staminaPercentageBeforeDeath_);
+             float staminaPercentageBeforeDeath_, bool defaultRespawn_ = true);
 
   const char* GetName() const override;
 
@@ -24,6 +24,7 @@ public:
 private:
   void OnFireSuccess(WorldState*) override;
 
+  bool defaultRespawn;
   MpActor* actor = nullptr;
   MpActor* optionalKiller = nullptr;
   float healthPercentageBeforeDeath = 0.f;

@@ -102,12 +102,13 @@ public:
   // response history. Only the captured turn can complete its original INFO.
   // The server hit handler may apply nonlethal damage if every original
   // OnHit recipient resolves to an empty handler in its current state.
+  static std::shared_ptr<const SaveReceipt> KillPrivateActor(MpActor& player, MpActor& target, float previousHealth);
   static void ValidateNonlethalPlayerHit(MpActor& player, MpActor& target);
   static nlohmann::json PlayerDialogueChoices(
     MpActor& actor, MpActor& speaker, const std::vector<uint32_t>& completed);
   struct DialogueTurn
   {
-    uint32_t topic, responseInfo, responseCount;
+    uint32_t topic, responseInfo, responseCount, nextInfo, nextTopic;
     std::function<std::shared_ptr<const SaveReceipt>()> finish;
   };
   static DialogueTurn CapturePlayerDialogue(MpActor& actor, MpActor& speaker,
@@ -193,5 +194,5 @@ private:
     std::optional<QuestJobTimerAnchor>* timerAnchor = nullptr,
     StartupProbe* startup = nullptr, Pickup pickup = Pickup::None,
     const std::function<bool()>& guestPickup = {},
-    const PlayerDialogueEnd* dialogue = nullptr);
+    const PlayerDialogueEnd* dialogue = nullptr, const std::function<bool()>& death = {});
 };

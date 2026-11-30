@@ -167,3 +167,40 @@ test('legacy players keep direct choices and cannot render a shared response as 
   assert.ok(f.packets.some(([u,m]) => u === 2 && m.action === 'read'));
   assert.ok(!f.packets.some(([,m]) => m.action === 'observe'));
 });
+
+test('only capable participants receive a composite original dialogue turn', () => {
+  const f = fixture();
+  const continuation = {topic: 110, info: 111};
+  f.p.adapter.choices = () => [{info: 11, topic: 22, linkedReply: true}];
+  f.p.adapter.capture = () => ({topic: 22, continuation, finish: () => true});
+  f.p.activate(2, 2, 8);
+  assert.equal(f.packets.length, 0);
+  f.advance(350);
+  f.views.get(2).release.linkedDialogueVersion = 1;
+  f.p.activate(2, 2, 8);
+  f.send('begin', 1, 11);
+  assert.deepEqual(f.packets.find(([,m]) => m.action === 'read')[1].continuation, continuation);
+  assert.equal(f.packets.some(([,m]) => m.action === 'observe'), false);
+});
+
+test('a shared response with a linked reply requires both capabilities for each reader', () => {
+  const continuation = { topic: 220, info: 221 };
+  for (const [sharedDialogueVersion, linkedDialogueVersion] of [[1, 1], [0, 1], [1, 0]]) {
+    const f = fixture({ responseInfo: 900, responseCount: 2, continuation });
+    f.p.adapter.choices = () => [{ info: 11, topic: 111, sharedResponse: true, linkedReply: true }];
+    f.views.get(2).release.linkedDialogueVersion = 1;
+    Object.assign(f.views.get(1).release, { sharedDialogueVersion, linkedDialogueVersion });
+    f.p.activate(2, 2, 8);
+    f.send('begin', 1, 11);
+    const read = f.packets.find(([, m]) => m.action === 'read')[1];
+    assert.deepEqual([read.responseInfo, read.responseCount, read.continuation], [900, 2, continuation]);
+    const observer = f.packets.find(([, m]) => m.action === 'observe');
+    if (sharedDialogueVersion && linkedDialogueVersion) {
+      assert.equal(observer[0], 1);
+      assert.deepEqual([observer[1].responseInfo, observer[1].responseCount, observer[1].continuation],
+        [900, 2, continuation]);
+    } else {
+      assert.equal(observer, undefined);
+    }
+  }
+});

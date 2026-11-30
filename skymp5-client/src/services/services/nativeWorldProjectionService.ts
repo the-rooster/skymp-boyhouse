@@ -197,7 +197,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         if (speaker?.getFormID() === local && player && player.getDistance(speaker) <= 256) return copy;
     }
 
-    playerDialogueText(copy: number, epoch: string, choice: {topic: number; info: number; responseInfo?: number; responseCount?: number}, response: boolean):
+    playerDialogueText(copy: number, epoch: string, choice: {topic: number; info: number; responseInfo?: number; responseCount?: number; continuation?: unknown}, response: boolean):
         { name: string; prompt: string; lines: string[] } | undefined {
         const speaker = this.playerDialogueSpeaker(copy, epoch);
         if (!speaker) return;
@@ -215,6 +215,13 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
                     choice.responseInfo, choice.responseCount);
             } else {
                 return;
+            }
+            if (choice.continuation !== undefined) {
+                const next = choice.continuation as {topic?: number; info?: number} | null;
+                const valid = (id: unknown): id is number =>
+                    typeof id === 'number' && Number.isInteger(id) && id > 0 && id < 0xff000000;
+                if (!next || !valid(next.info) || !valid(next.topic) || next.info === choice.info) return;
+                lines.push(...this.sp.getPlayerDialogueResponse(id, handle, next.topic, next.info));
             }
         }
         return { name: speaker.getDisplayName(), prompt, lines };
