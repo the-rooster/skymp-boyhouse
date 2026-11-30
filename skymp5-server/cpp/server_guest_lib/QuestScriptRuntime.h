@@ -10,6 +10,7 @@ class MpActor;
 class MpObjectReference;
 class WorldState;
 struct QuestBirthStage;
+class QuestNewGameStarts;
 namespace espm {
 class StoryEventRouteIndex;
 class QuestStartSceneIndex;
@@ -138,7 +139,7 @@ public:
 private:
   friend class QuestJournal;
   static void StartNewGameStage(MpActor& owner, const QuestBirthStage& birth,
-                                const std::vector<PexScript::Lazy>& scripts);
+                                const QuestNewGameStarts& registrations);
   struct StartupProbe;
   enum class Pickup
   {

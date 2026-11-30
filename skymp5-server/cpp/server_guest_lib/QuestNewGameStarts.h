@@ -1,7 +1,8 @@
 #pragma once
-#include "papyrus-vm/PexScript.h"
+#include "papyrus-vm/VirtualMachine.h"
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -33,6 +34,7 @@ public:
     return staged;
   }
   const std::vector<PexScript::Lazy>& Scripts() const { return scripts; }
+  auto ScriptIndex() const { return scriptIndex; }
   const std::map<std::string, std::string>& Skipped() const { return skipped; }
 
 private:
@@ -40,5 +42,6 @@ private:
   std::vector<std::string> started;
   std::vector<QuestBirthStage> staged;
   std::vector<PexScript::Lazy> scripts;
+  std::shared_ptr<const VirtualMachine::ScriptIndex> scriptIndex;
   std::map<std::string, std::string> skipped;
 };
