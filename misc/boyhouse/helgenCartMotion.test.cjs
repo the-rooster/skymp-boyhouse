@@ -9,16 +9,18 @@ const references = [
 ];
 const markers = [0xaa7b7,0xaa7b6,0xaa7c0];
 
-function fixture(count = 2, area = "helgen_cart_test") {
+function fixture(count = 2, area = "helgen_cart_test", convoy = false) {
   const owner = 0xff000001, actors = Array.from({length:count}, (_,i) => owner+i);
   const copies = references.map((_,i) => owner+100+i), identity = "c".repeat(32);
   const instance = "campaign:"+owner+":"+area;
-  const views = actors.map((actor,i) => ({release:{token:String.fromCharCode(97+i).repeat(32),helgenCartVersion:2},
+  const views = actors.map((actor,i) => ({release:{token:(i+1).toString(16).padStart(32,"0"),helgenCartVersion:2,helgenConvoyVersion:convoy ? 1 : 0},
     manifest:{actor,campaignOwner:owner,instance,identity,
       references:references.map(([original,baseId,kind],i) => ({original,baseId,kind,copy:copies[i],disabled:false,deleted:false}))}}));
   const sent = [], moved = [], membership = [...actors];
   const where = pos => ({cellOrWorldDesc:"3c:Skyrim.esm", pos, rot:[0,0,0]});
   const locations = copies.map((_,i) => where([10*i,0,0]));
+  const extras = Array.from({length:Math.max(0,Math.ceil((count-4)/4))},(_,i) => owner+200+i);
+  const whereExtra = id => where([200,extras.indexOf(id)*30,50]);
   const destinations = markers.map((_,i) => where([20*i,-120,40]));
   const originalLocations = structuredClone(locations);
   let time = 1000, member = true, enabled = true, stage40 = false, stage50 = false, stage = 12, failWrite;
@@ -31,12 +33,14 @@ function fixture(count = 2, area = "helgen_cart_test") {
     captureGuestPickup:() => () => member,
   },{
     user:actor => actors.indexOf(actor),
+    parked:() => convoy, extraWagons:() => extras,
+    currentExtraWagons:(_owner,ids) => enabled && ids.every((copy,i) => copy === extras[i]),
     area:() => area,
     activeStage:() => stage,
     hasHalted:() => stage40,
     hasArrived:() => stage50,
-    position:copy => locations[copies.indexOf(copy)].pos,
-    location:copy => locations[copies.indexOf(copy)],
+    position:copy => (locations[copies.indexOf(copy)] ?? whereExtra(copy)).pos,
+    location:copy => locations[copies.indexOf(copy)] ?? whereExtra(copy),
     markerLocation:id => destinations[markers.indexOf(id)],
     setLocation:(copy,loc) => {
       moved.push(copy);
@@ -51,16 +55,57 @@ function fixture(count = 2, area = "helgen_cart_test") {
     send:(user,packet) => sent.push({user,...packet}),
   },() => time);
   function report(user,op,fields = {}) {
-    motion.packet(user,{customPacketType:"boyhouse.helgenCart",version:2,op,run:sent[0].run,
+    motion.packet(user,{customPacketType:"boyhouse.helgenCart",version:sent[0].version,op,run:sent[0].run,
       epoch:views[user]?.release.token,...fields});
   }
-  return {views,motion,owner,copies,sent,report,actors,membership,moved,locations,originalLocations,destinations,
+  return {views,motion,owner,copies,extras,sent,report,actors,membership,moved,locations,originalLocations,destinations,
     step:ms => time+=ms, disable:() => {enabled=false;}, leave:() => {member=false;},
     setStage:value => {stage=value;},
     stage40:() => {stage40=true; stage=40;}, stage50:() => {stage50=true; stage=50;}, failWrite:id => {failWrite=id;},
     ready() {const lease=motion.begin(owner); actors.forEach((_,i) => report(i,"ready")); return lease;}};
 }
 const poses = [[[0,0,0],[0,0,1]],[[10,0,0],[0,0,1]]];
+
+test("five through 32 compatible parked riders occupy unique seats and use only authoritative parked poses",() => {
+  for (const count of [5,8,9,16,31,32]) {
+    const f = fixture(count,"helgen",true);
+    f.ready();
+    const {version,copies,seats} = f.sent[0];
+    assert.equal(version,3);
+    assert.deepEqual(copies,[...f.copies.slice(0,2),...f.extras]);
+    assert.deepEqual(seats,f.actors.map((actor,i) => ({actor,cart:i===0 ? 1 : i<4 ? 0 : 2+Math.floor((i-4)/4),slot:i%4})));
+    assert.equal(new Set(seats.map(s => s.cart+"/"+s.slot)).size,count);
+    assert.equal(f.sent.filter(p => p.op === "begin").length,count);
+    const observed = copies.map(id => [f.motion.api.position(id),[0,0,0]]);
+    f.step(150);
+    f.report(0,"sample",{sequence:1,poses:observed,version:2});
+    f.report(1,"sample",{sequence:1,poses:observed});
+    f.report(0,"sample",{sequence:1,poses:observed.slice(0,-1)});
+    assert.equal(f.sent.filter(p => p.op === "pose").length,0);
+    const shifted = structuredClone(observed);
+    shifted.at(-1)[0][0] += 16;
+    shifted.at(-1)[1][2] = 90;
+    f.report(0,"sample",{sequence:1,poses:shifted});
+    const all = f.sent.filter(p => p.op === "pose");
+    assert.equal(all.length,count-1);
+    assert.deepEqual(all[0].poses,observed);
+    f.stage40(); f.motion.poll(); f.stage50(); f.motion.poll();
+    assert.equal(f.sent.filter(p => p.op === "stop" && p.reason === "arrived").length,count);
+  }
+});
+
+test("convoy reservations reject old clients, overlapping objects and private reference substitution",() => {
+  for (const alter of [f => { f.views.at(-1).release.helgenConvoyVersion=0; },
+    f => { f.extras[0]=f.owner; }, f => { f.extras[0]=f.copies[0]; },
+    f => { f.extras[0]=f.copies[3]; }, f => { f.extras.pop(); }, f => { f.extras[1]=f.extras[0]; }]) {
+    const f = fixture(9,"helgen",true);
+    alter(f);
+    assert.throws(() => f.motion.begin(f.owner));
+    assert.deepEqual(f.sent,[]);
+  }
+  assert.throws(() => fixture(33,"helgen",true).motion.begin(0xff000001),/32/);
+  assert.throws(() => fixture(5,"helgen",false).motion.begin(0xff000001),/at most four/);
+});
 
 test("cart motion admission requires both released compatible private cart bindings",() => {
   for (const alter of [

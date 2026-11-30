@@ -5,6 +5,7 @@ const { WorldProjectionReplica } = require("../../skymp5-client/src/campaign/wor
 
 // The same login, custom packets and gameplay gate used by the Windows client.
 async function run({ server, packet, sleep, finishCreation, rehearsal = false }) {
+  const size = rehearsal ? Number(process.env.BOYHOUSE_WAGON_PARTY || 2) : 2;
   const players = [];
   async function join(profile) {
     const bot = server.createBot(true);
@@ -14,7 +15,7 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
     p.replica.begin(session);
     players.push(p);
     packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session,
-      ...(rehearsal ? {helgenCartVersion:2} : {}) });
+      ...(rehearsal ? {helgenCartVersion:2, ...(size > 4 ? {helgenConvoyVersion:1} : {})} : {}) });
     packet(bot, { customPacketType: "loginWithSkympIo", gameData: { profileId: profile } });
     return p;
   }
@@ -52,30 +53,33 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
   function act(p, action, fields = {}) {
     packet(p.bot, { customPacketType: "boyhouse.lobby", version: 1, action, ...fields });
   }
-  const leader = await join(52001);
-  const guest = await join(52002);
-  const bystander = await join(52003);
-  await until("three lobby rosters", () => players.every(p => p.state?.players.length === 3));
+  const party = [];
+  for (let i=0; i<size; i++) party.push(await join(52001+i));
+  const leader = party[0], guest = party[1];
+  const bystander = size < 32 ? await join(52999) : undefined;
+  await until("complete lobby rosters", () => players.every(p => p.state?.players.length === players.length));
   const held = p => !server.getUserActor(p.user) && server.getGameplayBlocked(p.user);
   assert.ok(players.every(held));
   assert.equal(leader.state.openingAvailable, false);
-  act(leader, "invite", {target: guest.state.self});
-  await until("guest invitation", () => guest.state.inviteFrom === leader.state.self);
-  act(guest, "accept", {target: leader.state.self});
-  await until("party membership", () => leader.state.players.find(row => row.id === guest.state.self)?.leader === leader.state.self);
+  for (const member of party.slice(1)) {
+    act(leader, "invite", {target:member.state.self});
+    await until("party invitation", () => member.state.inviteFrom === leader.state.self);
+    act(member, "accept", {target:leader.state.self});
+    await until("party membership", () => leader.state.players.find(row => row.id === member.state.self)?.leader === leader.state.self);
+    if (size > 2) await sleep(160);
+  }
   act(leader, "ready", {ready:true});
   act(leader, "explore");
   await until("unready rejection", () => leader.errors.some(e => /ready/i.test(e)));
   assert.ok(players.every(held));
-  act(guest, "ready", {ready:true});
-  await until("both members ready", () => leader.state.players.filter(row => row.ready).length === 2);
+  for (const member of party.slice(1)) act(member, "ready", {ready:true});
+  await until("all members ready", () => leader.state.players.filter(row => row.ready).length === size);
   act(leader, "start");
   await until("unsupported opening rejection", () => leader.errors.some(e => /Helgen/i.test(e)));
   assert.ok(players.every(held));
   await sleep(350);
   act(leader, "explore");
-  const party = [leader, guest];
-  await until("two complete starting worlds", () => party.every(p => p.replica.preparedBaseline()));
+  await until("complete starting worlds", () => party.every(p => p.replica.preparedBaseline()), 35000);
   for (const p of party) {
     const baseline = p.replica.preparedBaseline();
     assert.equal(baseline.actor, server.getUserActor(p.user));
@@ -83,9 +87,10 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
     packet(p.bot, p.replica.applied(p.replica.version));
   }
   await until("two released world gates", () => party.every(p => p.replica.ready && !server.getGameplayBlocked(p.user)));
-  assert.ok(held(bystander));
+  if (bystander) assert.ok(held(bystander));
   if (rehearsal) {
     await require("./helgen-wagon-rehearsal-smoke.cjs")({server,packet,sleep,finishCreation,party,bystander,until});
+    if (size !== 2) return; // The two-player case also exercises saved-profile reentry.
     const previous = leader.carts.find(m => m.op === "begin").run;
     // The mock transport deletes its socket immediately, while the server gets
     // the disconnect on its next tick. Let each connection finish departing.
@@ -138,7 +143,7 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
     assert.equal(p.party.leader, actors[0]);
     assert.deepEqual([...p.party.members].sort(), [...actors].sort());
   }
-  assert.ok(held(bystander));
+  if (bystander) assert.ok(held(bystander));
   require("node:fs").writeSync(1, "Three clients verified the pre-spawn lobby, readiness, unavailable Helgen response, two world baselines and post-spawn party membership.\n");
 }
 

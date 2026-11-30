@@ -22,13 +22,17 @@ const openingReferences = Object.freeze([
 ]);
 const dynamicId = id => Number.isInteger(id) && id >= 0xff000000 && id <= 0xffffffff;
 
-function seatsForParty(owner, state) {
+function seatsForParty(owner, state, convoy = false) {
   const members = state.leader === null && state.members.length === 0 ? [owner] : state.members;
   if ((state.leader !== null ? state.leader !== owner : state.members.length !== 0) || !members.includes(owner) ||
       !members.every(dynamicId) || new Set(members).size !== members.length)
     throw Error("A carriage run requires the current party leader");
-  if (members.length > prisoners.length + 1) throw Error("Helgen has seats for at most four players");
+  if (members.length > (convoy ? 32 : prisoners.length + 1))
+    throw Error(convoy ? "A rehearsal convoy seats at most 32 players" : "Helgen has seats for at most four players");
   const actors = [owner, ...members.filter(actor => actor !== owner)];
+  if (convoy) return actors.map((actor,i) => ({
+    actor, cart:i === 0 ? 1 : i < 4 ? 0 : 2+Math.floor((i-4)/4), slot:i%4,
+  }));
   // Solo keeps PlayerRef's original seat. Put smaller groups in the same cart.
   // For four, reserve PlayerRef for the host and all three prisoner seats for guests.
   const first = actors.length === 1 || actors.length === prisoners.length + 1 ? 0 : 1;
@@ -73,9 +77,12 @@ class HelgenCartMotion {
   }
 
   begin(owner) {
-    const seats = seatsForParty(owner, this.authority.snapshot(owner));
+    const state = this.authority.snapshot(owner);
+    const convoy = state.members.length > 4 && this.api.parked?.(owner) === true;
+    const seats = seatsForParty(owner,state,convoy);
     if (this.api.hasArrived(owner)) throw Error("The Helgen wagon has already arrived");
-    const required = [...carts, ...seats.filter(seat => seat.slot > 0).map(seat => prisoners[seat.slot-1])];
+    const required = [...carts, ...seats.filter(seat => seat.slot > 0 && (!convoy || seat.cart === 0))
+      .map(seat => prisoners[seat.slot-1])];
     const area = this.api.area(owner);
     if (area !== "helgen_cart_test" && area !== "helgen") throw Error("Party is outside the Helgen carriage area");
     if (area === "helgen") {
@@ -83,7 +90,11 @@ class HelgenCartMotion {
       if (stage === null || stage < 12 || stage >= 39) throw Error("MQ101 is outside the wagon boarding stages");
     }
     const instance = "campaign:" + owner + ":" + area;
-    const run = {id:randomBytes(16).toString("hex"), owner, seats, area, instance, required, viewers:[], bindings:[], halted:false,
+    const extras = convoy ? this.api.extraWagons(owner) : [];
+    if (convoy && (area !== "helgen" || !Array.isArray(extras) || extras.length !== Math.ceil((seats.length-4)/4) ||
+        !extras.every(dynamicId) || new Set(extras).size !== extras.length))
+      throw Error("The parked rehearsal is missing its reserved overflow wagons");
+    const run = {id:randomBytes(16).toString("hex"), version:convoy ? 3 : 2, owner, seats, area, instance, required, extras:[...extras], viewers:[], bindings:[], halted:false,
       created:this.now(), lastTime:0, sequence:0, positions:[], stopped:false};
     for (const {actor} of seats) {
       if (this.participants.has(actor) || !this.authority.canObserveScene(actor,owner))
@@ -92,9 +103,12 @@ class HelgenCartMotion {
       const view = this.projection.releasedProjection(user);
       const m = view?.manifest;
       if (!m || m.actor !== actor || m.campaignOwner !== owner || m.instance !== instance ||
-          !/^[a-f0-9]{32}$/.test(m.identity) || view.release.helgenCartVersion !== 2)
+          !/^[a-f0-9]{32}$/.test(m.identity) || view.release.helgenCartVersion !== 2 ||
+          (convoy && view.release.helgenConvoyVersion !== 1))
         throw Error("Each rider needs a released, seat-compatible private projection");
       const bindings = privateBindings(m, required);
+      if (convoy && extras.some(id => seats.some(s => s.actor === id) || m.references.some(r => r.copy === id)))
+        throw Error("An overflow wagon cannot be a player or an original quest reference");
       if (bindings.some(copy => seats.some(seat => seat.actor === copy)) ||
           (run.viewers.length && (m.identity !== run.identity || bindings.some((copy,i) => copy !== run.bindings[i]))))
         throw Error("Party carriage or prisoner bindings differ");
@@ -104,9 +118,13 @@ class HelgenCartMotion {
       run.bindings = bindings;
       run.viewers.push({actor,user,release:view.release,memberCurrent,ready:false});
     }
-    const copies = run.bindings.slice(0,carts.length);
+    const copies = [...run.bindings.slice(0,carts.length),...run.extras];
     run.origin = copies.map(copy => this.api.position(copy));
     if (!run.origin.every(vector)) throw Error("Missing carriage placement");
+    if (convoy) {
+      run.parkedPoses = copies.map((copy,i) => [run.origin[i],this.api.location(copy).rot]);
+      if (!run.parkedPoses.every(pose => vector(pose[1]))) throw Error("Invalid parked carriage rotation");
+    }
     run.positions = run.origin;
     this.runs.set(run.id,run);
     for (const v of run.viewers) this.participants.set(v.actor,run);
@@ -128,10 +146,11 @@ class HelgenCartMotion {
       run.nextQuestCheck = now + 250;
     }
     if (run.area === "helgen" && !run.questCurrent) return false;
-    const currentSeats = seatsForParty(run.owner, this.authority.snapshot(run.owner));
+    const currentSeats = seatsForParty(run.owner, this.authority.snapshot(run.owner),run.version === 3);
     if (currentSeats.length !== run.seats.length ||
-        currentSeats.some((seat,i) => seat.actor !== run.seats[i].actor || seat.slot !== run.seats[i].slot))
+        currentSeats.some((seat,i) => seat.actor !== run.seats[i].actor || seat.slot !== run.seats[i].slot || seat.cart !== run.seats[i].cart))
       return false;
+    if (run.version === 3 && !this.api.currentExtraWagons(run.owner,run.extras)) return false;
     return run.viewers.every(v => v.memberCurrent() && this.projection.isReleased(v.user,v.release) &&
       this.authority.canObserveScene(v.actor,run.owner)) &&
       run.bindings.every((copy,i) => this.api.enabledPrivateReference(copy,run.owner,run.identity,run.required[i],run.instance));
@@ -140,7 +159,7 @@ class HelgenCartMotion {
   send(run,v,op,extra = {}) {
     if (op !== "stop" && (run.stopped || !this.projection.isReleased(v.user,v.release) ||
         !v.memberCurrent() || !this.authority.canObserveScene(v.actor,run.owner))) throw Error("Cart viewer changed");
-    this.api.send(v.user,{customPacketType:channel,version:2,op,run:run.id,epoch:v.release.token,...extra});
+    this.api.send(v.user,{customPacketType:channel,version:run.version,op,run:run.id,epoch:v.release.token,...extra});
   }
 
   haltIfStopped(run) {
@@ -213,7 +232,7 @@ class HelgenCartMotion {
   packet(user,p) {
     const run = this.runs.get(p?.run);
     const v = run?.viewers.find(viewer => viewer.user === user);
-    if (!v || p.version !== 2 || p.epoch !== v.release.token) return;
+    if (!v || p.version !== run.version || p.epoch !== v.release.token) return;
     try {
       if (!this.current(run)) { this.stop(run); return; }
       if (p.op === "failed") { this.stop(run); return; }
@@ -231,19 +250,21 @@ class HelgenCartMotion {
       }
       if (v.actor !== run.owner || !run.viewers.every(viewer => viewer.ready) || p.op !== "sample" ||
           !Number.isSafeInteger(p.sequence) || p.sequence <= run.sequence || !Array.isArray(p.poses) ||
-          p.poses.length !== 2) return;
+          p.poses.length !== run.origin.length) return;
       const now = this.now(), delta = now - run.lastTime;
       if (delta < 80 || delta > 3000) return;
       if (!p.poses.every((pose,i) => Array.isArray(pose) && pose.length === 2 &&
           vector(pose[0]) && vector(pose[1]) && pose[1].every(n => Math.abs(n) <= 360) &&
-          distance(pose[0],run.origin[i]) <= 24000 &&
+          distance(pose[0],run.origin[i]) <= (run.version === 3 ? 64 : 24000) &&
           distance(pose[0],run.positions[i]) <= Math.min(delta,1000)*2 + 96)) return;
       run.sequence = p.sequence;
       run.lastTime = now;
-      run.positions = p.poses.map(pose => pose[0].slice());
+      // Parked convoy transforms come exclusively from the server placements.
+      const poses = run.parkedPoses ?? p.poses;
+      run.positions = poses.map(pose => pose[0].slice());
       this.send(run,v,"ack",{sequence:p.sequence});
       for (const guest of run.viewers) if (guest !== v)
-        this.send(run,guest,"pose",{sequence:p.sequence,poses:p.poses});
+        this.send(run,guest,"pose",{sequence:p.sequence,poses});
     } catch { this.stop(run); }
   }
 

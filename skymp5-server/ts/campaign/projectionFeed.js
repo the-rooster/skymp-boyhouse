@@ -23,6 +23,8 @@ class ProjectionFeed {
 
   disconnect(user) { this.users.delete(user); }
 
+  supportsHelgenConvoy(user) { return this.users.get(user)?.helgenConvoyVersion === 1; }
+
   holdLobby(user, waiting) {
     const state = this.users.get(user);
     if (!state || !this.adapter.connected(user)) throw Error("Lobby connection was lost");
@@ -110,6 +112,7 @@ class ProjectionFeed {
       scenePhaseVersion: state.scenePhaseVersion,
       sceneFacingVersion: state.sceneFacingVersion,
       helgenCartVersion: state.helgenCartVersion,
+      helgenConvoyVersion: state.helgenConvoyVersion,
       playerDialogueVersion: state.playerDialogueVersion,
       sharedDialogueVersion: state.sharedDialogueVersion,
       linkedDialogueVersion: state.linkedDialogueVersion,
@@ -301,6 +304,7 @@ class ProjectionFeed {
         state.scenePhaseVersion = packet.scenePhaseVersion === 2 ? 2 : 0;
         state.sceneFacingVersion = state.scenePhaseVersion === 2 && packet.sceneFacingVersion === 1 ? 1 : 0;
         state.helgenCartVersion = packet.helgenCartVersion === 2 ? 2 : 0;
+        state.helgenConvoyVersion = state.helgenCartVersion === 2 && packet.helgenConvoyVersion === 1 ? 1 : 0;
         state.playerDialogueVersion = packet.playerDialogueVersion === 2 ? 2 : 0;
         state.sharedDialogueVersion = packet.sharedDialogueVersion === 1 ? 1 : 0;
         state.linkedDialogueVersion = state.playerDialogueVersion === 2 && packet.linkedDialogueVersion === 1 ? 1 : 0;

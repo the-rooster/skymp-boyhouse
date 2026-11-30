@@ -153,6 +153,8 @@ export class CampaignInstances implements System {
           user: (actor: number) => ctx.svr.getUserByActor(actor),
           position: (copy: number) => api.get(copy, "pos"),
           parked: (owner: number) => this.rehearsal?.isArmed(owner),
+          extraWagons: (owner: number) => this.rehearsal?.overflow.ids(owner),
+          currentExtraWagons: (owner: number,ids:number[]) => this.rehearsal?.overflow.current(owner,ids),
           area: (owner: number) => {
             if (this.rehearsal && !this.rehearsal.isArmed(owner)) return null;
             const instance = api.get(owner,"worldInstance");
@@ -212,6 +214,9 @@ export class CampaignInstances implements System {
           openingAvailable: () => typeof ctx.startCampaignOpening === "function",
           launch: (group: {user:number; spawn:() => number}[], opening: boolean) => {
             if (this.rehearsal) this.rehearsal.validateSize(group.length);
+            if (this.rehearsal && group.length > helgenSeatCapacity &&
+                group.some(member => !projection.supportsHelgenConvoy(member.user)))
+              throw Error("All riders in a party of five or more need the updated wagon convoy client.");
             const handoff = this.rehearsal ? (owner: number, actors: number[]) => this.rehearsal!.launch(owner,actors) :
               opening ? ctx.startCampaignOpening : undefined;
             launchLobbyParty(group, authority, ctx.svr, handoff);

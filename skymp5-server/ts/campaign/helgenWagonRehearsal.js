@@ -2,7 +2,8 @@
 
 const path = require("node:path");
 const {lstatSync} = require("node:fs");
-const {helgenCartOriginals, helgenOpeningOriginals, helgenSeatCapacity} = require("./helgenCartMotion");
+const {helgenCartOriginals, helgenOpeningOriginals} = require("./helgenCartMotion");
+const {HelgenRehearsalCarts,sites} = require("./helgenRehearsalCarts");
 const quest = 0x3372b;
 const rideMs = 40000, haltMs = 8000;
 
@@ -29,11 +30,12 @@ class HelgenWagonRehearsal {
     this.carts = carts;
     this.now = now;
     this.groups = new Map();
+    this.overflow = new HelgenRehearsalCarts(server,now);
   }
 
   validateSize(count) {
-    if (count < 2 || count > helgenSeatCapacity)
-      throw Error("Form a ready party of two to four for the parked wagon rehearsal.");
+    if (!Number.isInteger(count) || count < 2 || count > 32)
+      throw Error("Form a ready party of two to 32 for the parked wagon rehearsal.");
   }
 
   launch(owner, actors) {
@@ -73,6 +75,7 @@ class HelgenWagonRehearsal {
     for (const [owner,group] of this.groups) {
       if (!group.members.some(member => member.actor === actor)) continue;
       this.groups.delete(owner);
+      this.overflow.retire(owner);
       this.closeJournal(owner);
     }
   }
@@ -90,7 +93,7 @@ class HelgenWagonRehearsal {
     const allocations = server.get(owner,"private.boyhouse.referenceAllocations").copies;
     // Put the occupied private stand-ins in view at the near cart. Their
     // released presentation resumes at these same positions after dismount.
-    const occupied = members.length === helgenSeatCapacity ? 3 : members.length;
+    const occupied = Math.min(3,members.length);
     const copies = helgenCartOriginals.slice(0,2+occupied).map(original => {
       const copy = server.getIdFromDesc(allocations[server.getDescFromId(original)]);
       const binding = server.get(copy,"private.indexed.boyhouse.campaignReference");
@@ -101,15 +104,22 @@ class HelgenWagonRehearsal {
       return copy;
     });
     const cart = server.get(copies[0],"locationalData");
-    const yaw = cart.rot[2] * Math.PI/180;
-    const alongside = (side,along) => [cart.pos[0]+side*Math.cos(yaw)+along*Math.sin(yaw),
-      cart.pos[1]-side*Math.sin(yaw)+along*Math.cos(yaw),cart.pos[2]+8];
+    const alongside = (wagon,side,along) => {
+      const yaw = wagon.rot[2]*Math.PI/180;
+      return [wagon.pos[0]+side*Math.cos(yaw)+along*Math.sin(yaw),
+        wagon.pos[1]-side*Math.sin(yaw)+along*Math.cos(yaw),wagon.pos[2]+8];
+    };
     for (const [i,copy] of copies.slice(2).entries()) {
-      server.set(copy,"locationalData",{...cart,pos:alongside(162,(i-1)*90),rot:[0,0,(cart.rot[2]+270)%360]});
+      server.set(copy,"locationalData",{...cart,pos:alongside(cart,162,(i-1)*90),rot:[0,0,(cart.rot[2]+270)%360]});
     }
     for (const copy of copies) server.set(copy,"isDisabled",false);
-    for (const [i,member] of members.entries())
-      server.set(member.actor,"locationalData",{...cart,pos:alongside(-160,(i-1)*80),rot:[0,0,(cart.rot[2]+90)%360]});
+    const extras = sites.slice(0,Math.max(0,Math.ceil((members.length-4)/4)));
+    this.overflow.create(group,copies[0],extras);
+    const rear = server.get(copies[1],"locationalData");
+    for (const [i,member] of members.entries()) {
+      const wagon = i >= 4 ? extras[Math.floor((i-4)/4)] : i === 0 && members.length >= 4 ? rear : cart;
+      server.set(member.actor,"locationalData",{...cart,pos:alongside(wagon,-135,(i%4-1)*65),rot:[0,0,(wagon.rot[2]+90)%360]});
+    }
   }
 
   advance(group) {
@@ -120,6 +130,7 @@ class HelgenWagonRehearsal {
           server.getUserGuid(m.user) === m.guid && server.getUserActor(m.user) === m.actor))
       throw Error("The original party or its connection changed");
     if (group.phase === "creation") {
+      if (this.overflow.live.has(owner)) return; // Previous dismount animation still owns its carts.
       if (!members.every(m => !server.getGameplayBlocked(m.user) && server.get(m.actor,"appearance"))) return;
       this.prepare(group);
       group.phase = "entering";
@@ -128,8 +139,11 @@ class HelgenWagonRehearsal {
       // Guests require their host's acknowledged private baseline first.
       if (members.some(m => server.getGameplayBlocked(m.user))) return;
       if (group.entered < members.length) {
-        this.authority.enter(members[group.entered].actor,owner,"helgen");
-        ++group.entered;
+        const end = group.entered === 0 ? 1 : members.length;
+        while (group.entered < end) {
+          this.authority.enter(members[group.entered].actor,owner,"helgen");
+          ++group.entered;
+        }
         return;
       }
       if (!members.every(m => this.authority.canObserveScene(m.actor,owner)))
@@ -146,6 +160,7 @@ class HelgenWagonRehearsal {
     const now = this.now();
     if (group.phase === "dismount") {
       if (!this.carts.active(owner)) {
+        this.overflow.retire(owner);
         this.closeJournal(owner);
         this.groups.delete(owner);
         console.info("Parked wagon rehearsal finished for party", owner);
@@ -173,10 +188,12 @@ class HelgenWagonRehearsal {
   }
 
   poll() {
+    this.overflow.collect();
     for (const [owner,group] of this.groups) {
       try { this.advance(group); }
       catch (error) {
         this.groups.delete(owner);
+        this.overflow.retire(owner);
         if (group.phase !== "creation") {
           try { this.closeJournal(owner); }
           catch (stopError) { console.error("Unable to stop the rehearsal journal",owner,stopError); }
