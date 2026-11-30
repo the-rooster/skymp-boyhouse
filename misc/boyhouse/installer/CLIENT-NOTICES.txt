@@ -11,7 +11,7 @@ https://github.com/the-rooster/skymp-boyhouse/tree/1ee390352f575acce99f80daeaca6
 
 The JavaScript overlay is built from the following revision and includes
 EventEmitter3. See eventemitter3.txt.
-https://github.com/the-rooster/skymp-boyhouse/tree/3ae6d94363520e9bfdf870d6e84771b84b26380c/skymp5-client
+https://github.com/the-rooster/skymp-boyhouse/tree/8092c34f46cb8c9344ae0e3b1ce711e6eb31bdb7/skymp5-client
 https://github.com/primus/eventemitter3
 
 Compiled dependencies use the x64-windows-sp vcpkg triplet. Per-port notices
