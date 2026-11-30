@@ -73,9 +73,9 @@ struct Fixture
     base.NameIndex = "Quest";
     quest->objectTable.push_back(base);
   }
-  MpActor& Add(uint32_t id)
+  MpActor& Add(uint32_t id, int32_t profile = -1)
   {
-    server.CreateActor(id, { 1, 2, 3 }, 0, 0x3c);
+    server.CreateActor(id, { 1, 2, 3 }, 0, 0x3c, profile);
     auto& actor = server.worldState.GetFormAt<MpActor>(id);
     actor.SetPropertyValueDump(QuestJournal::kEnabled,
                                "[\"4e50d:Skyrim.esm\"]", false, false);
@@ -2402,6 +2402,69 @@ TEST_CASE("Campaign inventory natives stage rewards with the host journal",
   REQUIRE(owner.GetInventory().GetItemCount(item) == 15);
   REQUIRE(QuestJournal::Get(owner, kQuest).at("stage") == 10);
   REQUIRE(QuestJournal::ScriptState(owner) == before);
+}
+
+TEST_CASE("Original leveled gold rewards use the visited owner's saved level",
+          "[Quest][CampaignInventory]")
+{
+  Fixture f;
+  InventoryFragment(f, 0x14, 0x4a41b);
+  auto& instructions = f.Fragment().code.instructions;
+  instructions.erase(instructions.end() - 2); // GetItemCount expects a base.
+  auto& owner = f.Add(0xff002001, 41);
+  auto& guest = f.Add(0xff002002, 42);
+  QuestJournal::InitializeNewStory(owner, 73);
+  QuestJournal::InitializeNewStory(guest, 91);
+  const auto saved = [](MpActor& actor) {
+    return nlohmann::json::parse(
+      actor.GetDynamicFields().GetValueDump(QuestJournal::kProperty));
+  };
+  const auto fresh = saved(owner);
+  REQUIRE(fresh.at("rewardContext").at("creationBase") == "7:Skyrim.esm");
+  REQUIRE(fresh.at("rewardContext").at("level") == 1);
+  const auto level = GENERATE(0u, 1u, 9u, 10u, 19u, 20u, 30u, 40u);
+  auto restored = fresh;
+  if (level)
+    restored["rewardContext"]["level"] = level;
+  else
+    restored.erase("rewardContext"); // Save from before player levels existed.
+  owner.SetPropertyValueDump(QuestJournal::kProperty, restored.dump(), false,
+                             false);
+  const auto instance =
+    "campaign:" + std::to_string(owner.GetFormId()) + ":fixture";
+  owner.SetWorldInstance(instance);
+  guest.SetWorldInstance(instance);
+  const auto guestBefore = saved(guest);
+  const auto before = owner.GetInventory();
+  if (!level) {
+    REQUIRE_THROWS_WITH(
+      f.Run(guest),
+      Catch::Matchers::ContainsSubstring("saved campaign player level"));
+    REQUIRE(saved(owner) == restored);
+    REQUIRE(owner.GetInventory() == before);
+    return;
+  }
+  instructions.insert(instructions.end() - 1,
+                      { FunctionCode::kOp_CallMethod,
+                        { VarValue("MissingAfterReward"), Id("self"),
+                          Id("temp"), VarValue(0) } });
+  REQUIRE_THROWS(f.Run(guest));
+  REQUIRE(saved(owner) == restored);
+  REQUIRE(owner.GetInventory() == before);
+  instructions.erase(instructions.end() - 2);
+  REQUIRE(f.Run(guest));
+  const auto each = level < 10 ? 500
+    : level < 20               ? 750
+    : level < 30               ? 1000
+    : level < 40               ? 1250
+                               : 1500;
+  REQUIRE(owner.GetInventory().GetItemCount(0xf) ==
+          before.GetItemCount(0xf) + 5 * each);
+  REQUIRE(owner.GetInventory().GetItemCount(0x4a41b) == 0);
+  REQUIRE(saved(owner).at("rewardContext").at("roll") == 1);
+  REQUIRE(saved(guest) == guestBefore);
+  REQUIRE_FALSE(f.Run(guest));
+  REQUIRE(saved(owner).at("rewardContext").at("roll") == 1);
 }
 
 TEST_CASE("NPC inventory events update the bound campaign alias atomically",

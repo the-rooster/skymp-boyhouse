@@ -15,6 +15,8 @@ public:
     // A campaign can supply its private globals and one allocation RNG.
     std::function<float(uint32_t)> readGlobal;
     std::mt19937* random = nullptr;
+    // Inventory rewards require every nested list to describe plain items.
+    bool inventoryRewards = false;
   };
   struct Entry
   {
