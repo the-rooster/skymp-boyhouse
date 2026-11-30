@@ -18,20 +18,27 @@ const roots = {
 };
 const unsupported = ["18b4b:Skyrim.esm", "3372b:Skyrim.esm"]; // MS01 needs scripted aliases; MQ101 has no registration.
 const journal = "private.boyhouse.questJournal", adapter = "private.boyhouse.questAdapters";
-const first = 0xff001631, second = first + 1, legacy = first + 2, later = first + 3, partial = first + 4;
+const first = 0xff001631, second = first + 1, legacy = first + 2, later = first + 3, partial = first + 4, partialRetry = first + 5;
 const accepted = {running:true, started:true, completed:false, active:false, stage:0, stages:[], objectives:{}};
 
 async function exercise(mode, dir) {
   const {ScampServer} = require(path.resolve(__dirname, "../../build/dist/server/scam_native.node"));
   const data = process.env.BOYHOUSE_GAME_DATA_IN_CONTAINER || "/game-data";
   const databaseName = path.join(dir, "world.sqlite3");
+  if (mode === "partial") {
+    // A valid PEX with a deliberately mismatched class name exercises a
+    // recoverable script-binding failure. All subsequent candidates still
+    // load their actual game data from the unmodified archive.
+    fs.copyFileSync(path.resolve(__dirname, "../../skymp5-server/standard_scripts/quest.pex"),
+      path.join(dir, "data", "scripts", roots[tutorial] + ".pex"));
+  }
   const server = new ScampServer(JSON.stringify({
     port:0, maxPlayers:4, listenHost:"127.0.0.1", offlineMode:true, npcEnabled:false,
     dataDir:path.join(dir, "data"), databaseDriver:"sqlite", databaseName,
-    loadOrder:masters.map(name => path.join(data, name)), archives:mode === "partial" ? [] : [path.join(data, "Skyrim - Misc.bsa")],
+    loadOrder:masters.map(name => path.join(data, name)), archives:[path.join(data, "Skyrim - Misc.bsa")],
     boyhouseInstances:{experimental:true, newGameQuests: mode === "legacy" ? [] :
       mode === "birth" ? [tutorial, seeker, ...unsupported, ship, dremora, dremora] :
-      mode === "partial" ? [ship, temple, tutorial] : [temple]},
+      mode === "partial" ? [tutorial, ship, temple] : [temple]},
   }));
   server._setSelf(server);
   server.attachSaveStorage();
@@ -69,8 +76,8 @@ async function exercise(mode, dir) {
     assert.equal(login(+id), +id);
     assert.deepEqual(state(+id), expected, "existing profile replayed birth with a different configuration");
   }
-  const fresh = mode === "legacy" ? [legacy] : mode === "birth" ? [first, second] : mode === "partial" ? [partial] : [later];
-  const keys = mode === "legacy" ? [] : mode === "birth" ? [tutorial,seeker,ship,dremora] : [temple];
+  const fresh = mode === "legacy" ? [legacy] : mode === "birth" ? [first, second] : mode === "partial" ? [partial,partialRetry] : [later];
+  const keys = mode === "legacy" ? [] : mode === "birth" ? [tutorial,seeker,ship,dremora] : mode === "partial" ? [ship,temple] : [temple];
   for (const id of fresh) {
     assert.equal(login(id), id);
     check(id, keys);
@@ -103,10 +110,9 @@ async function exercise(mode, dir) {
     snapshots[second] = state(second);
   }
   if (mode === "partial") {
-    // Registration can be read from the base master's directory, but the server
-    // has no owned QF scripts in its Papyrus storage. No partial stage or VM
-    // may leak into this owner's successful independent dialogue registration.
-    assert.equal(state(partial).vm, undefined);
+    for (const id of fresh)
+      assert.deepEqual(Object.keys(state(id).vm.scripts), [ship + "/" + roots[ship]],
+        "a rejected PEX entered the birth journal or contaminated the next owner");
   }
   const db = new DatabaseSync(databaseName, {readOnly:true});
   try {
@@ -136,5 +142,5 @@ if (process.argv[2]) {
     assert.equal(child.status, 0, `New-game ${mode} failed in ${dir}: ${child.error ?? ""}\n${child.stdout}\n${child.stderr}`);
   }
   fs.rmSync(dir, {recursive:true, force:true});
-  console.log(JSON.stringify({profiles:5, sqliteRestarts:3, objectiveBearingStarts:2, restoredFragment:100, missingScriptRollback:true}));
+  console.log(JSON.stringify({profiles:6, sqliteRestarts:3, objectiveBearingStarts:2, restoredFragment:100, failedBindingRollback:true}));
 }

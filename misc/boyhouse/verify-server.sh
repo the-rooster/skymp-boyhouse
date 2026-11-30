@@ -17,6 +17,7 @@ node misc/boyhouse/story-selection-smoke.cjs
 node misc/boyhouse/story-dialogue-start-smoke.cjs
 node misc/boyhouse/protocol-smoke.cjs
 node misc/boyhouse/protocol-smoke.cjs --projection
+node misc/boyhouse/protocol-smoke.cjs --projection --community --new-game
 node misc/boyhouse/protocol-smoke.cjs --projection --dialogue
 node misc/boyhouse/storage-smoke.cjs
 node misc/boyhouse/guest-restart-smoke.cjs

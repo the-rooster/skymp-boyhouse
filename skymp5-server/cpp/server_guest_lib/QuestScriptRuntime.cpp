@@ -485,13 +485,13 @@ std::vector<PexScript::Lazy> LoadCampaignScripts(WorldState& world)
                .GetSourceStructures();
            if (parsed.size() != 1)
              throw std::runtime_error("Invalid PEX: " + scriptName);
-           *cached = parsed.front();
-           if ((*cached)->objectTable.size() != 1 ||
-               Lower((*cached)->objectTable.front().NameIndex) !=
-                 Lower(scriptName))
+           const auto& candidate = parsed.front();
+           if (candidate->objectTable.size() != 1 ||
+               Lower(candidate->objectTable.front().NameIndex) != Lower(scriptName))
              throw std::runtime_error("PEX script binding mismatch: " +
                                       scriptName);
-           (*cached)->source = scriptName;
+           candidate->source = scriptName;
+           *cached = candidate;
          }
          return *cached;
        } });

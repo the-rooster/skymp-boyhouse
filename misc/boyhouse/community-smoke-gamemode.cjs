@@ -18,6 +18,21 @@ module.exports = async function community({ server, sleep, packet, scope,
     require('node:fs').writeSync(1, JSON.stringify(checkpoints[checkpoints.length - 1]) + '\n');
   }
   connected('all logged in, projection still gated');
+  const newGame = process.env.BOYHOUSE_COMMUNITY_NEW_GAME === "1";
+  const ship = "43bab:Skyrim.esm";
+  const shipState = p => server.get(p.actor, 'questJournal').quests[ship];
+  if (newGame) {
+    const reference = server.get(players[0].actor, 'questJournal').quests;
+    assert.ok(reference['10074f:Skyrim.esm'].running && reference['3d47c:Dragonborn.esm'].running);
+    assert.deepEqual(reference[ship].stages, [0]);
+    assert.deepEqual(reference['dba41:Skyrim.esm'].stages, [0]);
+    for (const p of players) {
+      assert.deepEqual(server.get(p.actor, 'questJournal').quests, reference);
+      assert.equal(server.get(p.actor, 'private.boyhouse.questAdapters') ?? null, null);
+    }
+    require('node:fs').writeSync(1, JSON.stringify({kind:'new-game-logins', players:players.length,
+      initializedPerPlayer:Object.keys(reference).length, elapsedMs:Date.now() - started}) + '\n');
+  }
   await Promise.all(players.map(acknowledge));
   await Promise.all(players.map(finishCreation));
   connected('all32 acknowledged and appearance accepted');
@@ -28,7 +43,7 @@ module.exports = async function community({ server, sleep, packet, scope,
   const [owner, guest, stranger] = players;
   const key = '4e50d:Skyrim.esm';
   for (const [p, index] of [[owner, 10], [guest, 5], [stranger, 10]]) {
-    server.set(p.actor, 'private.boyhouse.questAdapters', [key]);
+    server.set(p.actor, 'private.boyhouse.questAdapters', newGame && p === owner ? [key, ship] : [key]);
     server.set(p.actor, 'questCommand', { quest: 0x4e50d, op: 'setStage', index });
   }
   server.set(owner.actor, 'campaignReferences', { instanceArea: 'fixture', references: [0x1a677, 0x8a986], encounterLevel: 5 });
@@ -51,6 +66,15 @@ module.exports = async function community({ server, sleep, packet, scope,
   assert.equal(server.get(owner.actor, 'questJournal').quests[key].stage, 100);
   assert.equal(server.get(guest.actor, 'questJournal').quests[key].stage, 100);
   assert.equal(server.get(stranger.actor, 'questJournal').quests[key].stage, 10);
+  if (newGame) {
+    server.set(guest.actor, 'questExecuteStage', {quest:0x43bab, stage:100});
+    const complete = shipState(owner);
+    assert.equal(complete.completed, true);
+    assert.deepEqual(complete.stages, [0,100]);
+    assert.deepEqual(complete.objectives['10'], {completed:true, displayed:false, failed:false});
+    assert.deepEqual(shipState(guest), complete);
+    for (const p of players.slice(2)) assert.deepEqual(shipState(p).stages, [0]);
+  }
   connected('host and guest share phase+journal;30 remain shared');
   await command(owner, { action: 'kick', target: guest.actor });
   const personal = await prepared(guest);
@@ -64,6 +88,7 @@ module.exports = async function community({ server, sleep, packet, scope,
   assert.equal(server.get(guest.actor, 'questJournal').quests[key].stage, 5);
   assert.equal(server.get(owner.actor, 'questJournal').quests[key].stage, 100);
   for (const p of players.slice(2)) assert.equal(scope(p), '');
+  if (newGame) assert.deepEqual(shipState(guest).stages, [0]);
   connected('guest restored to personal phase and journal');
   await command(owner, { action: 'invite', target: guest.actor });
   guest.bot.destroy();
@@ -73,6 +98,10 @@ module.exports = async function community({ server, sleep, packet, scope,
   await acknowledge(returning);
   players[1] = returning;
   assert.equal(server.get(returning.actor, 'questJournal').quests[key].stage, 5);
+  if (newGame) {
+    assert.deepEqual(shipState(returning).stages, [0]);
+    assert.deepEqual(shipState(owner).stages, [0,100]);
+  }
   const personalPhase = `campaign:${guest.actor}:fixture`;
   assert.equal(scope(returning), personalPhase);
   // An unaccepted invitation from the previous connection must have expired.
