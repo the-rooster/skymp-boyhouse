@@ -25,15 +25,24 @@ function createWalker(server, sleep, routeFile, acknowledge) {
         assert.equal(server.getActorCellOrWorld(player.actor), world);
         if (server.getGameplayBlocked(player.user)) await acknowledge(player);
         const pos = from.map((v,k) => v + (destination[k]-v)*i/steps);
-        player.bot.send({t:34, epoch:player.replica.packetEpoch, message:{t:2, idx, data:{
+        const sample = () => player.bot.send({t:34, epoch:player.replica.packetEpoch, message:{t:2, idx, data:{
           worldOrCell:world, pos, rot:[0,0,yaw], direction:0, healthPercentage:server.get(player.actor,"percentages").health,
           speed, runMode:speed >= 150 ? "Running" : "Walking", isInJumpState:false, isSneaking:false,
           isBlocking:false, isWeapDrawn:false, isDead:false,
         }}});
         const deadline = Date.now() + 6000;
+        sample();
+        let nextSample = Date.now() + interval;
         while (distance(server.getActorPos(player.actor), pos) > 0.05) {
           assert.equal(server.getActorCellOrWorld(player.actor), world);
-          assert.ok(Date.now() < deadline, "Server declined a same-cell movement waypoint: " + JSON.stringify({world,pos}));
+          assert.ok(Date.now() < deadline, "Server declined a same-cell movement waypoint " +
+            JSON.stringify({world, pos, actual: server.getActorPos(player.actor), phase: server.get(player.actor, "worldInstance")}));
+          // The first movement sample after a server teleport may receive a correction.
+          if (Date.now() >= nextSample) {
+            if (server.getGameplayBlocked(player.user)) await acknowledge(player);
+            sample();
+            nextSample = Date.now() + interval;
+          }
           await sleep(15);
         }
         ++accepted;
