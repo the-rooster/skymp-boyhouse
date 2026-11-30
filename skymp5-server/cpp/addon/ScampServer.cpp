@@ -474,7 +474,7 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
             logger->warn("Skipping new-game quest {}: {}", key, reason);
         logger->info(
           "Prepared {} original new-game quests for fresh campaigns",
-          newGameStarts->Started().size());
+          newGameStarts->Started().size() + newGameStarts->WithStartupStage().size());
       }
     }
     partOne->animationSystem.Init(&partOne->worldState);

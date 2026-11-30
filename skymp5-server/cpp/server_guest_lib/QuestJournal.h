@@ -162,5 +162,6 @@ private:
   static std::shared_ptr<const SaveReceipt> AtomicImpl(
     MpActor& actor, const std::function<void()>& execute, bool durable,
     std::optional<uint64_t> jobId = std::nullopt,
-    const std::vector<uint64_t>* admissions = nullptr);
+    const std::vector<uint64_t>* admissions = nullptr,
+    nlohmann::json* birthDraft = nullptr, uint32_t birthQuest = 0);
 };

@@ -133,6 +133,9 @@ public:
     const std::vector<PexScript::Lazy>& scripts);
 
 private:
+  friend class QuestJournal;
+  static void StartNewGameStage(MpActor& owner, uint32_t questId,
+                                const std::vector<PexScript::Lazy>& scripts);
   struct StartupProbe;
   static bool Execute(
     MpActor& actor, uint32_t questId, uint16_t stage,

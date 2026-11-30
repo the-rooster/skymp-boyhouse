@@ -1398,6 +1398,7 @@ struct QuestScriptRuntime::StartupProbe
   }
 
   bool live = false, canFace = false;
+  bool newGameStage = false;
   void ValidateStartFlags(bool fromSequence = false)
   {
     if (!life.unknownFields.empty())
@@ -1883,6 +1884,31 @@ Json QuestScriptRuntime::ProbeStartup(
       throw;
     const StartupBlocked blocked{ code, message };
     return probe.Result(&blocked);
+  }
+}
+
+void QuestScriptRuntime::StartNewGameStage(
+  MpActor& owner, uint32_t questId,
+  const std::vector<PexScript::Lazy>& scripts)
+{
+  auto& world = *owner.GetParent();
+  const auto record = world.GetEspm().GetBrowser().LookupById(questId);
+  auto& cache = world.GetEspmCache();
+  StartupProbe startup;
+  startup.live = true;
+  startup.newGameStage = true;
+  startup.life = espm::QuestLifecycleData::Read(record.rec, cache);
+  startup.aliases = espm::QuestAliasData::Read(record.rec, cache);
+  const auto meta = espm::QuestScriptData::Read(record.rec, cache);
+  try {
+    startup.ValidateStartFlags(true);
+    if (startup.selected != std::vector<uint16_t>{ 0 } ||
+        !startup.aliases.aliases.empty() || !meta.aliases.empty())
+      throw std::runtime_error("Changed initial quest stage or aliases");
+    Execute(owner, questId, 0, meta, scripts, 0, nullptr, 0, nullptr, {},
+            false, {}, {}, {}, nullptr, &startup);
+  } catch (const StartupBlocked& blocked) {
+    throw std::runtime_error(blocked.code + ": " + blocked.detail);
   }
 }
 
@@ -3398,6 +3424,9 @@ bool QuestScriptRuntime::Execute(
         }
       }
       if (!init.empty()) {
+        if (startup->newGameStage)
+          throw StartupBlocked{ "quest.new-game-on-init",
+                                "Startup has an authored OnInit handler" };
         if (!(startup->life.flags & espm::QuestLifecycleData::RunOnce) ||
             !startup->selected.empty() || init.size() != 1)
           throw StartupBlocked{

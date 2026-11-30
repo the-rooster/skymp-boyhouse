@@ -41,6 +41,8 @@ async function run(mode, dir) {
   if (mode === "restore") assert.deepEqual(selected, []);
   else {
     assert.ok(selected.includes("3d47c:Dragonborn.esm") && selected.includes("10074f:Skyrim.esm"));
+    for (const key of ["dba41:Skyrim.esm", "43bab:Skyrim.esm"])
+      assert.deepEqual(born.quests[key]?.stages, [0], "Missing authored objective quest startup " + key);
     assert.ok(selected.every(key => catalog.quests.includes(key) && born.quests[key].running));
     assert.ok(!selected.includes("18b4b:Skyrim.esm"), "MS01 requires unresolved scripted aliases");
     if (mode === "bulk") {

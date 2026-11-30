@@ -11,9 +11,14 @@ const {setTimeout: delay} = require("node:timers/promises");
 
 const masters = ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"];
 const seeker = "3d47c:Dragonborn.esm", dremora = "10074f:Skyrim.esm", temple = "e38c7:Skyrim.esm";
+const tutorial = "dba41:Skyrim.esm", ship = "43bab:Skyrim.esm";
+const roots = {
+  [tutorial]: "qf_dialoguetutorial_000dba41",
+  [ship]: "qf_dunshipwreck04qst_00043bab",
+};
 const unsupported = ["18b4b:Skyrim.esm", "3372b:Skyrim.esm"]; // MS01 needs scripted aliases; MQ101 has no registration.
 const journal = "private.boyhouse.questJournal", adapter = "private.boyhouse.questAdapters";
-const first = 0xff001631, second = first + 1, legacy = first + 2, later = first + 3;
+const first = 0xff001631, second = first + 1, legacy = first + 2, later = first + 3, partial = first + 4;
 const accepted = {running:true, started:true, completed:false, active:false, stage:0, stages:[], objectives:{}};
 
 async function exercise(mode, dir) {
@@ -23,9 +28,10 @@ async function exercise(mode, dir) {
   const server = new ScampServer(JSON.stringify({
     port:0, maxPlayers:4, listenHost:"127.0.0.1", offlineMode:true, npcEnabled:false,
     dataDir:path.join(dir, "data"), databaseDriver:"sqlite", databaseName,
-    loadOrder:masters.map(name => path.join(data, name)), archives:[path.join(data, "Skyrim - Misc.bsa")],
+    loadOrder:masters.map(name => path.join(data, name)), archives:mode === "partial" ? [] : [path.join(data, "Skyrim - Misc.bsa")],
     boyhouseInstances:{experimental:true, newGameQuests: mode === "legacy" ? [] :
-      mode === "birth" ? [seeker, ...unsupported, dremora, dremora] : [temple]},
+      mode === "birth" ? [tutorial, seeker, ...unsupported, ship, dremora, dremora] :
+      mode === "partial" ? [ship, temple, tutorial] : [temple]},
   }));
   server._setSelf(server);
   server.attachSaveStorage();
@@ -42,8 +48,16 @@ async function exercise(mode, dir) {
   function check(actor, keys) {
     const ledger = state(actor);
     assert.deepEqual(Object.keys(ledger.quests).sort(), [...keys].sort());
-    for (const key of keys) assert.deepEqual(ledger.quests[key], accepted);
-    assert.equal(ledger.revision, keys.length ? 1 : 0);
+    for (const key of keys) {
+      if (Object.hasOwn(roots, key)) {
+        assert.deepEqual(ledger.quests[key], {...accepted, stages:[0]});
+        const root = ledger.vm?.scripts?.[key + "/" + roots[key]];
+        assert.equal(root?.schemaVersion, 1, "original QF attachment missing");
+        assert.equal(typeof root.values, "object");
+      } else assert.deepEqual(ledger.quests[key], accepted);
+    }
+    if (keys.some(key => Object.hasOwn(roots, key))) assert.ok(ledger.revision > 1);
+    else assert.equal(ledger.revision, keys.length ? 1 : 0);
     assert.equal(ledger.story.pending, null);
     assert.equal(ledger.story.schedule.owner, server.getDescFromId(actor));
     assert.equal(server.get(actor, adapter) ?? null, null, "startup granted a general quest adapter");
@@ -55,8 +69,8 @@ async function exercise(mode, dir) {
     assert.equal(login(+id), +id);
     assert.deepEqual(state(+id), expected, "existing profile replayed birth with a different configuration");
   }
-  const fresh = mode === "legacy" ? [legacy] : mode === "birth" ? [first, second] : [later];
-  const keys = mode === "legacy" ? [] : mode === "birth" ? [seeker,dremora] : [temple];
+  const fresh = mode === "legacy" ? [legacy] : mode === "birth" ? [first, second] : mode === "partial" ? [partial] : [later];
+  const keys = mode === "legacy" ? [] : mode === "birth" ? [tutorial,seeker,ship,dremora] : [temple];
   for (const id of fresh) {
     assert.equal(login(id), id);
     check(id, keys);
@@ -74,6 +88,25 @@ async function exercise(mode, dir) {
     assert.equal(state(first).quests[seeker].running, false);
     assert.deepEqual(state(second), snapshots[second]);
     snapshots[first] = state(first);
+  }
+  if (mode === "reconnect") {
+    // Drive the original stage-100 fragment after initial stage/VM recovery.
+    const quest = server.getIdFromDesc(ship);
+    assert.throws(() => server.set(second, "questExecuteStage", {quest, stage:100}), /adapter is not enabled/);
+    server.set(second, adapter, [ship]);
+    server.set(second, "questExecuteStage", {quest, stage:100});
+    const completed = state(second).quests[ship];
+    assert.deepEqual(completed.stages, [0, 100]);
+    assert.equal(completed.completed, true);
+    assert.deepEqual(completed.objectives, {"10":{completed:true, displayed:false, failed:false}});
+    assert.deepEqual(state(first), snapshots[first]);
+    snapshots[second] = state(second);
+  }
+  if (mode === "partial") {
+    // Registration can be read from the base master's directory, but the server
+    // has no owned QF scripts in its Papyrus storage. No partial stage or VM
+    // may leak into this owner's successful independent dialogue registration.
+    assert.equal(state(partial).vm, undefined);
   }
   const db = new DatabaseSync(databaseName, {readOnly:true});
   try {
@@ -98,10 +131,10 @@ if (process.argv[2]) {
 } else {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "new-game-quests-"));
   fs.mkdirSync(path.join(dir, "data", "scripts"), {recursive:true});
-  for (const mode of ["legacy","birth","reconnect"]) {
+  for (const mode of ["legacy","birth","reconnect","partial"]) {
     const child = spawnSync(process.execPath, [__filename, mode, dir], {encoding:"utf8", timeout:90000});
     assert.equal(child.status, 0, `New-game ${mode} failed in ${dir}: ${child.error ?? ""}\n${child.stdout}\n${child.stderr}`);
   }
   fs.rmSync(dir, {recursive:true, force:true});
-  console.log(JSON.stringify({profiles:4, sqliteRestarts:2, restoredStoppedQuest:true, rejectedScripted:true}));
+  console.log(JSON.stringify({profiles:5, sqliteRestarts:3, objectiveBearingStarts:2, restoredFragment:100, missingScriptRollback:true}));
 }
