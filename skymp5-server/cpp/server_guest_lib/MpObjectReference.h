@@ -126,6 +126,7 @@ public:
   bool HasScript(const char* name) const;
   bool IsActivationBlocked() const;
   uint32_t GetCampaignFurnitureUser() const;
+  bool IsCampaignFavorForbidden() const;
   bool GetTeleportFlag() const;
 
   virtual void VisitProperties(CreateActorMessage& message,

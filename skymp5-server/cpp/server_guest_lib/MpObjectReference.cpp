@@ -1165,6 +1165,11 @@ bool MpObjectReference::HasScript(const char* name) const
   return ToGameObject()->HasScript(name);
 }
 
+bool MpObjectReference::IsCampaignFavorForbidden() const
+{
+  return ChangeForm().campaignNoFavorAllowed;
+}
+
 bool MpObjectReference::IsActivationBlocked() const
 {
   return activationBlocked || ChangeForm().campaignActivationBlocked;

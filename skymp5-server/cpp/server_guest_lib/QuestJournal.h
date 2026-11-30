@@ -145,6 +145,7 @@ public:
                                   const std::function<bool()>& guestPickup);
   static bool IsFurnitureInUse(MpActor& actor, MpObjectReference& target,
                                bool ignoreReserved);
+  static void SetNoFavorAllowed(MpActor& actor, MpObjectReference& target, bool noFavor);
   static void BlockActivation(MpActor& actor, MpObjectReference& target, bool block);
   static void SetReferenceDisabled(MpActor& actor, MpObjectReference& target,
                                    bool disabled);

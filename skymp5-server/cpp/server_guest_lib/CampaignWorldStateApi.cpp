@@ -16,6 +16,15 @@ void CampaignWorldStateApi::Register(VirtualMachine& vm, MpActor& actor,
       return VarValue(CampaignMarkerRead::ReadDisabled(actor, formId(self)));
     });
   vm.RegisterFunction(
+    "ObjectReference", "SetNoFavorAllowed", FunctionType::Method,
+    [&, formId](VarValue self, std::vector<VarValue> args) {
+      if (args.size() != 1 || args.front().GetType() != VarValue::kType_Bool)
+        throw std::invalid_argument("SetNoFavorAllowed requires one boolean");
+      auto& target = CampaignReferenceBinding::Resolve(actor, formId(self));
+      QuestJournal::SetNoFavorAllowed(actor, target, static_cast<bool>(args.front()));
+      return VarValue::None();
+    });
+  vm.RegisterFunction(
     "ObjectReference", "BlockActivation", FunctionType::Method,
     [&, formId](VarValue self, std::vector<VarValue> args) {
       if (args.size() != 1 || args.front().GetType() != VarValue::kType_Bool)

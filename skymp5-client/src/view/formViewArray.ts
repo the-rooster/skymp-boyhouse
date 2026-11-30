@@ -5,11 +5,13 @@ import { SpApiInteractor } from "../services/spApiInteractor";
 import { GamemodeUpdateService } from "../services/services/gamemodeUpdateService";
 
 export class FormViewArray {
+  favorForbidden: ReadonlySet<number> = new Set();
+
   updateForm(form: FormModel, i: number) {
     const view = this.formViews[i];
     if (!view || view.getRemoteRefrId() !== form.refrId) {
       view?.destroy();
-      this.formViews[i] = new FormView(form.refrId);
+      this.formViews[i] = new FormView(form.refrId, form.refrId !== undefined && this.favorForbidden.has(form.refrId));
     } else {
       view.update(form);
     }

@@ -844,11 +844,15 @@ std::shared_ptr<const SaveReceipt> WorldState::CommitCampaignInventory(
     if (change.harvested)
       entry.live.isHarvested = *change.harvested;
   }
+  bool favorChanged = false;
   for (const auto& change : activation) {
     if (!change.reference ||
         CampaignReferenceBinding::Context(*change.reference).first != &owner)
       throw std::runtime_error("Invalid private activation target");
-    prepare(*change.reference).live.campaignActivationBlocked = change.blocked;
+    auto& live = prepare(*change.reference).live;
+    favorChanged |= live.campaignNoFavorAllowed != change.noFavorAllowed;
+    live.campaignActivationBlocked = change.blocked;
+    live.campaignNoFavorAllowed = change.noFavorAllowed;
   }
   std::set<uint32_t> factionIds;
   for (const auto& change : factions) {
@@ -879,7 +883,7 @@ std::shared_ptr<const SaveReceipt> WorldState::CommitCampaignInventory(
     });
   auto beforeVisibility = pImpl->beforeCampaignVisibility;
   auto afterVisibility = pImpl->afterCampaignVisibility;
-  const bool requiresBarrier = changesVisibility || !factions.empty() || dying;
+  const bool requiresBarrier = changesVisibility || favorChanged || !factions.empty() || dying;
   if (requiresBarrier &&
       (!beforeVisibility || !afterVisibility ||
        pImpl->campaignVisibilityCommitting))

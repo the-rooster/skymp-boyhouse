@@ -1727,8 +1727,10 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
                                edit.current.isHarvested });
     std::vector<WorldState::CampaignActivationChange> activation;
     for (const auto& [id, edit] : local.references)
-      if (edit.initial.campaignActivationBlocked != edit.current.campaignActivationBlocked)
-        activation.push_back({ edit.reference, edit.current.campaignActivationBlocked });
+      if (edit.initial.campaignActivationBlocked != edit.current.campaignActivationBlocked ||
+          edit.initial.campaignNoFavorAllowed != edit.current.campaignNoFavorAllowed)
+        activation.push_back({ edit.reference, edit.current.campaignActivationBlocked,
+                               edit.current.campaignNoFavorAllowed });
     std::vector<WorldState::CampaignFactionChange> factions;
     for (const auto& [id, edit] : local.references)
       if (edit.factionsEdited &&
@@ -2000,6 +2002,15 @@ bool QuestJournal::IsFurnitureInUse(MpActor& actor, MpObjectReference& target,
   if (*edit.furnitureUser && ignoreReserved)
     throw std::runtime_error("A current furniture claim requires confirmed seated state");
   return *edit.furnitureUser != 0;
+}
+
+void QuestJournal::SetNoFavorAllowed(MpActor& actor, MpObjectReference& target,
+                                    bool noFavor)
+{
+  RequireGameplayWrites();
+  if (CampaignReferenceBinding::Context(target).first != &Owner(actor))
+    throw std::runtime_error("Favor target belongs to another campaign");
+  ReferenceTarget(actor, target).current.campaignNoFavorAllowed = noFavor;
 }
 
 void QuestJournal::BlockActivation(MpActor& actor, MpObjectReference& target, bool block)

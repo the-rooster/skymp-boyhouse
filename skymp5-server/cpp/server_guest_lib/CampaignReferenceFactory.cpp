@@ -557,6 +557,8 @@ Json CampaignReferenceFactory::Snapshot(MpActor& actor)
                            { "kind", copy->AsActor() ? "actor" : "object" },
                            { "disabled", copy->IsDisabled() },
                            { "deleted", copy->IsDeleted() } });
+    if (copy->IsCampaignFavorForbidden())
+      references.back()["noFavorAllowed"] = true;
   }
   return result;
 }

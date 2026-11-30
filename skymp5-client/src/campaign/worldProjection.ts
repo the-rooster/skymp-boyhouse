@@ -5,6 +5,7 @@ export interface ProjectedReference {
     kind: "actor" | "object";
     disabled: boolean;
     deleted: boolean;
+    noFavorAllowed?: true;
 }
 
 export interface WorldProjection {
@@ -76,7 +77,8 @@ function validMetadata(m: any): boolean {
 }
 
 function validReference(r: any): r is ProjectedReference {
-    return object(r) && Object.keys(r).length === 6 && integer(r.original, 1, 0xfeffffff) && r.original !== 0x14 &&
+    return object(r) && (Object.keys(r).length === 6 ||
+        (Object.keys(r).length === 7 && r.noFavorAllowed === true)) && integer(r.original, 1, 0xfeffffff) && r.original !== 0x14 &&
         integer(r.copy, 0xff000000, 0xffffffff) && integer(r.baseId, 1, 0xfeffffff) &&
         (r.kind === "actor" || r.kind === "object") &&
         typeof r.disabled === "boolean" && typeof r.deleted === "boolean";

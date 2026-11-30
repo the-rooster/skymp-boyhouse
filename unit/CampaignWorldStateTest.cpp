@@ -591,3 +591,57 @@ TEST_CASE("Blocked private furniture receives OnActivate and suppresses its defa
   f.guest->SetWorldInstance(phase);
   QuestJournal::Atomic(*f.guest, [&] { REQUIRE_FALSE(query(false)); });
 }
+
+TEST_CASE("A private mining activator's teammate favor restriction is durable and reversible",
+          "[Quest][CampaignActivation]")
+{
+  VisibilityWorld f;
+  f.Barrier();
+  constexpr uint32_t vein = 0xed11b, base = 0xa2be6;
+  auto ref = std::make_unique<MpObjectReference>(
+    LocationalData{ { 1, 2, 3 }, {}, FormDesc::Tamriel() },
+    FormCallbacks::DoNothing(), base, "ACTI");
+  auto& copy = *ref;
+  f.server.worldState.AddForm(std::move(ref), 0xff003003);
+  copy.SetWorldInstance(f.owner->GetWorldInstance());
+  CampaignReferenceBinding::Bind(*f.owner, vein, copy);
+  VirtualMachine vm(std::vector<PexScript::Lazy>{});
+  const auto logical = std::make_shared<CampaignFormObject>(
+    f.server.worldState.GetEspm().GetBrowser().LookupById(vein),
+    f.owner->GetFormId(), vein);
+  const VarValue self(logical.get());
+  CampaignWorldStateApi::Register(vm, *f.guest, [&](const VarValue& v) {
+    REQUIRE(static_cast<IGameObject*>(v) == logical.get());
+    return vein;
+  });
+  const auto set = vm.GetFunctionImplementation("ObjectReference", "SetNoFavorAllowed", false);
+  REQUIRE(set);
+  REQUIRE_THROWS(QuestJournal::Atomic(*f.guest, [&] {
+    set(self, { VarValue(true) });
+    REQUIRE(QuestJournal::ReadReference(*f.guest, copy).campaignNoFavorAllowed);
+    throw std::runtime_error("Abort original cell-attach event");
+  }));
+  REQUIRE_FALSE(copy.IsCampaignFavorForbidden());
+  for (const auto& args : { std::vector<VarValue>{}, std::vector{ VarValue(1) } })
+    REQUIRE_THROWS(QuestJournal::Atomic(*f.guest, [&] { set(self, args); }));
+  QuestJournal::Atomic(*f.guest, [&] { set(self, { VarValue(true) }); });
+  REQUIRE(f.synchronized);
+  REQUIRE(copy.IsCampaignFavorForbidden());
+  REQUIRE_FALSE(copy.IsActivationBlocked());
+  REQUIRE_FALSE(f.owner->IsCampaignFavorForbidden());
+  REQUIRE_FALSE(f.guest->IsCampaignFavorForbidden());
+  {
+    const auto dump = MpChangeForm::ToJson(copy.GetChangeForm()).dump();
+    simdjson::dom::parser parser;
+    auto element = parser.parse(dump).value();
+    REQUIRE(MpChangeForm::JsonToChangeForm(element).campaignNoFavorAllowed);
+  }
+  QuestJournal::Atomic(*f.guest, [&] { set(self, { VarValue(false) }); });
+  REQUIRE_FALSE(copy.IsCampaignFavorForbidden());
+  const auto legacy = MpChangeForm::ToJson(copy.GetChangeForm());
+  REQUIRE_FALSE(legacy.contains("campaignNoFavorAllowed"));
+  const auto dump = legacy.dump();
+  simdjson::dom::parser parser;
+  auto element = parser.parse(dump).value();
+  REQUIRE_FALSE(MpChangeForm::JsonToChangeForm(element).campaignNoFavorAllowed);
+}

@@ -48,6 +48,10 @@ function fixture(count = 1) {
       setActorValue() { valid(); }, startDeferredKill() { valid(); forms.get(formId).deferredKill = true; }, setDisplayName() { valid(); },
       isDeleted() { valid(); return forms.get(formId).deleted; },
       isDisabled() { valid(); return !!forms.get(formId).disabled; },
+      setNoFavorAllowed(flag) {
+        valid(); assert.equal(forms.get(formId).disabled, true);
+        forms.get(formId).noFavorAllowed = flag; calls.push(['noFavor', formId]);
+      },
       isDead() { valid(); return !!forms.get(formId).dead; },
       is3DLoaded() { valid(); return forms.get(formId).loaded !== false; },
       isAIEnabled() { valid(); return forms.get(formId).ai !== false; },
@@ -81,8 +85,8 @@ function fixture(count = 1) {
   }, { Date: { now: () => now } });
   return { lifetime, adapter, forms, calls, jobs, errors, released, work, sp,
     tick() { ++frame; lifetime.update(); },
-    spawn(reference, complete, appearance = null, rotation, dead = false) {
-      new SpawnProcess(appearance, [1, 2, 3], reference, lifetime, complete, rotation, dead);
+    spawn(reference, complete, appearance = null, rotation, dead = false, noFavor = false) {
+      new SpawnProcess(appearance, [1, 2, 3], reference, lifetime, complete, rotation, dead, noFavor);
     },
     advance(ms) { now += ms; },
     async drain(limit = 20) {
@@ -100,6 +104,21 @@ function fixture(count = 1) {
     },
   };
 }
+
+test('a projected favor restriction is installed before enabling its temporary copy', async () => {
+  const f = fixture(2);
+  f.setActor(false);
+  for (const [offset, forbidden] of [[0, true], [1, false]]) {
+    const copy = id + offset;
+    f.spawn(f.lifetime.claim(copy), () => {}, null, undefined, false, forbidden);
+    await f.drain();
+    assert.equal(!!f.forms.get(copy).noFavorAllowed, forbidden);
+    const steps = f.calls.filter(([,formId]) => formId === copy).map(([name]) => name);
+    assert.ok(steps.includes('enable'));
+    if (forbidden) assert.ok(steps.indexOf('noFavor') < steps.indexOf('enable'));
+    else assert.ok(!steps.includes('noFavor'));
+  }
+});
 
 test('actor spawn serializes native stages and reports ready only after their completion', async () => {
   const f = fixture(), reference = f.lifetime.claim(id); let ready = 0;

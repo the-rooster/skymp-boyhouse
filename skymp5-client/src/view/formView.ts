@@ -44,7 +44,7 @@ export const getScreenResolution = (): ScreenResolution => {
 }
 
 export class FormView {
-  constructor(private remoteRefrId?: number) { }
+  constructor(private remoteRefrId?: number, private noFavorAllowed = false) { }
 
   update(model: FormModel): void {
     if (this.ownedReference && (!this.lifetime.isCurrent(this.ownedReference) ||
@@ -255,7 +255,7 @@ export class FormView {
             this.keyframedReference = keyframeApplied ? reference : undefined;
             this.ready = true;
             this.spawnMoment = Date.now();
-          }, model.movement.rot, desiredDead);
+          }, model.movement.rot, desiredDead, this.noFavorAllowed);
         } else {
           printConsole("Unable to triggerSpawnProcess for null refr");
         }

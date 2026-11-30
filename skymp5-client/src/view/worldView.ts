@@ -61,7 +61,10 @@ export class WorldView extends ClientListener {
     return this.state.formViews.getLocalRefrId(remoteRefrId);
   }
 
-  setProjectionReferences(references: readonly { original: number; copy: number }[]): void {
+  setProjectionReferences(references: readonly { original: number; copy: number; noFavorAllowed?: true }[]): void {
+    const noFavor = new Set(references.filter(ref => ref.noFavorAllowed).map(ref => ref.copy));
+    this.state.formViews.favorForbidden = noFavor;
+    this.state.cloneFormViews.favorForbidden = noFavor;
     this.projectedCopies = new Map(references.map(reference => [reference.original, reference.copy]));
   }
 

@@ -76,6 +76,7 @@ public:
 
   bool isHarvested = false;
   bool campaignActivationBlocked = false;
+  bool campaignNoFavorAllowed = false;
   bool isOpen = false;
   bool baseContainerAdded = false;
   uint64_t nextRelootDatetime = 0;
@@ -139,7 +140,7 @@ public:
     return std::make_tuple(
       recType, formDesc, baseDesc, position.x, position.y, position.z, angle.x,
       angle.y, angle.z, worldOrCellDesc, worldInstance, inv.ToJson(),
-      isHarvested, campaignActivationBlocked, isOpen, baseContainerAdded, nextRelootDatetime, isDisabled,
+      isHarvested, campaignActivationBlocked, campaignNoFavorAllowed, isOpen, baseContainerAdded, nextRelootDatetime, isDisabled,
       profileId, isDeleted, count, isRaceMenuOpen, isDead,
       consoleCommandsAllowed, appearanceDump, equipment.ToJson(),
       actorValues.ToTuple(), healthRespawnPercentage, magickaRespawnPercentage,

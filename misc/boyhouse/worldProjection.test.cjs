@@ -51,6 +51,23 @@ function fixture(count = 1) {
     advance: ms => now += ms, reads: () => reads };
 }
 
+test("only a true optional favor prohibition extends a projected reference", () => {
+  const valid = fixture(2);
+  valid.data.get(0).references[0].noFavorAllowed = true;
+  valid.hello(); valid.deliver();
+  assert.equal(valid.replica.prepared().references[0].noFavorAllowed, true);
+  assert.equal(valid.replica.prepared().references[1].noFavorAllowed, undefined);
+  for (const invalid of [false, 1, "true"]) {
+    const f = fixture(1);
+    f.data.get(0).references[0].noFavorAllowed = invalid;
+    f.hello();
+    const begin = f.packets.shift().packet;
+    assert.equal(f.replica.accept(begin), true);
+    assert.equal(f.replica.accept(f.packets.shift().packet), false);
+    assert.equal(f.replica.ready, false);
+  }
+});
+
 test("4096 hidden and visible originals arrive atomically in bounded chunks", () => {
   const f = fixture(4096); f.hello();
   assert.equal(f.packets.length, 34);

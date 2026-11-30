@@ -144,6 +144,7 @@ public:
   {
     MpObjectReference* reference;
     bool blocked;
+    bool noFavorAllowed;
   };
   struct CampaignFactionChange
   {

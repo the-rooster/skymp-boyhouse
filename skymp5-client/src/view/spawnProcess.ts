@@ -22,6 +22,7 @@ export class SpawnProcess {
     private callback: (keyframeApplied: boolean) => void,
     rotation?: NiPoint3,
     private isDead = false,
+    private noFavorAllowed = false,
   ) {
     const position = [...pos] as NiPoint3;
     this.position = position;
@@ -50,6 +51,9 @@ export class SpawnProcess {
   private enable(appearance: Appearance | null): void {
     this.lifetime.enqueue(this.reference, () => {
       const refr = this.resolve(), actor = Actor.from(refr);
+      // Papyrus sets the actual interaction restriction on this still-disabled
+      // temporary reference. A failure leaves its spawn unavailable.
+      if (this.noFavorAllowed) refr.setNoFavorAllowed(true);
       if (actor && appearance) applyTints(actor, appearance);
       if (this.lifetime.isCurrent(this.reference)) return refr.enable(false);
     }, () => this.finish());
