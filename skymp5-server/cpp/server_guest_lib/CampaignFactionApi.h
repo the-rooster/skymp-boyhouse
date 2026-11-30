@@ -8,6 +8,11 @@
 class MpActor;
 class MpObjectReference;
 class MpChangeFormREFR;
+class WorldState;
+namespace espm {
+struct LookupResult;
+struct QuestAliasDefinition;
+}
 
 // Instance-local faction membership/ranks for the isolated campaign VM.
 // Raw SKSE GetFactions traverses base and override layers separately; it is
@@ -17,6 +22,12 @@ class CampaignFactionApi
 public:
   using FormId = std::function<uint32_t(const VarValue&)>;
   static void Register(VirtualMachine& vm, MpActor& actor, FormId formId);
+  // A fixed original actor may already have every temporary alias membership
+  // permanently, at rank zero. Other ranks and ambiguous sources require an
+  // independent alias faction layer and are not admitted by this proof.
+  static std::optional<std::vector<uint32_t>> RedundantAliasFactions(
+    WorldState& world, const espm::LookupResult& quest,
+    const espm::QuestAliasDefinition& alias, uint32_t original);
   // Metadata-only validation is safe for structurally preflighted conditions.
   static void ValidateFaction(MpActor& actor, uint32_t factionId);
   static int GetRank(MpActor& actor, MpObjectReference& target,

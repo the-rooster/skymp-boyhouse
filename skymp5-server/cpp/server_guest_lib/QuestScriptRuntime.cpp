@@ -895,7 +895,8 @@ std::optional<uint32_t> DialogueUniqueBase(
 
 std::optional<DialogueMember> CheckStartupAlias(
   const espm::QuestAliasDefinition& alias, const espm::LookupResult& quest,
-  bool actorDialogue, bool registeredStart = false)
+  bool actorDialogue, bool registeredStart = false,
+  bool verifyBaseFactions = false)
 {
   using Kind = espm::QuestAliasDefinition::Kind;
   const bool fixed = registeredStart && (alias.Has("ALUA") || alias.Has("ALFR"));
@@ -959,6 +960,8 @@ std::optional<DialogueMember> CheckStartupAlias(
   for (const auto& [tag, values] : alias.fields) {
     if (tag == "ALID" || tag == "FNAM" || tag == "ALUA" || tag == "ALFR" ||
         tag == "ALFL" || (member && (tag == "ALFE" || tag == "ALFD")))
+      continue;
+    if (fixed && tag == "ALFC" && verifyBaseFactions)
       continue;
     if (member && tag == "CTDA")
       continue;
@@ -2131,7 +2134,8 @@ Json QuestScriptRuntime::ProbeStartup(
     // entire VM, then validate subsequent fills in their actual probe order.
     if (!probe.aliases.aliases.empty())
       CheckStartupAlias(probe.aliases.aliases.front(), record,
-                        dialogue != nullptr, registration != nullptr);
+                        dialogue != nullptr, registration != nullptr,
+                        registration != nullptr);
     Execute(actor, questId, 0, metadata, scripts, 0, nullptr, 0, nullptr, {},
             false, {}, {}, {}, nullptr, &probe);
     throw std::logic_error(
@@ -2374,6 +2378,44 @@ uint16_t OriginalDialogueStage(WorldState& world,
   return RequireOwningQuestStageFragment(*body);
 }
 
+// Any other potentially applicable INFO makes the engine's ordering relevant.
+// A different speaker in an unconditional positive GetIsID conjunction proves
+// that line cannot win. An OR, malformed CTDA or aliased target is
+// inconclusive.
+bool RequiresDifferentSpeaker(const espm::LookupResult& info, uint32_t speaker,
+                              WorldState& world)
+{
+  bool different = false, conjunction = true;
+  espm::RecordHeaderAccess::IterateFields(
+    info.rec,
+    [&](const char* tag, uint32_t size, const char* data) {
+      if (std::memcmp(tag, "CTDA", 4))
+        return;
+      if (size != sizeof(espm::CTDA)) {
+        conjunction = false;
+        return;
+      }
+      espm::CTDA c;
+      std::memcpy(&c, data, size);
+      if (c.operatorFlag & 1)
+        conjunction = false;
+      if (c.operatorFlag || c.functionIndex != 72 ||
+          c.comparisonValue != 1.f ||
+          c.runOnType != espm::CTDA::RunOnTypeFlags::Subject || c.reference)
+        return;
+      const auto params = c.GetDefaultData();
+      if (!params.firstParameter || params.secondParameter)
+        return;
+      const auto expected = info.ToGlobalId(params.firstParameter);
+      const auto rec = world.GetEspm().GetBrowser().LookupById(expected);
+      if (rec.rec && !rec.rec->IsDeleted() && rec.rec->GetType() == "NPC_" &&
+          expected != speaker)
+        different = true;
+    },
+    world.GetEspmCache());
+  return different && conjunction;
+}
+
 PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
                                         uint32_t id)
 {
@@ -2401,7 +2443,7 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
     std::memcpy(&value, bytes, 4);
     return value;
   };
-  // Require the verified single INFO, ordinary custom player topic, top-level
+  // Require the only eligible INFO, ordinary custom player topic, top-level
   // branch and exact source ownership. A condition on another response cannot
   // silently change which original line the player was eligible to choose.
   const auto info = lookup(id, "INFO");
@@ -2412,8 +2454,17 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
     if (group->GetParentDIAL(raw))
       result.topic = info.ToGlobalId(raw);
   }
-  if (browser.SoleTopicInfo(result.topic) != id)
-    throw std::runtime_error("Dialogue topic requires single winning INFO");
+  const auto& siblings = browser.PlayerTopicInfos(result.topic);
+  if (siblings.empty() || siblings.size() > 128 ||
+      std::find(siblings.begin(), siblings.end(), id) == siblings.end())
+    throw std::runtime_error("Invalid original player response membership");
+  for (const auto sibling : siblings) {
+    if (sibling != id &&
+        !RequiresDifferentSpeaker(lookup(sibling, "INFO"), speaker.GetBaseId(),
+                                  world))
+      throw std::runtime_error(
+        "Ambiguous original player responses for this speaker");
+  }
   const auto topic = lookup(result.topic, "DIAL");
   auto words = [&](const espm::LookupResult& rec,
                    const std::set<std::string_view>& numeric,
@@ -2432,7 +2483,7 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
   const auto tv =
     words(topic, { "QNAM", "BNAM", "TIFC", "DATA", "SNAM", "FULL" },
           { "PNAM", "EDID" });
-  if (!tv.at("FULL") || tv.at("DATA") || tv.at("TIFC") != 1 ||
+  if (!tv.at("FULL") || tv.at("DATA") || tv.at("TIFC") != siblings.size() ||
       tv.at("SNAM") != 0x54535543 ||
       topic.ToGlobalId(tv.at("QNAM")) != result.quest)
     throw std::runtime_error("Unsupported original player topic");
@@ -2470,14 +2521,14 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
         throw std::runtime_error("Malformed dialogue condition");
       std::memcpy(&c, data, size);
       const auto params = c.GetDefaultData();
-      if (c.operatorFlag ||
+      if ((c.operatorFlag & 0x1f) ||
           c.runOnType != espm::CTDA::RunOnTypeFlags::Subject || c.reference ||
           params.secondParameter || !params.firstParameter)
         throw std::runtime_error("Unsupported player response condition");
       const auto target = info.ToGlobalId(params.firstParameter);
       if (c.functionIndex == 72) {
         lookup(target, "NPC_");
-        if (matchedSpeaker || c.comparisonValue != 1.f ||
+        if (matchedSpeaker || c.operatorFlag || c.comparisonValue != 1.f ||
             speaker.GetBaseId() != target)
           throw std::runtime_error("Player response has a different speaker");
         matchedSpeaker = true;
@@ -2630,11 +2681,13 @@ Json QuestScriptRuntime::PlayerDialogueChoices(
       if (previous->end || completed.size() >= 12)
         return;
       for (auto topic : previous->links) {
-        const auto info = browser.SoleTopicInfo(topic);
-        if (info &&
-            std::find(completed.begin(), completed.end(), info) ==
+        const auto& infos = browser.PlayerTopicInfos(topic);
+        if (infos.size() > 128) continue;
+        for (const auto info : infos) {
+          if (std::find(completed.begin(), completed.end(), info) ==
               completed.end())
-          candidates.push_back(info);
+            candidates.push_back(info);
+        }
       }
     }
     for (auto id : candidates) {
@@ -3448,6 +3501,12 @@ bool QuestScriptRuntime::Execute(
           throw std::runtime_error(
             "Quest birth alias lacks an original placement");
         const auto target = selected->second;
+        if (!CampaignFactionApi::RedundantAliasFactions(world, record, def,
+                                                        target))
+          throw StartupBlocked{
+            "alias.effect.ALFC",
+            "Alias factions are not already supplied by the original actor"
+          };
         const auto originalKey = questKey(target);
         if (const auto saved = state.GetAliasBinding(stateKey);
             saved && *saved != originalKey)
@@ -3479,6 +3538,20 @@ bool QuestScriptRuntime::Execute(
           const auto& physical = QuestJournal::ReadReference(actor, copy);
           if (physical.isDeleted)
             throw StartupBlocked{ "alias.fill.reference-state", label + " has a deleted private copy" };
+          if (def.Has("ALFC")) {
+            const auto factions = CampaignFactionApi::RedundantAliasFactions(
+              world, record, def, target);
+            if (!factions ||
+                std::any_of(factions->begin(), factions->end(),
+                            [&](uint32_t faction) {
+                              return CampaignFactionApi::GetRank(actor, copy,
+                                                                 faction) != 0;
+                            }))
+              throw StartupBlocked{ "alias.effect.ALFC",
+                                    label +
+                                      " has faction effects beyond its "
+                                      "existing rank-zero memberships" };
+          }
           if (filling && ((physical.isDisabled && !(def.flags & 0x80)) ||
                           (copy.AsActor() && physical.isDead && !(def.flags & 0x10)))) {
             if (def.flags & 2)
@@ -4301,7 +4374,10 @@ bool QuestScriptRuntime::Execute(
       for (const auto& def : startup->aliases.aliases) {
         const auto member =
           CheckStartupAlias(def, record, startup->dialogue != nullptr,
-                            startup->sequenceRegistration != nullptr || startup->birth != nullptr);
+                            startup->sequenceRegistration != nullptr ||
+                              startup->birth != nullptr,
+                            startup->sequenceRegistration != nullptr ||
+                              startup->birth != nullptr);
         const auto unique =
           DialogueUniqueBase(def, record, startup->dialogue != nullptr);
         if (member || unique) {

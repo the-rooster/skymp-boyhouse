@@ -13,6 +13,7 @@
 #include "MathUtils.h"
 #include "MpChangeForms.h"
 #include "MsgType.h"
+#include "QuestJournal.h"
 #include "ServerState.h"
 #include "SpSnippet.h"
 #include "SpSnippetFunctionGen.h"
@@ -282,18 +283,15 @@ void MpActor::AddToFaction(Faction faction, bool lazyLoad)
   if (factionsLoaded == false && lazyLoad)
     LoadFactions();
 
+  auto proposed = GetChangeForm().factions.value_or(std::vector<Faction>{});
+  if (std::any_of(proposed.begin(), proposed.end(), [&](const auto& existing) {
+        return existing.formDesc == faction.formDesc;
+      }))
+    return;
+  proposed.push_back(faction);
+  QuestJournal::RequireAliasFactionRanks(*this, proposed);
   EditChangeForm([&](MpChangeFormREFR& changeForm) {
-    if (!changeForm.factions.has_value()) {
-      changeForm.factions = std::vector<Faction>();
-      changeForm.factions.value().push_back(faction);
-    } else {
-      for (const auto& fact : changeForm.factions.value()) {
-        if (faction.formDesc == fact.formDesc) {
-          return;
-        }
-      }
-      changeForm.factions.value().push_back(faction);
-    }
+    changeForm.factions = std::move(proposed);
   });
 }
 
@@ -351,17 +349,18 @@ void MpActor::RemoveFromFaction(FormDesc factionForm, bool lazyLoad)
   if (factionsLoaded == false && lazyLoad)
     LoadFactions();
 
+  const auto& current = GetChangeForm().factions;
+  if (!current)
+    return;
+  auto proposed = *current;
+  const auto removed = std::erase_if(proposed, [&](const Faction& faction) {
+    return faction.formDesc == factionForm;
+  });
+  if (!removed)
+    return;
+  QuestJournal::RequireAliasFactionRanks(*this, proposed);
   EditChangeForm([&](MpChangeFormREFR& changeForm) {
-    if (!changeForm.factions.has_value()) {
-      return;
-    }
-
-    auto& factions = changeForm.factions.value();
-    factions.erase(std::remove_if(factions.begin(), factions.end(),
-                                  [&](const Faction& faction) {
-                                    return faction.formDesc == factionForm;
-                                  }),
-                   factions.end());
+    changeForm.factions = std::move(proposed);
   });
 }
 

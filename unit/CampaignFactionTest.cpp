@@ -3,6 +3,7 @@
 #include "CampaignReferenceFactory.h"
 #include "QuestJournal.h"
 #include "TestUtils.hpp"
+#include "libespm/QuestAliasData.h"
 #include "save_storages/ISaveStorage.h"
 #include "script_objects/CampaignFormObject.h"
 #include <catch2/catch_all.hpp>
@@ -681,4 +682,47 @@ TEST_CASE("Expelled player baselines preserve rank and membership through "
     std::vector<Faction>{ { FormDesc(0x100, "FactionFixture.esm"), 7 } };
   REQUIRE(
     CampaignFactionApi::InitialFactions(actor, saved, true).front().rank == 7);
+}
+
+TEST_CASE("Fixed alias factions require identical original base memberships",
+          "[Quest][CampaignFactions][AliasFactions]")
+{
+  FactionWorld f;
+  auto& world = f.server.worldState;
+  const auto quest = world.GetEspm().GetBrowser().LookupById(0x2e11b);
+  REQUIRE(quest.rec);
+  const auto aliases =
+    espm::QuestAliasData::Read(quest.rec, world.GetEspmCache());
+  REQUIRE(aliases.Find(2));
+  auto alias = *aliases.Find(2);
+  auto proof = [&](uint32_t placed = 0x19e09) {
+    return CampaignFactionApi::RedundantAliasFactions(world, quest, alias,
+                                                      placed);
+  };
+  const auto factions = proof();
+  REQUIRE(factions);
+  REQUIRE(*factions == std::vector<uint32_t>{ 0x5091d, 0x51596 });
+  REQUIRE_FALSE(proof(0x19dd3));
+  SECTION("same effect listed twice")
+  {
+    alias.fields.at("ALFC").push_back(alias.fields.at("ALFC").front());
+    REQUIRE_FALSE(proof());
+  }
+  SECTION("new faction would require an independent alias layer")
+  {
+    alias.fields.at("ALFC").push_back({ 0x4d, 0xc8, 0x05, 0 });
+    REQUIRE_FALSE(proof());
+  }
+  SECTION("missing or non-faction record")
+  {
+    alias.fields.at("ALFC") = { { 0x09, 0x9e, 1, 0 } };
+    REQUIRE_FALSE(proof());
+    alias.fields.at("ALFC") = { { 0, 0, 0, 0 } };
+    REQUIRE_FALSE(proof());
+  }
+  SECTION("invalid raw faction width")
+  {
+    alias.fields.at("ALFC").front().pop_back();
+    REQUIRE_FALSE(proof());
+  }
 }

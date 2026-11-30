@@ -1,7 +1,7 @@
 #include "QuestJournal.h"
 #include "CampaignFactionApi.h"
-#include "CampaignMovement.h"
 #include "CampaignMarkerRead.h"
+#include "CampaignMovement.h"
 #include "CampaignReferenceBinding.h"
 #include "CampaignRewardContext.h"
 #include "MpActor.h"
@@ -12,6 +12,7 @@
 #include "StoryQuestSchedule.h"
 #include "WorldState.h"
 #include "libespm/QUST.h"
+#include "libespm/QuestAliasData.h"
 #include "libespm/QuestLifecycleData.h"
 #include "libespm/RecordHeaderAccess.h"
 #include <algorithm>
@@ -1783,6 +1784,65 @@ const std::vector<Faction>& QuestJournal::ReadFactions(
   return *staged.current.factions;
 }
 
+void QuestJournal::RequireAliasFactionRanks(
+  MpObjectReference& target, const std::vector<Faction>& proposed)
+{
+  if (target.GetDynamicFields().GetValueDump(
+        CampaignReferenceBinding::kProperty) == "null")
+    return;
+  const auto [owner, original] = CampaignReferenceBinding::Context(target);
+  const auto ledger = Read(*owner);
+  if (!ledger.contains("originalStarts") || !ledger.contains("vm") ||
+      !ledger.at("vm").contains("aliases"))
+    return;
+  auto& world = *owner->GetParent();
+  const auto desc = FormDesc::FromFormId(original, world.espmFiles).ToString();
+  const auto& bindings = ledger.at("vm").at("aliases");
+  for (const auto& [key, value] : bindings.items()) {
+    if (value != desc)
+      continue;
+    const auto marker = key.rfind("/alias:");
+    if (marker == std::string::npos)
+      throw std::runtime_error("Malformed saved alias identity");
+    const auto quest = key.substr(0, marker);
+    if (!ledger.at("originalStarts").contains(quest) ||
+        !ledger.at("quests").at(quest).at("running").get<bool>())
+      continue;
+    const auto index = key.substr(marker + 7);
+    uint32_t aliasId = 0;
+    auto [end, error] =
+      std::from_chars(index.data(), index.data() + index.size(), aliasId);
+    if (error != std::errc{} || end != index.data() + index.size() ||
+        index != std::to_string(aliasId))
+      throw std::runtime_error("Malformed saved alias id");
+    const auto record = world.GetEspm().GetBrowser().LookupById(
+      FormDesc::FromString(quest).ToFormId(world.espmFiles));
+    if (!record.rec || record.rec->IsDeleted() ||
+        record.rec->GetType() != "QUST")
+      throw std::runtime_error("Missing original alias faction quest");
+    const auto data =
+      espm::QuestAliasData::Read(record.rec, world.GetEspmCache());
+    const auto* alias = data.Find(aliasId);
+    if (!alias)
+      throw std::runtime_error("Missing original alias definition");
+    if (!alias->Has("ALFC"))
+      continue;
+    const auto ranks = CampaignFactionApi::RedundantAliasFactions(
+      world, record, *alias, original);
+    if (!ranks)
+      throw std::runtime_error("Unsupported active original alias factions");
+    for (uint32_t id : *ranks) {
+      const auto faction = FormDesc::FromFormId(id, world.espmFiles);
+      if (std::none_of(proposed.begin(), proposed.end(),
+                       [&](const auto& entry) {
+                         return entry.formDesc == faction && entry.rank == 0;
+                       }))
+        throw std::runtime_error("Changing an active original alias faction "
+                                 "rank requires separate faction layers");
+    }
+  }
+}
+
 void QuestJournal::EditFactions(
   MpActor& actor, MpObjectReference& target,
   const std::function<void(std::vector<Faction>&)>& edit)
@@ -1791,6 +1851,7 @@ void QuestJournal::EditFactions(
   auto prepared = ReadFactions(actor, target);
   edit(prepared);
   target.GetParent()->ValidateCampaignFactions(prepared);
+  RequireAliasFactionRanks(target, prepared);
   auto& staged = ReferenceTarget(actor, target);
   staged.current.factions = std::move(prepared);
   staged.factionsEdited = true;

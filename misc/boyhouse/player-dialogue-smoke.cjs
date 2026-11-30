@@ -18,6 +18,8 @@ const routes = [
     cell: 690979,
     pos: [426, 657, 256],
     infos: [0x5326b, 0x5326a, 0x3c4c9],
+    unlocked: [0x3c494, 0x3c4bf],
+    otherSpeaker: [],
   },
   {
     key: 'e49e7:Skyrim.esm',
@@ -26,6 +28,9 @@ const routes = [
     cell: 79958,
     pos: [1190, -59, 240],
     infos: [0xe49a9, 0xe49e2, 0xe49e6],
+    unlocked: [0x6a701],
+    otherSpeaker: [0x6a702],
+    manager: "2e11b:Skyrim.esm",
   },
 ];
 const journal = 'private.boyhouse.questJournal',
@@ -51,17 +56,67 @@ async function run(mode, dir, index) {
       databaseName: path.join(dir, 'world.sqlite3'),
       loadOrder: masters.map((m) => path.join(data, m)),
       archives: [path.join(data, 'Skyrim - Misc.bsa')],
-      boyhouseInstances: { experimental: true, newGameQuests: [r.key] },
+      boyhouseInstances: { experimental: true, newGameQuests: r.manager ? [r.key, r.manager] : [r.key] },
     }),
   );
   svr._setSelf(svr);
   svr.attachSaveStorage();
   const ledger = (id) => svr.get(id, journal);
+  function checkMineManager(id) {
+    if (!r.manager) return;
+    const saved = ledger(id);
+    assert.ok(Object.hasOwn(saved.originalStarts, r.manager));
+    assert.equal(saved.originalStarts[r.manager], null);
+    assert.equal(saved.quests[r.manager].running, true);
+    assert.deepEqual(saved.quests[r.manager].stages, []);
+    assert.equal(saved.vm.aliases[r.manager + "/alias:2"], "19e09:Skyrim.esm");
+  }
+  if (mode === 'conditional') {
+    // This separate process restores the naturally acquired 20. Only the
+    // original speech-success global is seeded to test the later INFO/PEX
+    // contract independently of the unresolved persuasion/intimidation event.
+    assert.equal(r.key, '53306:Skyrim.esm');
+    for (const [i,id] of [owner, visitor, outsider].entries()) assert.deepEqual(svr.getActorsByProfileId(7000 + i), [id]);
+    assert.equal(ledger(owner).quests[r.key].stage, 20);
+    const cell = 0x13a5c, originalLynly = 0x19e03, solved = 0x53260;
+    const pos = [1548, 193, 0];
+    for (const id of [owner, visitor]) {
+      svr.set(id, 'worldInstance', '');
+      svr.set(id, 'isDisabled', false); // Reconnect the restored diagnostic actors before entering the inn.
+      svr.set(id, 'locationalData', { cellOrWorldDesc: svr.getDescFromId(cell), pos, rot: [0, 0, 0] });
+      svr.set(id, 'worldInstance', 'campaign:' + owner + ':lynly');
+    }
+    svr.set(owner, 'campaignReferences', { references: [originalLynly], encounterLevel: 1 });
+    const lynly = svr.get(owner, 'campaignReferences').references.find((x) => x.original === originalLynly).copy;
+    const choices = () => svr.playerDialogueChoices(visitor, lynly, []).map((c) => c.info);
+    assert.ok(choices().includes(0x5325f), "Lynly's original introduction is available after meeting Sibbi");
+    assert.ok(!choices().includes(solved));
+    const seeded = ledger(owner);
+    seeded.vm.globals = { ...seeded.vm.globals, '85fbe:Skyrim.esm': 1 };
+    svr.set(owner, journal, seeded);
+    assert.ok(!choices().includes(0x5325f));
+    assert.ok(choices().includes(solved));
+    assert.equal(svr.capturePlayerDialogue(visitor, lynly, [solved]).finish(), true);
+    const result = ledger(owner).quests[r.key];
+    assert.deepEqual(result.stages, [10, 20, 30]);
+    assert.equal(result.objectives['10'].completed, true);
+    for (const objective of [20, 30]) assert.equal(result.objectives[objective].displayed, true);
+    assert.equal(ledger(visitor).quests[r.key].stage, 10);
+    assert.equal(ledger(outsider).quests[r.key].stage, 10);
+    const deadline = Date.now() + 20000;
+    while (svr.getCampaignStoryHandoff(owner).status === 'saving') {
+      assert.ok(Date.now() < deadline);
+      svr.tick();
+      await delay(10);
+    }
+    return;
+  }
   if (mode === 'restore') {
     for (const [i, id] of [owner, visitor, outsider].entries()) {
       assert.deepEqual(svr.getActorsByProfileId(7000 + i), [id]);
       assert.equal(ledger(id).quests[r.key].stage, i === 0 ? 20 : 10);
       assert.equal(svr.get(id, enabled) ?? null, null);
+      checkMineManager(id);
     }
     return;
   }
@@ -69,6 +124,7 @@ async function run(mode, dir, index) {
     svr.createActor(id, r.pos, 0, r.cell, 7000 + i, true);
     assert.equal(ledger(id).quests[r.key].stage, 10);
     assert.equal(ledger(id).originalStarts[r.key], 10);
+    checkMineManager(id);
     const own = id === visitor ? owner : id;
     svr.set(id, 'worldInstance', 'campaign:' + own + ':fixture');
     if (id !== visitor)
@@ -79,6 +135,22 @@ async function run(mode, dir, index) {
   const speaker = copyFor(owner),
     other = copyFor(outsider);
   assert.notEqual(speaker, other);
+  if (r.manager) {
+    const filnjar = { type: 'form', desc: svr.getDescFromId(speaker) };
+    const readRankZero = () => svr.callPapyrusFunction('method', 'Actor', 'GetFactions', filnjar, [0, 0]).map((faction) => faction.desc);
+    const otherBaseFaction = '19809:Skyrim.esm';
+    assert.ok(readRankZero().includes(otherBaseFaction));
+    svr.callPapyrusFunction('method', 'Actor', 'RemoveFromFaction', filnjar, [{type:'espm', desc:otherBaseFaction}]);
+    assert.ok(!readRankZero().includes(otherBaseFaction));
+    for (const desc of ['51596:Skyrim.esm', '5091d:Skyrim.esm']) {
+      assert.ok(readRankZero().includes(desc));
+      // The ordinary Papyrus bridge logs a rejected native and returns None.
+      svr.callPapyrusFunction('method', 'Actor', 'RemoveFromFaction', filnjar, [{ type: 'espm', desc }]);
+      assert.ok(readRankZero().includes(desc));
+    }
+  }
+  const roots = () => svr.playerDialogueChoices(visitor, speaker, []).map((choice) => choice.info);
+  for (const info of r.unlocked) assert.ok(!roots().includes(info));
   assert.ok(svr.playerDialogueChoices(visitor, speaker, []).some((c) => c.info === r.infos[0]));
   assert.ok(svr.playerDialogueChoices(owner, speaker, []).some((c) => c.info === r.infos[0]));
   assert.throws(() => svr.capturePlayerDialogue(visitor, other, [r.infos[0]]));
@@ -137,6 +209,16 @@ async function run(mode, dir, index) {
     await delay(10);
   }
   assert.throws(() => competing.finish(), /changed/);
+  const acquired = ledger(owner);
+  for (const info of r.unlocked) {
+    assert.ok(roots().includes(info), 'Missing newly unlocked original INFO ' + info.toString(16));
+    assert.equal(svr.capturePlayerDialogue(visitor, speaker, [info]).finish(), false);
+    assert.deepEqual(ledger(owner), acquired);
+  }
+  for (const info of r.otherSpeaker) {
+    assert.ok(!roots().includes(info));
+    assert.throws(() => svr.capturePlayerDialogue(visitor, speaker, [info]));
+  }
   assert.throws(() => svr.capturePlayerDialogue(owner, speaker, r.infos), /ineligible/);
   assert.equal(svr.get(owner, enabled) ?? null, null);
   // Give the other fresh characters their normal first save as well.
@@ -158,7 +240,7 @@ if (require.main === module && process.argv[2]) {
   for (const [i, r] of routes.entries()) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'player-dialogue-'));
     fs.mkdirSync(path.join(dir, 'data', 'scripts'), { recursive: true });
-    for (const mode of ['write', 'restore']) {
+    for (const mode of i === 0 ? ['write', 'restore', 'conditional'] : ['write', 'restore']) {
       const child = spawnSync(process.execPath, [__filename, mode, dir, String(i)], {
         encoding: 'utf8',
         timeout: 90000,
@@ -182,6 +264,6 @@ if (require.main === module && process.argv[2]) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
   console.log(
-    JSON.stringify({ originalResponses: 6, endFragments: 2, stages: [20, 20], sqliteRestarts: 2 }),
+    JSON.stringify({ originalResponses: 9, endFragments: 2, stages: [20, 20], sqliteRestarts: 2, conditionedRiftenStage: 30, seededCondition: "FFRiften02Solved=1" }),
   );
 }
