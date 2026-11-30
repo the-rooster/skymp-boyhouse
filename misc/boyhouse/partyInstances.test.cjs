@@ -372,3 +372,66 @@ test("a detached visitor cannot interrupt the owner's dialogue before party reco
   assert.equal(authority.canObserveScene(2, 1), false);
   assert.equal(authority.canObserveScene(1, 1), true);
 });
+
+test("automatic interiors use personal stage evidence and current party permission at the door", () => {
+  const {adapter, scopes, preparations} = fixture();
+  const occupied = new Map([[1,60],[2,60],[3,60]]);
+  const area = {id:"inn", worldOrCell:100, center:[0,0,0], radius:100, encounterLevel:5,
+    automaticInterior:{quest:0x32926, stage:50}};
+  let ready = true;
+  Object.assign(adapter, {
+    isInterior: frame => frame === 100,
+    prepareReturnDoor: (owner, area, door) => assert.equal(door, 0x13419),
+    isAuthoredStage: (quest, stage) => quest === 0x32926 && stage === 50,
+    hasPersonalStage: (id, quest, stage) => id === 1 && quest === 0x32926 && stage === 50,
+    isInside: (id, area) => occupied.get(id) === area.worldOrCell,
+    isReady: () => ready,
+    pause() {},
+  });
+  assert.throws(() => new PartyInstances(adapter, [area, {...area, id:"overlap"}]), /Automatic routing/);
+  assert.throws(() => new PartyInstances(adapter, [area, {...area, id:"legacy", automaticInterior:undefined}]), /Ambiguous/);
+  assert.throws(() => new PartyInstances(adapter, [{...area, worldOrCell:60}]), /Automatic routing/);
+  const parties = new PartyInstances(adapter, [area]);
+  const cross = (id, to, check = () => {}) => parties.crossDoor(id, occupied.get(id), to, [0,0,0],
+    (phase, step) => {
+      check(step);
+      if (step === "cross") { occupied.set(id, to); scopes.set(id, phase); }
+    }, 0x13419);
+  assert.equal(cross(3,100), false);
+  assert.deepEqual(preparations, []);
+  assert.throws(() => cross(1,100, () => {throw Error("out of reach");}), /out of reach/);
+  assert.equal(scopes.get(1), "");
+  assert.deepEqual(preparations, []);
+  const steps = [];
+  assert.equal(cross(1,100, step => steps.push(step)), true);
+  assert.deepEqual(steps, ["check", "check", "activateSource", "cross"]);
+  parties.invite(1,2); parties.accept(2,1);
+  ready = false;
+  assert.throws(() => cross(2,100), /host is entering/);
+  ready = true;
+  assert.equal(cross(2,100), true);
+  assert.equal(scopes.get(2), "campaign:1:inn");
+  parties.kick(1,2);
+  assert.equal(scopes.get(2), "");
+  assert.equal(cross(1,60), true);
+  assert.equal(scopes.get(1), "");
+
+  // The leader may follow the only other member already hosting an altered
+  // version. A party invitation grants no access to anyone outside that party.
+  adapter.hasPersonalStage = id => id === 2;
+  occupied.set(2,60);
+  parties.invite(1,2); parties.accept(2,1);
+  assert.equal(cross(2,100), true);
+  assert.equal(cross(1,100), true);
+  assert.equal(scopes.get(1), "campaign:2:inn");
+  assert.equal(cross(3,100), false);
+  parties.invite(1,3); parties.accept(3,1);
+  const aborted = [];
+  assert.throws(() => cross(3,100, step => {
+    aborted.push(step);
+    if (step === "activateSource") parties.kick(1,3);
+  }), /authority changed during door activation/);
+  assert.equal(scopes.get(3), "");
+  assert.equal(parties.snapshot(3).visit, null);
+  assert.deepEqual(aborted, ["check", "check", "activateSource"]);
+});

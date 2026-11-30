@@ -74,6 +74,8 @@ public:
   Napi::Value CompleteCampaignResume(const Napi::CallbackInfo& info);
   Napi::Value DetachCampaignActor(const Napi::CallbackInfo& info);
   Napi::Value GetWorldBaseline(const Napi::CallbackInfo& info);
+  Napi::Value HasPersonalCampaignStage(const Napi::CallbackInfo& info);
+  Napi::Value SetCampaignDoorRouter(const Napi::CallbackInfo& info);
   Napi::Value SetCampaignVisibilityCallbacks(const Napi::CallbackInfo& info);
 
   Napi::Value GetLocalizedString(const Napi::CallbackInfo& info);

@@ -48,6 +48,18 @@ class WorldState
   friend class MpActor;
 
 public:
+  enum class DoorStep
+  {
+    Check,
+    ActivateSource,
+    Cross
+  };
+  // Called only by default processing of an original teleport door. The commit
+  // function is valid for this synchronous invocation and rechecks the actor.
+  std::function<bool(MpActor&, uint32_t, const LocationalData&,
+                     const std::function<void(const std::string&, DoorStep)>&)>
+    routeCampaignDoor;
+
   using FormCallbacksFactory = std::function<FormCallbacks()>;
 
   class RestorationScope

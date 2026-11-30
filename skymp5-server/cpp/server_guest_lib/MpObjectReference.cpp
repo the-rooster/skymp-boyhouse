@@ -1,3 +1,5 @@
+#include "LocationalDataUtils.h"
+#include "libespm/RecordHeaderAccess.h"
 #include "MpObjectReference.h"
 #include "CampaignMovement.h"
 #include "CampaignReferenceBinding.h"
@@ -51,6 +53,11 @@
 constexpr uint32_t kPlayerCharacterLevel = 1;
 
 namespace {
+struct CampaignDoorRefused : std::runtime_error
+{
+  using std::runtime_error::runtime_error;
+};
+
 void RequirePositionMutation(MpObjectReference& reference)
 {
   reference.RequireCampaignSpatialMutation();
@@ -1288,10 +1295,30 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
 
     bool activationBlockedByMpApi = !activateEvent.Fire(GetParent());
 
+    bool sourceFinished = false;
+    const auto finishSource = [&] {
+      if (sourceFinished)
+        throw std::runtime_error("Source activation already completed");
+      sourceFinished = true;
+      ActivateChilds();
+      if (!defaultProcessingOnly) {
+        auto arg = activationSource.ToVarValue();
+        SendPapyrusEvent("OnActivate", &arg, 1);
+      }
+    };
     if (!activationBlockedByMpApi &&
         (!activationBlocked || defaultProcessingOnly)) {
-      ProcessActivateNormal(activationSource);
-      ActivateChilds();
+      try {
+        ProcessActivateNormal(activationSource, finishSource);
+      } catch (const CampaignDoorRefused& error) {
+        // A denied activation is consumed once. The networking transport
+        // must be able to retire this packet and deliver subsequent actions.
+        spdlog::debug("Campaign door {:#x} refused actor {:#x}: {}",
+                      GetFormId(), activationSource.GetFormId(), error.what());
+        return;
+      }
+      if (!sourceFinished)
+        finishSource();
     } else {
       spdlog::trace(
         "Activation of form {:#x} has been blocked. Reasons: "
@@ -1300,7 +1327,8 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
         defaultProcessingOnly);
     }
 
-    if (!defaultProcessingOnly && !activationBlockedByMpApi) {
+    if (!sourceFinished && !defaultProcessingOnly &&
+        !activationBlockedByMpApi) {
       auto arg = activationSource.ToVarValue();
       SendPapyrusEvent("OnActivate", &arg, 1);
     }
@@ -1546,6 +1574,12 @@ bool MpObjectReference::SharesWorldInstance(
 
 void MpObjectReference::SetWorldInstance(const std::string& instance)
 {
+  ChangeWorldInstance(instance, nullptr);
+}
+
+void MpObjectReference::ChangeWorldInstance(const std::string& instance,
+                                            const LocationalData* crossing)
+{
   if (instance.size() > 128) {
     throw std::invalid_argument("worldInstance exceeds 128 bytes");
   }
@@ -1553,8 +1587,19 @@ void MpObjectReference::SetWorldInstance(const std::string& instance)
     return;
   }
   RequireCampaignSpatialMutation();
+  if (crossing) {
+    RequirePositionMutation(*this);
+    ForgetCurrentGrid();
+  }
   ++worldInstanceEpoch;
-  EditChangeForm([&](MpChangeForm& form) { form.worldInstance = instance; });
+  EditChangeForm([&](MpChangeForm& form) {
+    form.worldInstance = instance;
+    if (crossing) {
+      form.position = crossing->pos;
+      form.angle = crossing->rot;
+      form.worldOrCellDesc = crossing->cellOrWorldDesc;
+    }
+  });
   if (auto world = GetParent()) {
     // Revoke leases in both directions before accepting further packets.
     for (auto it = world->hosters.begin(); it != world->hosters.end();) {
@@ -2487,18 +2532,20 @@ void MpObjectReference::SetCellOrWorldObsolete(const FormDesc& newWorldOrCell)
     return;
   }
 
-  auto worldOrCell =
-    ChangeForm().worldOrCellDesc.ToFormId(worldState->espmFiles);
-
-  everSubscribedOrListened = false;
-  auto gridIterator = worldState->grids.find(worldOrCell);
-  if (gridIterator != worldState->grids.end()) {
-    gridIterator->second.grid->Forget(this);
-  }
-
+  ForgetCurrentGrid();
   EditChangeForm([&](MpChangeFormREFR& changeForm) {
     changeForm.worldOrCellDesc = newWorldOrCell;
   });
+}
+
+void MpObjectReference::ForgetCurrentGrid()
+{
+  auto* world = GetParent();
+  const auto cell = ChangeForm().worldOrCellDesc.ToFormId(world->espmFiles);
+  everSubscribedOrListened = false;
+  const auto grid = world->grids.find(cell);
+  if (grid != world->grids.end())
+    grid->second.grid->Forget(this);
 }
 
 void MpObjectReference::VisitNeighbours(const Visitor& visitor)
@@ -2647,8 +2694,135 @@ void MpObjectReference::GivePickupItemsToActivationSource(
   }
 }
 
+bool MpObjectReference::TryCampaignDoor(
+  MpActor& actor, const espm::LookupResult& lookupRes,
+  const espm::LookupResult& destination, const LocationalData& dest,
+  const std::function<void()>& finishSource)
+{
+  auto* worldState = GetParent();
+  if (!actor.IsCreatedAsPlayer() || !worldState->routeCampaignDoor)
+    return false;
+  auto& compressedFieldsCache = worldState->GetEspmCache();
+  const auto* refrRecord = espm::Convert<espm::REFR>(lookupRes.rec);
+  const auto* destinationRecord = espm::Convert<espm::REFR>(destination.rec);
+  const auto original = lookupRes.ToGlobalId(refrRecord->GetId());
+  const auto base = worldState->GetEspm().GetBrowser().LookupById(GetBaseId());
+  const auto& browser = worldState->GetEspm().GetBrowser();
+  const auto originalFrame =
+    LocationalDataUtils::GetWorldOrCell(browser, lookupRes);
+  const auto actorId = actor.GetFormId();
+  const auto actorLifetime = worldState->LookupFormByIdNoLoad(actorId);
+  const auto sourceLifetime = worldState->LookupFormByIdNoLoad(GetFormId());
+  const auto priorEpoch = actor.GetWorldInstanceEpoch();
+  const auto priorPos = actor.GetPos();
+  const auto sourceEpoch = GetWorldInstanceEpoch();
+  const auto sourcePos = GetPos();
+  const auto from = GetCellOrWorld();
+  bool dispatched = false;
+  const auto apply = [&](const std::string& phase, WorldState::DoorStep step) {
+    if (sourceLifetime.get() != this ||
+        worldState->LookupFormByIdNoLoad(GetFormId()) != sourceLifetime ||
+        actorLifetime.get() != &actor ||
+        worldState->LookupFormByIdNoLoad(actorId) != actorLifetime ||
+        GetWorldInstanceEpoch() != sourceEpoch ||
+        actor.GetWorldInstanceEpoch() != priorEpoch ||
+        actor.GetWorldInstance() == phase || !SharesWorldInstance(actor) ||
+        IsDisabled() || IsDeleted() || actor.IsDisabled() ||
+        actor.IsDeleted() || actor.GetCellOrWorld() != from ||
+        GetCellOrWorld() != from ||
+        from.ToFormId(worldState->espmFiles) != originalFrame ||
+        actor.GetPos() != priorPos || GetPos() != sourcePos ||
+        !((priorPos - sourcePos).SqrLength() <= 256.f * 256.f) ||
+        !std::isfinite(dest.pos.x) || !std::isfinite(dest.pos.y) ||
+        !std::isfinite(dest.pos.z) || !std::isfinite(dest.rot.x) ||
+        !std::isfinite(dest.rot.y) || !std::isfinite(dest.rot.z) ||
+        dest.cellOrWorldDesc == from ||
+        lookupRes.ToGlobalId(
+          refrRecord->GetData(compressedFieldsCache).baseId) != GetBaseId())
+      throw std::runtime_error("Campaign door crossing is no longer valid");
+    const auto reverse = destinationRecord->GetData(compressedFieldsCache);
+    if (destination.rec->IsDeleted() || !reverse.teleport ||
+        destination.ToGlobalId(reverse.teleport->destinationDoor) != original)
+      throw std::runtime_error(
+        "Campaign door requires a reciprocal original destination");
+    const auto reverseBase =
+      browser.LookupById(destination.ToGlobalId(reverse.baseId));
+    if (!reverseBase.rec || reverseBase.rec->IsDeleted() ||
+        reverseBase.rec->GetType() != "DOOR")
+      throw std::runtime_error(
+        "Campaign door destination is not an original door");
+    bool unsupported = (lookupRes.rec->GetFlags() & 0x800) ||
+      (destination.rec->GetFlags() & 0x800);
+    for (const auto* record :
+         { lookupRes.rec, base.rec, destination.rec, reverseBase.rec }) {
+      espm::RecordHeaderAccess::IterateFields(
+        record,
+        [&](const char* field, uint32_t, const char*) {
+          if (!std::memcmp(field, "XLOC", 4) ||
+              !std::memcmp(field, "VMAD", 4) ||
+              !std::memcmp(field, "XESP", 4) || !std::memcmp(field, "XAPR", 4))
+            unsupported = true;
+        },
+        compressedFieldsCache);
+    }
+    if (unsupported || activationBlocked)
+      throw std::runtime_error("Conditional, locked or scripted campaign "
+                               "doors require authored processing");
+    RequirePositionMutation(actor);
+    QuestJournal::RequireJobAccess(actor);
+    QuestJournal::RequirePersonalJobAccess(actor);
+    if (std::abs(dest.pos.x) > 60000000 || std::abs(dest.pos.y) > 60000000)
+      throw std::runtime_error(
+        "Campaign door destination exceeds the world grid");
+    // Cross-cell movement has no durable trigger receipt yet. Subscribing to
+    // a private primitive would enroll the traveler and strand their exit.
+    if (!phase.empty()) {
+      const auto grid = worldState->grids.find(
+        dest.cellOrWorldDesc.ToFormId(worldState->espmFiles));
+      if (grid != worldState->grids.end()) {
+        const auto [x, y] = GetGridPos(dest.pos);
+        for (auto* neighbor :
+             grid->second.grid->GetNeighboursByPosition(x, y)) {
+          if (!neighbor->IsDisabled() && !neighbor->IsDeleted() &&
+              neighbor->GetWorldInstance() == phase &&
+              neighbor->HasPrimitive())
+            throw std::runtime_error(
+              "Campaign door destination requires durable trigger movement");
+        }
+      }
+    }
+    if (step == WorldState::DoorStep::Check)
+      return;
+    if (step == WorldState::DoorStep::ActivateSource) {
+      if (dispatched)
+        throw std::runtime_error("Campaign source door already activated");
+      dispatched = true;
+      if (!IsOpen()) {
+        SetOpen(true);
+        RequestReloot();
+      }
+      // The normal OnActivate event must still see the authorized source
+      // actor, particularly on the owner's private return door.
+      finishSource();
+      return;
+    }
+    if (!dispatched)
+      throw std::runtime_error("Campaign source door was not activated");
+    // Save the landing transform and phase in the same character
+    // snapshot, then reconcile old/new observers only in the final frame.
+    actor.ChangeWorldInstance(phase, &dest);
+    actor.SetTeleportFlag(true);
+  };
+  try {
+    return worldState->routeCampaignDoor(actor, original, dest, apply);
+  } catch (const std::exception& error) {
+    throw CampaignDoorRefused(error.what());
+  }
+}
+
 void MpObjectReference::ProcessActivateNormal(
-  MpObjectReference& activationSource)
+  MpObjectReference& activationSource,
+  const std::function<void()>& finishSource)
 {
   auto actorActivator = activationSource.AsActor();
 
@@ -2696,22 +2870,23 @@ void MpObjectReference::ProcessActivateNormal(
       Delete();
     }
   } else if (t == espm::DOOR::kType) {
-    auto lookupRes = loader.GetBrowser().LookupById(GetFormId());
+    uint32_t original = GetFormId();
+    const bool privateDoor = !IsEspmForm();
+    if (privateDoor && worldState->routeCampaignDoor &&
+        GetDynamicFields().GetValueDump(CampaignReferenceBinding::kProperty) !=
+          "null")
+      original = CampaignReferenceBinding::Context(*this).second;
+    auto lookupRes = loader.GetBrowser().LookupById(original);
     auto refrRecord = espm::Convert<espm::REFR>(lookupRes.rec);
+    if (!refrRecord || refrRecord->IsDeleted())
+      throw CampaignDoorRefused("Door has no live original placement");
     auto teleport = refrRecord->GetData(compressedFieldsCache).teleport;
     if (teleport) {
-      RequirePositionMutation(activationSource);
-      if (!IsOpen()) {
-        SetOpen(true);
-        RequestReloot();
-      }
-
       auto destinationId = lookupRes.ToGlobalId(teleport->destinationDoor);
       auto destination = loader.GetBrowser().LookupById(destinationId);
       auto destinationRecord = espm::Convert<espm::REFR>(destination.rec);
       if (!destinationRecord) {
-        throw std::runtime_error(
-          "No destination found for this teleport door");
+        throw CampaignDoorRefused("No destination found for this teleport door");
       }
 
       auto teleportWorldOrCell = destination.ToGlobalId(
@@ -2729,6 +2904,23 @@ void MpObjectReference::ProcessActivateNormal(
       std::copy(std::begin(rot), std::end(rot), msg.rot.begin());
       msg.worldOrCell = teleportWorldOrCell;
 
+      const auto destFrame =
+        FormDesc::FromFormId(teleportWorldOrCell, worldState->espmFiles);
+      const LocationalData dest{ { pos[0], pos[1], pos[2] },
+                                 { rot[0], rot[1], rot[2] },
+                                 destFrame };
+      if (actorActivator &&
+          TryCampaignDoor(*actorActivator, lookupRes, destination, dest,
+                          finishSource))
+        return;
+      if (privateDoor)
+        throw CampaignDoorRefused(
+          "A private teleport door requires an authorized campaign crossing");
+      RequirePositionMutation(activationSource);
+      if (!IsOpen()) {
+        SetOpen(true);
+        RequestReloot();
+      }
       if (actorActivator) {
         actorActivator->GetActorToSendTo().SendToUser(msg, true);
       }

@@ -130,6 +130,10 @@ export interface ScampServer {
   completeCampaignResume(userId: number, attempt: string, packetEpoch: string,
     proof: string, publishReady: () => void): boolean;
   detachCampaignActor(userId: number): boolean;
+  hasPersonalCampaignStage(actor: number, quest: number, stage: number): boolean;
+  setCampaignDoorRouter(route: (door: {
+    actor: number; user: number; door: number; returnDoor: number; from: number; to: number; pos: number[];
+  }, commit: (phase: string, step: "check" | "activateSource" | "cross") => void) => boolean): void;
   setCampaignVisibilityCallbacks(
     before: ((owner: number, users: number[]) => boolean) | null,
     after: ((owner: number, users: number[], synchronized: boolean) => boolean) | null

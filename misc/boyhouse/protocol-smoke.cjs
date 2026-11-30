@@ -5,6 +5,10 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "../..");
 const projection = process.argv.includes("--projection");
+const doors = process.argv.includes("--automatic-doors");
+if (doors && (!projection || process.argv.includes("--dialogue") || process.argv.includes("--community")))
+  throw Error("--automatic-doors requires --projection and dedicated test players");
+const inn = doors ? require("./automatic-door-smoke.cjs").inn : undefined;
 const community = process.argv.includes("--community");
 const newGame = process.argv.includes("--new-game");
 if (newGame && (!community || !projection || process.argv.includes("--dialogue")))
@@ -20,8 +24,8 @@ if (group && (!dialogue || community)) throw Error("Scene catalog replay require
 if (phases && (group || community || !timingFile))
   throw Error("--scene-phases requires the English timing index and four dedicated test connections");
 const phaseFixture = phases ? require("./sarethi-phase-smoke-gamemode.cjs").selectFixture(storyPhases) : undefined;
-const start = phaseFixture ? phaseFixture.roles[0].pos : group ? group.center : dialogue ? [0, 0, 0] : [133857, -61130, 14662];
-const cell = phaseFixture ? phaseFixture.cell : group ? group.worldOrCellId : dialogue ? 0x1605e : 60;
+const start = inn ? inn.outsideStart : phaseFixture ? phaseFixture.roles[0].pos : group ? group.center : dialogue ? [0, 0, 0] : [133857, -61130, 14662];
+const cell = inn ? inn.exterior : phaseFixture ? phaseFixture.cell : group ? group.worldOrCellId : dialogue ? 0x1605e : 60;
 if (community && !projection) throw Error("--community requires --projection");
 const storyParties = process.argv.includes("--story-parties");
 const concurrentParties = storyParties || process.argv.includes("--parties");
@@ -38,13 +42,13 @@ fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify({
   offlineMode: true, master: "http://127.0.0.1", dataDir: "./data", npcEnabled: false, logLevel: "error",
   databaseDriver: "sqlite", databaseName: path.join(state, "world.sqlite3"),
   loadOrder: ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"].map(name => `/game-data/${name}`),
-  ...(community || dialogue ? { archives: ["/game-data/Skyrim - Misc.bsa"] } : {}),
+  ...(community || dialogue || doors ? { archives: ["/game-data/Skyrim - Misc.bsa"] } : {}),
   startPoints: [{ pos: start, worldOrCell: "0x" + cell.toString(16), angleZ: 72 }],
-  boyhouseInstances: { experimental: true, projection, ...(newGame ? {newGameQuests:"all-supported"} : {}), dialogueTimingFile: timingFile, areas: [{ id: "fixture", worldOrCell: cell, center: start, radius: phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }] }
+  boyhouseInstances: { experimental: true, projection, ...(newGame ? {newGameQuests:"all-supported"} : {}), dialogueTimingFile: timingFile, areas: inn ? [inn.area] : [{ id: "fixture", worldOrCell: cell, center: start, radius: phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }] }
 }));
 const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
-  cwd: state, stdio: "inherit", timeout: timingFile || group ? 120000 : community ? 90000 : 25000,
-  env: { ...process.env, BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
+  cwd: state, stdio: "inherit", timeout: timingFile || group || doors ? 120000 : community ? 90000 : 25000,
+  env: { ...process.env, BOYHOUSE_AUTOMATIC_DOORS: doors ? "1" : "0", BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
     BOYHOUSE_COMMUNITY_NEW_GAME: newGame ? "1" : "0",
     BOYHOUSE_STORY_PHASES: storyPhases ? "1" : "0",
     BOYHOUSE_STORY_PARTIES: storyParties ? "1" : "0",

@@ -241,6 +241,13 @@ protected:
                                    bool reliable) const;
 
 private:
+  bool TryCampaignDoor(MpActor& actor, const espm::LookupResult& original,
+                       const espm::LookupResult& destination,
+                       const LocationalData& landing,
+                       const std::function<void()>& finishSource);
+  void ChangeWorldInstance(const std::string& instance,
+                           const LocationalData* crossing);
+  void ForgetCurrentGrid();
   void CommitVisitorPhase(
     MpChangeForm& prepared,
     const std::shared_ptr<const SaveReceipt>& receipt) noexcept;
@@ -259,7 +266,8 @@ private:
   void SendOpenContainer(uint32_t refId);
   void CheckInteractionAbility(MpObjectReference& ac);
   bool IsLocationSavingNeeded() const;
-  void ProcessActivateNormal(MpObjectReference& activationSource);
+  void ProcessActivateNormal(MpObjectReference& activationSource,
+                             const std::function<void()>& finishSource);
   bool ProcessActivateSecond(MpObjectReference& activationSource);
   void GivePickupItemsToActivationSource(MpObjectReference& activationSource,
                                          const espm::LookupResult& base);

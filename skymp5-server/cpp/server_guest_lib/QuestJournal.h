@@ -61,6 +61,7 @@ public:
                                  const QuestNewGameStarts* newGame = nullptr);
   static nlohmann::json Story(MpActor& owner);
   static void StageStory(MpActor& owner, const nlohmann::json& story);
+  static bool HasPersonalStage(MpActor& actor, uint32_t quest, uint16_t stage);
   static nlohmann::json Snapshot(MpActor& actor);
   static nlohmann::json Get(MpActor& actor, uint32_t questId);
   static void RequireAdapter(MpActor& actor, uint32_t questId);
