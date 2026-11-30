@@ -4791,3 +4791,147 @@ TEST_CASE(
     check("seensecond", second);
   }
 }
+
+TEST_CASE("An authenticated High Gate scroll pickup runs the original stage "
+          "and objectives atomically",
+          "[Quest][QuestPlayerActivation][espm]")
+{
+  constexpr uint32_t ownerId = 0xff006980, original = 0x457aa,
+                     scrollBase = 0x457ab, quest = 0x443f4, cell = 0x2f83d;
+  PartOne server;
+  server.AttachEspm(&GetEspmLoader());
+  const auto storage = std::make_shared<RuntimeIntegrationStorage>();
+  server.AttachSaveStorage(storage);
+  auto& world = server.worldState;
+  world.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+    (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa")
+      .string()
+      .c_str()));
+  const auto& browser = world.GetEspm().GetBrowser();
+  const auto record =
+    espm::Convert<espm::REFR>(browser.LookupById(original).rec);
+  REQUIRE(record);
+  const auto at = record->GetData(world.GetEspmCache()).loc;
+  REQUIRE(at);
+  DoConnect(server, 0);
+  server.CreateActor(ownerId, { at->pos[0], at->pos[1], at->pos[2] }, 0, cell);
+  server.SetUserActor(0, ownerId);
+  auto& owner = world.GetFormAt<MpActor>(ownerId);
+  owner.SetWorldInstance("campaign:" + std::to_string(ownerId) + ":startup");
+  owner.RegisterProfileId(42);
+  CampaignReferenceFactory::Ensure(owner, { original }, 1);
+  auto& copy = CampaignReferenceBinding::Resolve(owner, original);
+  REQUIRE(copy.GetCellOrWorld() == owner.GetCellOrWorld());
+  REQUIRE(copy.GetBaseId() == scrollBase);
+  owner.ForceSubscriptionsUpdate();
+  REQUIRE(copy.GetListeners().count(&owner));
+  REQUIRE(QuestJournal::ReferenceInitialized(owner, original));
+  auto activate = [&] {
+    DoMessage(server, 0,
+              nlohmann::json{ { "t", MsgType::Activate },
+                              { "data",
+                                { { "caster", 0x14 },
+                                  { "target", copy.GetFormId() },
+                                  { "isSecondActivation", false } } } });
+  };
+  const auto before = QuestJournal::Snapshot(owner);
+  const auto inventory = owner.GetInventory();
+  DoConnect(server, 1);
+  const auto otherId = ownerId + 1;
+  server.CreateActor(otherId, owner.GetPos(), 0, cell);
+  server.SetUserActor(1, otherId);
+  auto& other = world.GetFormAt<MpActor>(otherId);
+  other.SetWorldInstance("campaign:" + std::to_string(otherId) + ":startup");
+  other.RegisterProfileId(43);
+  DoMessage(server, 1,
+            nlohmann::json{ { "t", MsgType::Activate },
+                            { "data",
+                              { { "caster", 0x14 },
+                                { "target", copy.GetFormId() },
+                                { "isSecondActivation", false } } } });
+  REQUIRE_FALSE(copy.IsHarvested());
+  REQUIRE(other.GetInventory().GetItemCount(scrollBase) == 0);
+
+  // The placed script cannot mutate a quest outside this campaign's roster.
+  REQUIRE_THROWS(activate());
+  REQUIRE(QuestJournal::Snapshot(owner) == before);
+  REQUIRE(owner.GetInventory() == inventory);
+  REQUIRE_FALSE(copy.IsDisabled());
+  REQUIRE_FALSE(copy.IsHarvested());
+  owner.SetPropertyValueDump(QuestJournal::kEnabled, R"(["443f4:Skyrim.esm"])",
+                             false, false);
+  REQUIRE_THROWS(activate());
+  REQUIRE(QuestJournal::Snapshot(owner) == before);
+  // Model an already-running campaign snapshot. The real placed scroll and
+  // its shipped PEX supply all stage and objective mutations in this test.
+  QuestJournal::Apply(owner, { { "quest", quest }, { "op", "start" } });
+  owner.SetPos(copy.GetPos() + NiPoint3{ 600, 0, 0 });
+  REQUIRE_THROWS_WITH(activate(), Catch::Matchers::ContainsSubstring("reach"));
+  REQUIRE(owner.GetInventory() == inventory);
+  REQUIRE_FALSE(copy.IsHarvested());
+  owner.SetPos(copy.GetPos());
+  REQUIRE_THROWS_WITH(activate(), Catch::Matchers::ContainsSubstring("projection barrier"));
+  REQUIRE_FALSE(copy.IsHarvested());
+  REQUIRE(owner.GetInventory() == inventory);
+  REQUIRE(QuestJournal::Get(owner, quest).at("stages").empty());
+  int prepared = 0, committed = 0;
+  world.SetCampaignVisibilityCallbacks(
+    [&](MpActor& participant) {
+      REQUIRE(&participant == &owner);
+      REQUIRE_FALSE(copy.IsDisabled());
+      REQUIRE(owner.GetInventory() == inventory);
+      ++prepared;
+    },
+    [&](MpActor& participant, bool synchronized) {
+      REQUIRE(&participant == &owner);
+      REQUIRE(synchronized);
+      REQUIRE(copy.IsDisabled());
+      REQUIRE(copy.IsHarvested());
+      ++committed;
+    });
+  world.Tick();
+  storage->batches.clear();
+  activate();
+  CHECK(prepared == 1);
+  CHECK(committed == 1);
+  const auto progress = QuestJournal::Get(owner, quest);
+  INFO(progress.dump());
+  CHECK(progress.at("stages") == nlohmann::json::array({ 90 }));
+  CHECK(progress.at("objectives").at("20").at("completed") == true);
+  CHECK(progress.at("objectives").at("90").at("displayed") == true);
+  CHECK(owner.GetInventory().GetItemCount(scrollBase) ==
+        inventory.GetItemCount(scrollBase) + 1);
+  CHECK(copy.IsDisabled());
+  CHECK(copy.IsHarvested());
+  world.Tick();
+  REQUIRE(storage->batches.size() == 1);
+  const auto& batch = storage->batches.front();
+  REQUIRE(batch.at(copy.GetIdx())->isDisabled);
+  REQUIRE(batch.at(copy.GetIdx())->isHarvested);
+  REQUIRE(batch.at(owner.GetIdx())->inv.GetItemCount(scrollBase) ==
+          inventory.GetItemCount(scrollBase) + 1);
+  REQUIRE(batch.at(owner.GetIdx())->dynamicFields.GetValueDump(
+            QuestJournal::kProperty) ==
+          owner.GetDynamicFields().GetValueDump(QuestJournal::kProperty));
+  const auto after = QuestJournal::Snapshot(owner);
+  activate(); // Removed from the recipient's subscribed set.
+  CHECK(QuestJournal::Snapshot(owner) == after);
+  CHECK(owner.GetInventory().GetItemCount(scrollBase) ==
+        inventory.GetItemCount(scrollBase) + 1);
+}
+
+TEST_CASE("Original activation-parent restriction survives private allocation",
+          "[Quest][QuestPlayerActivation][espm]")
+{
+  constexpr uint32_t ownerId = 0xff006981, original = 0x9ad96, cell = 0x2a03a;
+  PartOne server;
+  server.AttachEspm(&GetEspmLoader());
+  server.CreateActor(ownerId, { 1, 2, 3 }, 0, cell);
+  auto& owner = server.worldState.GetFormAt<MpActor>(ownerId);
+  owner.SetWorldInstance("campaign:" + std::to_string(ownerId) + ":startup");
+  CampaignReferenceFactory::Ensure(owner, { original }, 1);
+  auto& copy = CampaignReferenceBinding::Resolve(owner, original);
+  REQUIRE_THROWS_WITH(copy.Activate(owner),
+                      Catch::Matchers::ContainsSubstring(
+                        "Only activation parents can activate this object"));
+}

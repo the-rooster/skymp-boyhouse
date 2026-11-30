@@ -124,6 +124,7 @@ public:
 
   virtual void VisitProperties(CreateActorMessage& message,
                                VisitPropertiesMode mode);
+  static constexpr float kInventoryInteractionReach = 512.f;
   virtual void Activate(MpObjectReference& activationSource,
                         bool defaultProcessingOnly = false,
                         bool isSecondActivation = false);
