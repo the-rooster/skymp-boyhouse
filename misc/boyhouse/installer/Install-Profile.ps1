@@ -203,6 +203,7 @@ try {
             CopyNew $item.FullName (RelativeTarget $newGame $name)
         }
     }
+    [void][IO.Directory]::CreateDirectory((Join-Path $newGame 'Data/Platform/Logs'))
     Write-AtomicText (Join-Path $newGame 'Data/SKSE/Plugins/SkyrimPlatform.ini') "[Main]`r`nPluginFolders=Data/Platform/Plugins`r`n[Browser]`r`nBackendName=tilted`r`n[Debug]`r`nLogLevel=2`r`nCmd=false`r`n"
     Write-ClientSettings (Join-Path $newGame 'Data/Platform/Plugins/skymp5-client-settings.txt') $state
     Write-Host 'Preparing the per-player configuration, plugin list and save directory...'
@@ -213,7 +214,7 @@ try {
     $profile = Join-Path $userData 'profiles/Boyhouse'
     RequirePlainPath $userData
     RequirePlainPath $profile
-    foreach ($dir in @('mods','downloads','overwrite','profiles/Boyhouse/saves')) {
+    foreach ($dir in @('mods','downloads','overwrite/Platform/Logs','profiles/Boyhouse/saves')) {
         $dirPath = Join-Path $userData $dir
         RequirePlainPath $dirPath
         [void][IO.Directory]::CreateDirectory($dirPath)

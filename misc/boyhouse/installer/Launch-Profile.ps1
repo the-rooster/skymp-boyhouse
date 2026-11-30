@@ -24,6 +24,7 @@ try {
     $choice = $window.Tag
     if (!$choice) { return }
     Set-ProfileServer $state $choice.serverHost $choice.serverPort $choice.serverHttpUrl
+    if ($choice.customServer) { $state | Add-Member -Force NoteProperty customServer $choice.customServer }
     Write-AtomicText $statePath ($state | ConvertTo-Json)
     Write-ClientSettings $settings $state
     if (!$choice.play) { return }

@@ -35,6 +35,7 @@ function Check([bool]$Condition, [string]$Message) { if (-not $Condition) { thro
 function Test-WagonPayload($State) {
     $game = Join-Path (Join-Path $profile $State.runtime) 'Game'
     $plugins = Join-Path $game 'Data/Platform/Plugins'
+    Check ([IO.Directory]::Exists((Join-Path $game 'Data/Platform/Logs')) -and [IO.Directory]::Exists((Join-Path $profile 'Player/overwrite/Platform/Logs'))) 'Missing projection diagnostic directory'
     $settings = Get-Content -LiteralPath (Join-Path $plugins 'skymp5-client-settings.txt') -Raw | ConvertFrom-Json
     Check ($settings.'campaign-helgen-wagon-seats' -is [bool] -and $settings.'campaign-helgen-wagon-seats') 'Missing shared wagon seat support in the multiplayer profile'
     if ($ExpectedClientSha) {
@@ -62,7 +63,16 @@ function Test-Launcher($Root, $State) {
     $portField = $view.FindName('GamePort')
     $manifest = $view.FindName('ManifestUrl')
     $play = $view.FindName('PlayButton')
+    $destination = $view.FindName('Destination')
+    Check ($destination.SelectedValue -eq 'custom') 'Saved custom server was not selected'
     Check ($hostField.Text -eq $State.serverHost -and $portField.Text -eq [string]$State.serverPort) 'Stored server was not shown'
+    $destination.SelectedValue = 'shared'
+    Check ($portField.Text -eq '17787' -and $view.FindName('Hint').Text -like '*17787*') 'Shared world selected the wrong game port'
+    $destination.SelectedValue = 'rehearsal'
+    Check ($hostField.Text -eq '192.168.1.94' -and $portField.Text -eq '17789' -and $manifest.Text -eq '') 'Rehearsal selected the wrong destination'
+    Check ($view.FindName('EndpointFields').Visibility -eq 'Collapsed' -and $view.FindName('JoinHint').Text -like '*parked wagons*') 'Rehearsal instructions are missing'
+    $destination.SelectedValue = 'custom'
+    Check ($hostField.Text -eq $State.serverHost -and $portField.Text -eq [string]$State.serverPort) 'Switching presets discarded the custom endpoint'
     $hostField.Text = '2001:db8::3'
     $portField.Text = 'invalid'
     $play.RaiseEvent([Windows.RoutedEventArgs]::new($click))
@@ -75,6 +85,16 @@ function Test-Launcher($Root, $State) {
     $manifest.Text = 'https://manifest.example.invalid/game'
     $play.RaiseEvent([Windows.RoutedEventArgs]::new($click))
     Check ($view.Tag.play -and $view.Tag.serverPort -eq 65535 -and $view.Tag.serverHttpUrl -eq $manifest.Text) 'Save and play did not select the custom endpoint'
+    $rehearsal = New-ServerWindow $view.Tag
+    $rehearsal.FindName('Destination').SelectedValue = 'rehearsal'
+    $rehearsal.FindName('PlayButton').RaiseEvent([Windows.RoutedEventArgs]::new($click))
+    Check ($rehearsal.Tag.play -and $rehearsal.Tag.serverPort -eq 17789 -and $rehearsal.Tag.customServer.serverHttpUrl -eq $manifest.Text) 'Playing the rehearsal discarded the previous custom connection'
+    Check ((Get-ManifestAddress $rehearsal.Tag.serverHost $rehearsal.Tag.serverPort $rehearsal.Tag.serverHttpUrl) -eq 'http://192.168.1.94:17790') 'Rehearsal uses the wrong manifest'
+    $reopened = New-ServerWindow $rehearsal.Tag
+    Check ($reopened.FindName('Destination').SelectedValue -eq 'rehearsal') 'Reopening reset the rehearsal choice'
+    $reopened.FindName('Destination').SelectedValue = 'custom'
+    Check ($reopened.FindName('ManifestUrl').Text -eq $manifest.Text -and $reopened.FindName('GamePort').Text -eq '65535') 'Reopening lost the saved custom endpoint'
+    $reopened.Close()
     $config = New-ServerWindow $view.Tag -Configure
     Check ($config.FindName('PlayButton').Visibility -eq 'Collapsed' -and $config.FindName('ManifestUrl').Text -eq $manifest.Text) 'Settings-only view failed'
     $config.FindName('GamePort').Text = '17777'
@@ -90,15 +110,25 @@ try {
     Invoke-Setup 'fresh-install' $profile @() $true
     $before = Read-State
     Test-WagonPayload $before
+    . (Join-Path $profile 'Profile-Settings.ps1')
+    . (Join-Path $profile 'Server-Window.ps1')
+    $firstWindow = New-ServerWindow $before
+    Check ($firstWindow.FindName('Destination').SelectedValue -eq 'rehearsal' -and $firstWindow.FindName('GamePort').Text -eq '17789') 'Fresh launcher did not offer the wagon rehearsal'
+    $firstWindow.Close()
     $oldRuntime = Join-Path $profile $before.runtime
     Check ($before.serverHost -eq '' -and $before.profileId -gt 0) 'Expected an unconfigured server with a persistent player identity'
     $playerData = Join-Path $profile 'Player/profiles/Boyhouse/saves'
     $sentinel = Join-Path $playerData 'repair-test.txt'
     [IO.File]::WriteAllText($sentinel, $testId)
-    Invoke-Setup 'repair-install' $profile @('/SERVER=friend.example.invalid','/PORT=17777') $true
+    Set-ProfileServer $before 'friend.example.invalid' 17777 ''
+    $before | Add-Member NoteProperty customServer ([pscustomobject]@{serverHost='friend.example.invalid';serverPort=17777;serverHttpUrl=''})
+    Write-AtomicText (Join-Path $profile 'boyhouse-profile.json') ($before | ConvertTo-Json)
+    Write-ClientSettings (Join-Path $oldRuntime 'Game/Data/Platform/Plugins/skymp5-client-settings.txt') $before
+    Invoke-Setup 'repair-install' $profile @() $true
     $after = Read-State
     Test-WagonPayload $after
     Test-Launcher $profile $after
+    Check ($after.customServer.serverHost -eq 'friend.example.invalid' -and $after.customServer.serverPort -eq 17777) 'Repair discarded the custom endpoint'
     Check ($after.profileId -eq $before.profileId -and $after.owner -eq $before.owner) 'Repair changed the player identity'
     Check ([IO.File]::ReadAllText($sentinel) -eq $testId) 'Repair changed player data'
     Check ($after.runtime -ne $before.runtime -and -not [IO.Directory]::Exists($oldRuntime)) 'Repair failed to replace the previous managed runtime'

@@ -127,8 +127,8 @@ begin
   Downloads.Add('SKSE 2.3.1 for Steam', 'Archives|*.7z;*.zip|All files|*.*', '.7z');
   Downloads.Values[0] := ExpandConstant('{param:SKSE|}');
   AddSkseButton;
-  Server := CreateInputQueryPage(Downloads.ID, 'Multiplayer server', 'Use the address from your host.',
-    'You can leave the address blank and enter it when you first play. Use Boyhouse settings to change it later.');
+  Server := CreateInputQueryPage(Downloads.ID, 'Multiplayer server', 'Optional custom server',
+    'Leave the address blank to choose Helgen wagon rehearsal or Boyhouse shared world in Play Boyhouse. For a custom server, enter the details from your host.');
   Server.Add('Server hostname or IP address (optional)', False);
   Server.Add('Game port', False);
   Server.Add('HTTP manifest base URL (optional, supplied by the host)', False);
