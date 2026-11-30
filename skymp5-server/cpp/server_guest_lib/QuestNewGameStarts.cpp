@@ -374,6 +374,8 @@ QuestNewGameStarts QuestNewGameStarts::Prepare(
   if (!result.staged.empty()) {
     try {
       result.scripts = QuestScriptRuntime::LoadScripts(world);
+      result.scriptIndex = std::make_shared<const VirtualMachine::ScriptIndex>(
+        VirtualMachine::IndexScripts(result.scripts));
     } catch (const std::runtime_error& error) {
       for (const auto& stage : result.staged)
         result.skipped[FormDesc::FromFormId(stage.quest, world.espmFiles)

@@ -51,15 +51,22 @@ void VirtualMachine::RequestSuspension(const std::string& token,
   throw SuspensionRequest(token, resultType);
 }
 
-VirtualMachine::VirtualMachine(
-  const std::vector<PexScript::Lazy>& loadedScripts)
+VirtualMachine::ScriptIndex VirtualMachine::IndexScripts(
+  const std::vector<PexScript::Lazy>& scripts)
+{
+  ScriptIndex index;
+  for (const auto& script : scripts)
+    index[CIString{ script.source.begin(), script.source.end() }] = script;
+  return index;
+}
+
+VirtualMachine::VirtualMachine(const std::vector<PexScript::Lazy>& loadedScripts,
+                               std::shared_ptr<const ScriptIndex> prepared)
+  : preparedScripts(std::move(prepared))
 {
   stackIdMaker.reset(new MakeID(g_maxStackId));
-
-  for (auto& script : loadedScripts) {
-    allLoadedScripts[CIString{ script.source.begin(), script.source.end() }] =
-      script;
-  }
+  if (!preparedScripts)
+    allLoadedScripts = IndexScripts(loadedScripts);
 }
 
 VirtualMachine::VirtualMachine(
@@ -120,8 +127,8 @@ std::set<CIString> VirtualMachine::ListClasses() const
 
 CIString VirtualMachine::GetBaseClass(const CIString& className) const
 {
-  auto it = allLoadedScripts.find(className);
-  if (it != allLoadedScripts.end()) {
+  auto it = LoadedScripts().find(className);
+  if (it != LoadedScripts().end()) {
     return it->second.fn()->objectTable[0].parentClassName.data();
   }
   return CIString();
@@ -205,8 +212,8 @@ void VirtualMachine::AddObject(std::shared_ptr<IGameObject> self,
 
   for (auto& s : scripts) {
     CIString ciNameNeedScript{ s.name.begin(), s.name.end() };
-    auto it = allLoadedScripts.find(ciNameNeedScript);
-    if (it != allLoadedScripts.end()) {
+    auto it = LoadedScripts().find(ciNameNeedScript);
+    if (it != LoadedScripts().end()) {
       auto scriptInstance = std::make_shared<ActivePexInstance>(
         it->second, s.vars, this, VarValue((IGameObject*)self.get()), "");
       scriptsForObject.push_back(scriptInstance);
@@ -540,8 +547,8 @@ VarValue VirtualMachine::CallMethod(
     if (strictExecution && !declaredNative.empty())
       throw std::runtime_error("Unimplemented native: " + declaredNative +
                                "." + methodName);
-    auto it = allLoadedScripts.find(base);
-    if (it == allLoadedScripts.end())
+    auto it = LoadedScripts().find(base);
+    if (it == LoadedScripts().end())
       break;
     base = it->second.fn()->objectTable[0].parentClassName.data();
     if (!base[0])
@@ -604,15 +611,19 @@ VarValue VirtualMachine::CallStatic(const std::string& className,
   }
 
   auto classNameCi = CIString{ className.begin(), className.end() };
-  auto it = allLoadedScripts.find(classNameCi);
-  if (it == allLoadedScripts.end()) {
+  auto it = LoadedScripts().find(classNameCi);
+  if (it == LoadedScripts().end()) {
     if (this->missingScriptHandler) {
       if (auto newScript = this->missingScriptHandler(className)) {
+        if (preparedScripts) {
+          allLoadedScripts = *preparedScripts;
+          preparedScripts.reset();
+        }
         allLoadedScripts[classNameCi] = *newScript;
       }
     }
-    it = allLoadedScripts.find(classNameCi);
-    if (it == allLoadedScripts.end())
+    it = LoadedScripts().find(classNameCi);
+    if (it == LoadedScripts().end())
       throw std::runtime_error("script is missing - '" + className + "'");
   }
 
@@ -658,8 +669,8 @@ VarValue VirtualMachine::CallStatic(const std::string& className,
 
 PexScript::Lazy VirtualMachine::GetPexByName(const std::string& name) const
 {
-  auto it = allLoadedScripts.find(CIString{ name.begin(), name.end() });
-  if (it != allLoadedScripts.end())
+  auto it = LoadedScripts().find(CIString{ name.begin(), name.end() });
+  if (it != LoadedScripts().end())
     return it->second;
   return PexScript::Lazy();
 }
@@ -670,9 +681,9 @@ std::shared_ptr<ActivePexInstance> VirtualMachine::CreateActivePexInstance(
   const std::string& childrenName)
 {
 
-  auto it = allLoadedScripts.find(
+  auto it = LoadedScripts().find(
     CIString{ pexScriptName.begin(), pexScriptName.end() });
-  if (it != allLoadedScripts.end()) {
+  if (it != LoadedScripts().end()) {
     if (strictExecution) {
       std::set<CIString> visited;
       auto parent = pexScriptName;

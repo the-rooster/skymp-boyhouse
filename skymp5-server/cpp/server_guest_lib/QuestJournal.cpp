@@ -913,8 +913,7 @@ void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed,
         AtomicImpl(
           owner,
           [&] {
-            QuestScriptRuntime::StartNewGameStage(owner, birth,
-                                                  newGame->Scripts());
+            QuestScriptRuntime::StartNewGameStage(owner, birth, *newGame);
           },
           false, {}, nullptr, &journal, &birth);
         const auto key =
