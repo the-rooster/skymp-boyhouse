@@ -1,7 +1,7 @@
 """Stage the transport-v3 Windows client. Requires Python 3.11+, Pillow and Brotli.
 
-Use the clean, configured 7a6ff26 Release checkout used by the overlay builder.
-Build skyrim_platform_entry and SkyrimPlatformCEF there before running this file.
+Use the clean, configured Release checkout at NATIVE_REVISION below.
+Build skyrim_platform, skyrim_platform_entry and SkyrimPlatformCEF there first.
 No game installation is read. Defaults match the Boyhouse worktree layout.
 """
 import argparse
@@ -21,6 +21,7 @@ from PIL import Image, ImageDraw, ImageFont
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 REVISION = "7a6ff2626993dd6bbdb5bf28a7a0a01e8a5c662e"
+NATIVE_REVISION = "2e67f183faefbecc66cd429e1aefa0ca1d1f4d59"
 CLIENT_REVISION = "ac94a4abd53a407818b8bae596be7f65cfa3e455"
 CLIENT_SHA = "0154bc8a554b4a199fec17cd82be4d57d9ea149e69c01341d97bff185aca054c"
 OVERLAY_SHA = "855240e15d73823174865b4cd53e4dde9383531e5594d267a15744d732709665"
@@ -113,8 +114,8 @@ def stage(dest, source, build_repo, cache):
         return target
 
     revision = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
-    if revision != REVISION or subprocess.call(["git", "-C", str(source), "diff", "--quiet", "HEAD"]):
-        raise ValueError(f"Release source must be clean and checked out at {REVISION}")
+    if revision != NATIVE_REVISION or subprocess.call(["git", "-C", str(source), "diff", "--quiet", "HEAD"]):
+        raise ValueError(f"Release source must be clean and checked out at {NATIVE_REVISION}")
     vroot = build_repo / "build/vcpkg_installed"
     require_hash(vroot / "vcpkg/status", STATUS_SHA)
     triplet = vroot / "x64-windows-sp"
@@ -145,6 +146,8 @@ def stage(dest, source, build_repo, cache):
             with zipped.open(name) as src, target.open("wb") as dst:
                 shutil.copyfileobj(src, dst)
     native = source / "build/skyrim-platform/_platform_se/bin/Release"
+    copy(require_hash(native / "SkyrimPlatformImpl.dll", "3e665ddf4cf043217e1696668b080da370d2be70231b253f0628daf789684da6"),
+         RUNTIME / "SkyrimPlatformImpl.dll")
     js = PLATFORM / "Plugins/skymp5-client.js"
     copy(require_hash(ROOT / "build/dist/client" / js, CLIENT_SHA), js)
     copy(native / "SkyrimPlatform.dll", "Data/SKSE/Plugins/SkyrimPlatform.dll")
@@ -212,7 +215,7 @@ def main():
         else:
             staging.rename(payload)
         manifest = Path(tmp) / "runtime-files.json"
-        manifest.write_text(json.dumps({"sourceRevision": REVISION, "clientRevision": CLIENT_REVISION, "files": files}, indent=2) + "\n", encoding="utf-8")
+        manifest.write_text(json.dumps({"sourceRevision": REVISION, "nativeRevision": NATIVE_REVISION, "clientRevision": CLIENT_REVISION, "files": files}, indent=2) + "\n", encoding="utf-8")
         manifest.replace(out / manifest.name)
     print(f"Verified {len(files)} client files at {payload}")
 

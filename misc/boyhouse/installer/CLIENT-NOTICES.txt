@@ -1,10 +1,13 @@
 Boyhouse multiplayer client — sources and notices
 
 The network transport, Skyrim Platform bootstrap, CEF
-subprocess, supporting Papyrus scripts and native implementation are built from
+subprocess and supporting Papyrus scripts are built from
 the Boyhouse fork at 7a6ff2626993dd6bbdb5bf28a7a0a01e8a5c662e. Source,
 build files, dependency recipes and the project's distribution terms:
 https://github.com/the-rooster/skymp-boyhouse/tree/7a6ff2626993dd6bbdb5bf28a7a0a01e8a5c662e
+
+The native implementation with profile-aware save loading is built from:
+https://github.com/the-rooster/skymp-boyhouse/tree/2e67f183faefbecc66cd429e1aefa0ca1d1f4d59/skyrim-platform
 
 The JavaScript overlay is built from the following revision and includes
 EventEmitter3. See eventemitter3.txt.

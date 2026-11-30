@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string] $Destination,
     [Parameter(Mandatory)][string] $PayloadDir,
     [AllowEmptyString()][string] $ServerHost = '',
-    [ValidateRange(1,65535)][int] $ServerPort = 17777,
+    [ValidateRange(1,65535)][int] $ServerPort = 17787,
     [AllowEmptyString()][string] $ServerHttpUrl = '',
     [string] $OrganizerArchive,
     [switch] $NoShortcut
@@ -162,7 +162,7 @@ try {
             $bytes = New-Object byte[] 4
             do { $rng.GetBytes($bytes); $id = [BitConverter]::ToInt32($bytes,0) -band [int]::MaxValue } while (!$id)
         } finally { $rng.Dispose() }
-        $state = [pscustomobject]@{ type='Boyhouse.SkyrimProfile.1'; owner=$ownerId; runtime=''; profileId=$id; serverHost=''; serverPort=17777; serverHttpUrl='' }
+        $state = [pscustomobject]@{ type='Boyhouse.SkyrimProfile.1'; owner=$ownerId; runtime=''; profileId=$id; serverHost=''; serverPort=$ServerPort; serverHttpUrl='' }
         Set-ProfileServer $state $ServerHost $ServerPort $ServerHttpUrl
     }
     # Each install is a new, unpublished runtime. The last state-file rename is

@@ -133,7 +133,7 @@ begin
   Server.Add('Game port', False);
   Server.Add('HTTP manifest base URL (optional, supplied by the host)', False);
   Server.Values[0] := ExpandConstant('{param:SERVER|}');
-  Server.Values[1] := ExpandConstant('{param:PORT|17777}');
+  Server.Values[1] := ExpandConstant('{param:PORT|17787}');
   Server.Values[2] := ExpandConstant('{param:HTTPURL|}');
   Progress := CreateOutputProgressPage('Installing Boyhouse', 'Setup is preparing your multiplayer profile.');
 end;

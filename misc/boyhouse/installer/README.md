@@ -9,7 +9,7 @@
 
 Setup includes the Boyhouse client, Skyrim Platform, the browser runtime and the multiplayer network plugin. It downloads portable Mod Organizer 2, copies game files from your Steam installation and gives multiplayer its own saves, settings and mod list. On a fresh Windows system it also checks for the Microsoft Visual C++ x64 and legacy DirectX runtimes. Windows may ask for administrator approval to install a missing system runtime. [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2) · [Visual C++ runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) · [DirectX runtime](https://www.microsoft.com/en-us/download/details.aspx?id=8109)
 
-This profile targets the Boyhouse fork's five-master server and its offline player identities. On the Boyhouse home LAN, enter `192.168.1.94` and UDP port `17777`. Leave the manifest base URL blank to use HTTP port `17778`. Players outside that LAN need a separate route to the server.
+This profile targets the Boyhouse fork's five-master server and its offline player identities. On the Boyhouse home LAN, enter `192.168.1.94` and UDP port `17787`. Leave the manifest base URL blank to use HTTP port `17788`. Players outside that LAN need a separate route to the server.
 
 On **Save and play**, the launcher checks the server's HTTP manifest. Stay at Skyrim's main menu while the multiplayer client connects and loads the server character. Selecting **New** starts a local single-player game.
 
@@ -19,7 +19,7 @@ To repair, run setup again with the same multiplayer folder. The launch and sett
 
 ## Building the installer
 
-Use Python 3.11 or newer with Pillow and Brotli, and Inno Setup 6 with `ExecAndLogOutput` support. The staging script reads the clean client checkout at `7a6ff26` with Release targets `skyrim_platform_entry` and `SkyrimPlatformCEF` built, and the pinned vcpkg tree, verified scripts and client overlay under the build repository. Its defaults use the sibling checkouts `skymp-client-quest-release` and `skymp-boyhouse`. The packager checks every staged file against `runtime-files.json` before embedding the runtime and setup scripts.
+Use Python 3.11 or newer with Pillow and Brotli, and Inno Setup 6 with `ExecAndLogOutput` support. The staging script reads the clean client checkout at `2e67f18` with Release targets `skyrim_platform`, `skyrim_platform_entry` and `SkyrimPlatformCEF` built, and the pinned vcpkg tree, verified scripts and client overlay under the build repository. Its defaults use the sibling checkouts `skymp-client-quest-release` and `skymp-boyhouse`. The packager checks every staged file against `runtime-files.json` before embedding the runtime and setup scripts.
 
 ```powershell
 Push-Location skymp5-client
@@ -32,7 +32,7 @@ python misc/boyhouse/installer/build_setup.py --payload C:\build\friend-installe
 
 Supply the original Address Library v13 ZIP as the build input. The packager verifies its SHA-256 and embeds it with author credit. The SKSE team's redistribution FAQ requires an exception to bundle SKSE, so players obtain it from the official site. The output directory contains the setup executable and its SHA-256 checksum. [Address Library release](https://www.nexusmods.com/skyrimspecialedition/mods/32444?tab=files&show_file=795954) · [SKSE redistribution FAQ](https://github.com/ianpatt/skse64/blob/master/skse64_readme.txt)
 
-The wizard also supports unattended installation with `/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART`. Optional switches include `/GAME="..."`, `/PROFILE="..."`, `/SKSE="..."`, `/ADDRESS="..."`, `/SERVER=...`, `/PORT=17777`, `/HTTPURL="..."`, `/ORGANIZER="..."` (cached official portable archive), `/NOSHORTCUT=1` and `/LOG="..."`. Setup returns a nonzero exit status when installation fails.
+The wizard also supports unattended installation with `/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART`. Optional switches include `/GAME="..."`, `/PROFILE="..."`, `/SKSE="..."`, `/ADDRESS="..."`, `/SERVER=...`, `/PORT=17787`, `/HTTPURL="..."`, `/ORGANIZER="..."` (cached official portable archive), `/NOSHORTCUT=1` and `/LOG="..."`. Setup returns a nonzero exit status when installation fails.
 
 To test a packaged executable, use the installer acceptance script on Windows with the supported game and prerequisites available. It creates a disposable multiplayer installation, records the result in the selected evidence directory, and checks repair, identity and save preservation, and refusal of an unrelated destination. Allow about 35 GB for the two game copies present during repair.
 
