@@ -28,6 +28,10 @@ export class CampaignInstances implements System {
           instanceArea: area.id, encounterLevel: area.encounterLevel,
           area: { worldOrCell: area.worldOrCell, center: area.center, radius: area.radius },
         }),
+      prepareReturnDoor: (owner: number, area: {id:string; worldOrCell:number; encounterLevel:number}, returnDoor: number) =>
+        api.set(owner, "campaignReferences", {
+          instanceArea: area.id, encounterLevel: area.encounterLevel, returnDoor: {id: returnDoor, cell: area.worldOrCell},
+        }),
       resumeOwner: config.projection === true ? (actor: number, area: { id: string; worldOrCell: number; center: number[]; radius: number; encounterLevel: number }, user: number) => {
         return ctx.svr.resumeCampaignActor(user, actor, api.get(actor, "worldInstance"), {
           id: area.id, worldOrCell: area.worldOrCell, center: [...area.center], radius: area.radius, encounterLevel: area.encounterLevel,
@@ -60,7 +64,22 @@ export class CampaignInstances implements System {
         }
         finally { if (connected && (!current || current())) ctx.svr.kick(user); }
       },
-      isInside: (id: number, area: { worldOrCell: number; center: number[]; radius: number }) => {
+      isInterior: (id: number) => {
+        const cell = api.lookupEspmRecordById(id)?.record;
+        const fields = cell?.fields.filter((f: {type: string}) => f.type === "DATA");
+        return config.projection === true && cell?.type === "CELL" && !(cell.flags & 0x20) && fields?.length === 1 &&
+          (fields[0].data.length === 1 || fields[0].data.length === 2) && !!(Buffer.from(fields[0].data)[0] & 1);
+      },
+      isAuthoredStage: (id: number, stage: number) => {
+        const quest = api.lookupEspmRecordById(id)?.record;
+        return quest?.type === "QUST" && !(quest.flags & 0x20) &&
+          quest.fields.some((f: {type: string; data: Uint8Array}) => f.type === "INDX" &&
+            f.data.length >= 2 && Buffer.from(f.data).readUInt16LE() === stage);
+      },
+      hasPersonalStage: (id: number, quest: number, stage: number) => ctx.svr.hasPersonalCampaignStage(id, quest, stage),
+      pause: (id: number) => this.projection!.pauseActor(id),
+      isInside: (id: number, area: { worldOrCell: number; center: number[]; radius: number; automaticInterior?: unknown }) => {
+        if (area.automaticInterior) return ctx.svr.getActorCellOrWorld(id) === area.worldOrCell;
         const pos = ctx.svr.getActorPos(id);
         return ctx.svr.getActorCellOrWorld(id) === area.worldOrCell &&
           pos.reduce((sum: number, n: number, i: number) => sum + (n - area.center[i]) ** 2, 0) <= area.radius ** 2;
@@ -97,6 +116,20 @@ export class CampaignInstances implements System {
     });
     if (this.projection) {
       const projection = this.projection;
+      if (this.authority.automaticCells.size) {
+        ctx.svr.setCampaignDoorRouter((door, commit) => {
+          const current = projection.captureConnection(door.user);
+          if (!current() || ctx.svr.getUserActor(door.user) !== door.actor)
+            throw Error("Campaign door actor is not assigned");
+          const routed = this.authority!.crossDoor(door.actor, door.from, door.to, door.pos, (phase: string, step: "check" | "activateSource" | "cross") => {
+            if (!current() || ctx.svr.getUserActor(door.user) !== door.actor)
+              throw Error("Campaign door connection was replaced");
+            commit(phase, step);
+          }, door.returnDoor);
+          if (routed) this.sendState(door.actor, ctx);
+          return routed;
+        });
+      }
       const dialogue = new CampaignSceneDialogue(projection, this.authority, {
         user: (actor: number) => ctx.svr.getUserByActor(actor),
         plan: (owner: number, quest: number, scene: number) => ctx.svr.getCampaignSceneDialoguePlan(owner, quest, scene),

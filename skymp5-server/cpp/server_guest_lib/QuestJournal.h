@@ -62,6 +62,7 @@ public:
   static nlohmann::json Story(MpActor& owner,
                               uint64_t* journalRevision = nullptr);
   static void StageStory(MpActor& owner, const nlohmann::json& story);
+  static bool HasPersonalStage(MpActor& actor, uint32_t quest, uint16_t stage);
   static nlohmann::json Snapshot(MpActor& actor);
   static std::string SnapshotStamp(MpActor& actor);
   static nlohmann::json Get(MpActor& actor, uint32_t questId);

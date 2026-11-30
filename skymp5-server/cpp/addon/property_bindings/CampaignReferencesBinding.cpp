@@ -1,6 +1,7 @@
 #include "CampaignReferencesBinding.h"
 #include "CampaignReferenceFactory.h"
 #include "NapiHelper.h"
+#include "LocationalDataUtils.h"
 
 Napi::Value CampaignReferencesBinding::Get(Napi::Env env, ScampServer& server,
                                            uint32_t id)
@@ -16,7 +17,10 @@ void CampaignReferencesBinding::Set(Napi::Env env, ScampServer& server,
     nlohmann::json::parse(NapiHelper::Stringify(env, command));
   if (!value.is_object() ||
       value.size() != (value.contains("instanceArea") ? 3 : 2) ||
-      value.contains("references") == value.contains("area"))
+      int(value.contains("references")) + int(value.contains("area")) +
+          int(value.contains("returnDoor")) !=
+        1 ||
+      (value.contains("returnDoor") && !value.contains("instanceArea")))
     throw std::invalid_argument("Invalid campaign allocation command");
   const auto& level = value.at("encounterLevel");
   if (!level.is_number_integer() || level.get<int64_t>() < 1 ||
@@ -49,6 +53,36 @@ void CampaignReferencesBinding::Set(Napi::Env env, ScampServer& server,
       CampaignReferenceFactory::EnsureArea(
         owner, area.at("worldOrCell").get<uint32_t>(), center,
         area.at("radius").get<float>(), level.get<uint32_t>());
+    return;
+  }
+  if (value.contains("returnDoor")) {
+    const auto& door = value.at("returnDoor");
+    if (!door.is_object() || door.size() != 2 ||
+        !door.at("id").is_number_unsigned() ||
+        !door.at("id").get<uint64_t>() ||
+        door.at("id").get<uint64_t>() >= 0xff000000 ||
+        !door.at("cell").is_number_unsigned() ||
+        !door.at("cell").get<uint64_t>() ||
+        door.at("cell").get<uint64_t>() >= 0xff000000)
+      throw std::invalid_argument("Invalid campaign return door");
+    const auto original = door.at("id").get<uint32_t>();
+    const auto copies = CampaignReferenceFactory::Prepare(
+      owner, areaId, { original }, level.get<uint32_t>());
+    auto& world = *owner.GetParent();
+    auto& copy = world.GetFormAt<MpObjectReference>(copies.at(0));
+    const auto& browser = world.GetEspm().GetBrowser();
+    const auto placed = browser.LookupById(original);
+    const auto source = espm::Convert<espm::REFR>(placed.rec);
+    const auto loc =
+      source ? source->GetData(world.GetEspmCache()).loc : nullptr;
+    const auto base = browser.LookupById(copy.GetBaseId());
+    if (copy.IsDisabled() || copy.IsDeleted() || !base.rec ||
+        base.rec->GetType() != "DOOR" ||
+        copy.GetCellOrWorld().ToFormId(world.espmFiles) !=
+          door.at("cell").get<uint32_t>() ||
+        !loc || copy.GetPos() != LocationalDataUtils::GetPos(loc))
+      throw std::runtime_error(
+        "The destination campaign has no usable original return door");
     return;
   }
   if (!value.at("references").is_array() ||

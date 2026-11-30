@@ -10,6 +10,7 @@ class PartyInstances {
     this.adapter = adapter;
     this.now = now;
     this.areas = new Map();
+    this.automaticCells = new Map();
     this.parties = new Map();
     this.membership = new Map();
     this.invites = new Map();
@@ -26,7 +27,22 @@ class PartyInstances {
           !Number.isInteger(area.encounterLevel) || area.encounterLevel < 1 || area.encounterLevel > 65535) {
         throw new Error("Invalid instance area boundary");
       }
+      if (area.automaticInterior !== undefined) {
+        const rule = area.automaticInterior;
+        if (!rule || !Number.isInteger(rule.quest) || rule.quest <= 0 || rule.quest >= 0xff000000 ||
+            !Number.isInteger(rule.stage) || rule.stage < 0 || rule.stage > 65535 ||
+            this.automaticCells.has(area.worldOrCell) || !this.adapter.isInterior?.(area.worldOrCell) ||
+            !this.adapter.isAuthoredStage?.(rule.quest, rule.stage) ||
+            typeof this.adapter.hasPersonalStage !== "function") {
+          throw Error("Automatic routing requires one original interior and authored quest stage");
+        }
+        this.automaticCells.set(area.worldOrCell, area.id);
+      }
       this.areas.set(area.id, { ...area, center: [...area.center] });
+    }
+    for (const area of this.areas.values()) {
+      const automatic = this.automaticCells.get(area.worldOrCell);
+      if (automatic && automatic !== area.id) throw Error("Ambiguous automatic interior configuration");
     }
   }
 
@@ -94,6 +110,64 @@ class PartyInstances {
     else this.visits.set(actor, { owner, area: areaId });
   }
 
+  altered(actor, area) {
+    return this.adapter.hasPersonalStage(actor, area.automaticInterior.quest, area.automaticInterior.stage);
+  }
+
+  crossDoor(actor, from, to, landing, commit, returnDoor) {
+    const next = this.areas.get(this.automaticCells.get(to));
+    const visit = this.visits.get(actor);
+    const current = this.adapter.getInstance(actor);
+    const leaving = this.automaticCells.get(from);
+    if (!next && (!current || !leaving)) return false;
+    if (current && (!visit || visit.area !== leaving || current !== this.key(visit.owner, leaving)))
+      throw Error("Campaign door does not match the current visit");
+
+    let owner = null;
+    if (next) {
+      const leader = this.membership.get(actor);
+      const hosts = [...(this.parties.get(leader) ?? [])].filter(member =>
+        member !== actor && this.hostAvailable(member, next.id) && this.altered(member, next));
+      const host = hosts.includes(leader) ? leader : hosts.length === 1 ? hosts[0] : null;
+      if (host !== null) {
+        if (!this.hostAvailable(host, next.id, true))
+          throw Error("The party host is entering this interior");
+        owner = host;
+      }
+      if (owner === null && this.altered(actor, next)) owner = actor;
+    }
+    const phase = owner === null ? "" : this.key(owner, next.id);
+    if (phase === current) return false;
+    if (this.adapter.isReady && !this.adapter.isReady(actor))
+      throw Error("The traveler has a pending campaign projection");
+    if (owner !== null && (!Array.isArray(landing) || landing.length !== 3 || !landing.every(Number.isFinite) ||
+        landing.reduce((d, x, i) => d + (x - next.center[i]) ** 2, 0) > next.radius ** 2))
+      throw Error("Campaign door lands outside the configured preparation area");
+    commit(phase, "check");
+    if (owner !== null) {
+      this.adapter.prepareInstance(owner, next);
+      this.adapter.prepareReturnDoor(owner, next, returnDoor);
+      commit(phase, "check");
+    }
+    const currentAuthority = () => this.adapter.getInstance(actor) === current &&
+      (owner === null || (this.altered(owner, next) && (owner === actor ||
+        (this.sameParty(actor, owner) && this.hostAvailable(owner, next.id, true)))));
+    if (!currentAuthority()) throw Error("Campaign door authority changed during preparation");
+    try {
+      this.adapter.pause(actor);
+      if (!currentAuthority()) throw Error("Campaign door authority changed before crossing");
+      commit(phase, "activateSource");
+      if (!currentAuthority()) throw Error("Campaign authority changed during door activation");
+      commit(phase, "cross");
+      if (owner === null) this.visits.delete(actor);
+      else this.visits.set(actor, { owner, area: next.id });
+    } catch (error) {
+      this.quarantine(actor);
+      throw error;
+    } finally { this.reconcile(); }
+    return true;
+  }
+
   invite(actor, target) {
     this.actor(actor);
     this.actor(target);
@@ -157,6 +231,7 @@ class PartyInstances {
     const area = this.areas.get(areaId);
     if (!area) throw new Error("Area is not enabled for instancing");
     if (actor !== owner && !this.sameParty(actor, owner)) throw new Error("Party membership required");
+    if (area.automaticInterior && !this.altered(owner, area)) throw Error("This campaign has not altered the interior");
     if (!this.adapter.isInside(actor, area)) throw new Error("Character is outside the instance boundary");
     if (actor !== owner && !this.hostAvailable(owner, areaId, true)) {
       throw new Error("Campaign owner is not in that instance");
@@ -189,9 +264,14 @@ class PartyInstances {
         }
         if (!this.adapter.isInside(actor, this.areas.get(visit.area))) {
           this.transition(actor, null);
+        } else if (actor === visit.owner && this.areas.get(visit.area).automaticInterior &&
+                   !this.altered(actor, this.areas.get(visit.area))) {
+          this.transition(actor, null);
         } else if (actor !== visit.owner &&
                    (!this.sameParty(actor, visit.owner) || !this.hostAvailable(visit.owner, visit.area))) {
-          this.transition(actor, actor, visit.area);
+          const area = this.areas.get(visit.area);
+          if (area.automaticInterior && !this.altered(actor, area)) this.transition(actor, null);
+          else this.transition(actor, actor, visit.area);
         } else continue;
       } catch (error) {
         // In contrast to voluntary entry, a failed revocation cannot retain
@@ -248,7 +328,9 @@ class PartyInstances {
         }
       }
       if (this.adapter.isInside(actor, this.areas.get(areaId))) {
-        this.transition(actor, authorizedOwner, areaId);
+        const area = this.areas.get(areaId);
+        if (area.automaticInterior && !this.altered(authorizedOwner, area)) this.transition(actor, null);
+        else this.transition(actor, authorizedOwner, areaId);
       } else this.transition(actor, null);
     } catch (error) {
       // The requesting socket can lose a race to the character's existing

@@ -166,6 +166,10 @@ Napi::Object ScampServer::Init(Napi::Env env, Napi::Object exports)
                      &ScampServer::CompleteCampaignResume),
       InstanceMethod("detachCampaignActor", &ScampServer::DetachCampaignActor),
       InstanceMethod("getWorldBaseline", &ScampServer::GetWorldBaseline),
+      InstanceMethod("hasPersonalCampaignStage",
+                     &ScampServer::HasPersonalCampaignStage),
+      InstanceMethod("setCampaignDoorRouter",
+                     &ScampServer::SetCampaignDoorRouter),
       InstanceMethod("setCampaignVisibilityCallbacks",
                      &ScampServer::SetCampaignVisibilityCallbacks),
 
@@ -827,6 +831,28 @@ Napi::Value ScampServer::CreateBot(const Napi::CallbackInfo& info)
   auto jBot = Napi::Object::New(info.Env());
 
   jBot.Set(
+    "watchActor",
+    Napi::Function::New(info.Env(), [bot](const Napi::CallbackInfo& call) {
+      try {
+        bot->WatchActor(NapiHelper::ExtractUInt32(call[0], "actor idx"));
+      } catch (const std::exception& e) {
+        throw Napi::Error::New(call.Env(), e.what());
+      }
+    }));
+  jBot.Set(
+    "pollActorTrace",
+    Napi::Function::New(info.Env(), [bot](const Napi::CallbackInfo& call) {
+      try {
+        const auto trace = bot->PollActorTrace();
+        auto result = Napi::Array::New(call.Env(), trace.size());
+        for (uint32_t i = 0; i < trace.size(); ++i)
+          result.Set(i, bool(trace[i]));
+        return result;
+      } catch (const std::exception& e) {
+        throw Napi::Error::New(call.Env(), e.what());
+      }
+    }));
+  jBot.Set(
     "pollCustomPackets",
     Napi::Function::New(info.Env(), [bot](const Napi::CallbackInfo& info) {
       try {
@@ -1008,6 +1034,105 @@ Napi::Value ScampServer::GetWorldBaseline(const Napi::CallbackInfo& info)
   } catch (const std::exception& error) {
     throw Napi::Error::New(info.Env(), error.what());
   }
+}
+
+Napi::Value ScampServer::HasPersonalCampaignStage(
+  const Napi::CallbackInfo& info)
+{
+  try {
+    const auto id = NapiHelper::ExtractUInt32(info[0], "actor");
+    const auto quest = NapiHelper::ExtractUInt32(info[1], "quest");
+    const auto stage = NapiHelper::ExtractUInt32(info[2], "stage");
+    if (stage > UINT16_MAX)
+      throw std::invalid_argument("Invalid quest stage");
+    return Napi::Boolean::New(
+      info.Env(),
+      QuestJournal::HasPersonalStage(
+        partOne->worldState.GetFormAt<MpActor>(id), quest, stage));
+  } catch (const std::exception& e) {
+    throw Napi::Error::New(info.Env(), e.what());
+  }
+}
+
+Napi::Value ScampServer::SetCampaignDoorRouter(const Napi::CallbackInfo& info)
+{
+  if (info.Length() != 1 || !info[0].IsFunction())
+    throw Napi::TypeError::New(info.Env(),
+                               "Expected a synchronous campaign door router");
+  auto router = std::make_shared<Napi::FunctionReference>(
+    Napi::Persistent(info[0].As<Napi::Function>()));
+  partOne->worldState.routeCampaignDoor =
+    [this, router](
+      MpActor& actor, uint32_t original, const LocationalData& destination,
+      const std::function<void(const std::string&, WorldState::DoorStep)>&
+        move) {
+      const auto id = actor.GetFormId();
+      const auto user = partOne->GetUserByActor(id);
+      if (!partOne->IsConnected(user) || partOne->GetUserActor(user) != id)
+        return false;
+      auto env = router->Env();
+      const auto& files = partOne->worldState.espmFiles;
+      auto notice = Napi::Object::New(env);
+      notice.Set("actor", id);
+      notice.Set("user", user);
+      notice.Set("door", original);
+      const auto doorRecord =
+        partOne->worldState.GetEspm().GetBrowser().LookupById(original);
+      const auto teleport = espm::Convert<espm::REFR>(doorRecord.rec)
+                              ->GetData(partOne->worldState.GetEspmCache())
+                              .teleport;
+      notice.Set("returnDoor",
+                 doorRecord.ToGlobalId(teleport->destinationDoor));
+      notice.Set("from", actor.GetCellOrWorld().ToFormId(files));
+      notice.Set("to", destination.cellOrWorldDesc.ToFormId(files));
+      auto pos = Napi::Array::New(env, 3);
+      for (size_t i = 0; i < 3; ++i)
+        pos.Set(i, destination.pos[i]);
+      notice.Set("pos", pos);
+      auto active = std::make_shared<bool>(true);
+      bool applied = false;
+      const auto commit =
+        Napi::Function::New(env, [&, active](const Napi::CallbackInfo& call) {
+          if (!*active)
+            throw Napi::Error::New(call.Env(),
+                                   "Campaign door crossing expired");
+          if (applied || call.Length() != 2 || !call[0].IsString() ||
+              !call[1].IsString() || !partOne->IsConnected(user) ||
+              partOne->GetUserActor(user) != id)
+            throw Napi::Error::New(call.Env(),
+                                   "Campaign door crossing was replaced");
+          const auto key = call[0].As<Napi::String>().Utf8Value();
+          if (key.size() > 128 ||
+              (!key.empty() && !key.starts_with("campaign:")))
+            throw Napi::Error::New(call.Env(), "Invalid campaign door phase");
+          const auto requested = call[1].As<Napi::String>().Utf8Value();
+          const auto step = requested == "check" ? WorldState::DoorStep::Check
+            : requested == "activateSource"
+            ? WorldState::DoorStep::ActivateSource
+            : WorldState::DoorStep::Cross;
+          if (step == WorldState::DoorStep::Cross && requested != "cross")
+            throw Napi::Error::New(call.Env(), "Unknown campaign door step");
+          try {
+            move(key, step);
+          } catch (const std::exception& e) {
+            throw Napi::Error::New(call.Env(), e.what());
+          }
+          applied = step == WorldState::DoorStep::Cross;
+        });
+      try {
+        const auto handled = router->Call({ notice, commit });
+        *active = false;
+        if (!handled.IsBoolean() ||
+            handled.As<Napi::Boolean>().Value() != applied)
+          throw std::runtime_error(
+            "Campaign door router did not finish synchronously");
+        return applied;
+      } catch (...) {
+        *active = false;
+        throw;
+      }
+    };
+  return info.Env().Undefined();
 }
 
 Napi::Value ScampServer::SetCampaignVisibilityCallbacks(

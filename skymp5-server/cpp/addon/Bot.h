@@ -1,6 +1,8 @@
 #pragma once
 #include "CampaignFrameMessage.h"
 #include "CustomPacketMessage.h"
+#include "CreateActorMessage.h"
+#include "DestroyActorMessage.h"
 #include "MessageSerializerFactory.h"
 #include "Networking.h"
 
@@ -37,16 +39,35 @@ public:
           try {
             auto decoded = self.serializer->Deserialize(data, length);
             auto* queue = &self.unframed;
+            bool matchesEpoch = true;
             if (decoded && decoded->msgType == MsgType::CampaignFrame) {
               const auto& frame =
                 static_cast<const CampaignFrameMessage&>(*decoded->message);
-              if (frame.epoch != self.expectedEpoch)
+              matchesEpoch = frame.epoch == self.expectedEpoch;
+              if (!matchesEpoch && !self.watchIdx)
                 return;
               decoded = self.serializer->Deserialize(frame.payload.data(),
                                                      frame.payload.size());
               queue = &self.framed;
             }
-            if (!decoded || decoded->msgType != MsgType::CustomPacket)
+            if (self.watchIdx && decoded) {
+              std::optional<bool> created;
+              if (decoded->msgType == MsgType::CreateActor &&
+                  static_cast<const CreateActorMessage&>(*decoded->message)
+                      .idx == *self.watchIdx)
+                created = true;
+              if (decoded->msgType == MsgType::DestroyActor &&
+                  static_cast<const DestroyActorMessage&>(*decoded->message)
+                      .idx == *self.watchIdx)
+                created = false;
+              if (created) {
+                if (self.actorTrace.size() >= 256)
+                  throw std::runtime_error("Actor visibility trace overflow");
+                self.actorTrace.push_back(*created);
+              }
+            }
+            if (!matchesEpoch || !decoded ||
+                decoded->msgType != MsgType::CustomPacket)
               return;
             const auto& dump =
               static_cast<CustomPacketMessage*>(decoded->message.get())
@@ -65,6 +86,22 @@ public:
           }
         },
         this);
+  }
+
+  void WatchActor(uint32_t idx)
+  {
+    if (!serializer)
+      throw std::runtime_error("Bot capture is disabled");
+    Tick();
+    watchIdx = idx;
+    actorTrace.clear();
+  }
+  std::vector<bool> PollActorTrace()
+  {
+    Tick();
+    if (!watchIdx || captureFailed)
+      throw std::runtime_error("Actor visibility trace unavailable");
+    return std::exchange(actorTrace, {});
   }
 
   std::vector<std::string> PollCustomPackets(
@@ -102,4 +139,6 @@ private:
   Queue unframed, framed;
   std::string expectedEpoch;
   bool captureFailed = false;
+  std::optional<uint32_t> watchIdx;
+  std::vector<bool> actorTrace;
 };

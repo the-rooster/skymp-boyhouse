@@ -636,7 +636,7 @@ parents, container UI and other spatial effects are outside this transaction;
 they still need campaign-specific integration. Movement is also outside the
 script transaction. Automatic alias fills, remaining natives and latent handlers
 remain restricted. Controlled script tests do not certify any vanilla quest or
-establish throughput for 16–32 players.
+establish throughput for 16â€“32 players.
 
 ### Creating private reference copies
 
@@ -690,9 +690,28 @@ location playable. Automatic entry, engine-side transition application, cross-ar
 enable-parent change propagation, scale/ownership/lock overlays, NPC auto-calculated
 stats, respawns and durable lifecycle delivery remain unfinished. The factory
 currently copies the relevant world indexes during a batch; this needs measurement
-and optimization before a 16–32 player rollout. Requests are bounded to 4,096
+and optimization before a 16â€“32 player rollout. Requests are bounded to 4,096
 references, a radius of 65,536 units, and a 100,000-entry/8 MiB owner ledger;
 streaming and ledger partitioning are required for a full world.
+
+### Automatic entry through interior doors
+
+With experimental projection enabled, an area can add `automaticInterior` to select the personal quest history that changes that interior. The following test configuration covers the Sleeping Giant Inn entrance. Its original door lands near the configured center. MQ106 stage 50 changes Delphine's original behavior at the inn.
+
+```json
+{
+  "id": "sleeping-giant",
+  "worldOrCell": 78790,
+  "center": [-250.34256, -360.39929, 0],
+  "radius": 96,
+  "encounterLevel": 5,
+  "automaticInterior": {"quest": 207142, "stage": 50}
+}
+```
+
+The server checks the original door destination and the completed stage in the character's saved personal journal. An accepted party member who crosses can join a ready party host in the interior. The leader's active version takes precedence, followed by a single other host. With several other hosts and no active leader there, the character follows their own history. Everyone else follows their own history. Leaving the party restores the guest's version. The entry prepares the configured references and the reciprocal exit door. The private phase lasts throughout the interior.
+
+Each automatic cell has one entry in the area configuration. This path supports nearby reciprocal doors with an unconditional, unscripted, unlocked original on both sides. The landing must fall within the configured radius for private entry. Enrolled campaign trigger movement retains its separate durable movement requirements. The test command is `node misc/boyhouse/protocol-smoke.cjs --projection --automatic-doors`. It uses a saved journal history with MQ106 stages 50 and 200 (its original shutdown stage) and the quest stopped. Active quests with unfilled scripted aliases can still block private cell loading. On the shared inn side, the upstream global Papyrus VM logs a missing `Start` method during ordinary entry.
 
 ### Reference projection handshake (experimental)
 
@@ -1328,7 +1347,7 @@ yet. Recovery retains the baseline but refuses movement while restored
 subscriptions are pending: safe publication without replaying load events,
 cross-cell/grid movement, teleport/phase transitions, and general roster changes
 are still required. These restrictions are development gates, not the intended
-final gameplay. No complete quest or 16–32-player throughput is certified.
+final gameplay. No complete quest or 16â€“32-player throughput is certified.
 
 Within one quest transaction, an immutable validated job-state snapshot avoids
 repeated full decoding by runtime guards. Public reads return owned copies;
@@ -1684,7 +1703,7 @@ The SQLite smoke does not certify recovery of the new enrolled movement producer
 restored subscription publication and spatial lifecycle transitions remain gated.
 The hidden occurrence benchmark passed on identical test source before and after
 the transaction snapshot change; the 18 samples per run include fixture manifest
-cost and do not certify production latency or 16–32-player throughput.
+cost and do not certify production latency or 16â€“32-player throughput.
 No complete quest is certified. Skyrim, the installed client and staging were
 not launched, changed or deployed by this verification.
 Attempt-1 retains the initial base/derived pImpl compile error. Attempt-2 retains

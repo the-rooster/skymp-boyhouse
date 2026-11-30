@@ -910,6 +910,24 @@ std::string QuestJournal::SnapshotStamp(MpActor& actor)
                        owner.GetDynamicFields().GetGeneration() }).dump();
 }
 
+bool QuestJournal::HasPersonalStage(MpActor& actor, uint32_t quest,
+                                    uint16_t stage)
+{
+  if (transaction)
+    throw std::runtime_error(
+      "Automatic door crossing requires settled quest state");
+  const auto def = Lookup(actor, quest);
+  if (!def.stages.contains(stage))
+    throw std::invalid_argument(
+      "Campaign door requires an authored quest stage");
+  const auto ledger = Read(actor);
+  const auto& quests = ledger.at("quests");
+  if (!quests.contains(def.key))
+    return false;
+  const auto& stages = quests.at(def.key).at("stages");
+  return std::find(stages.begin(), stages.end(), stage) != stages.end();
+}
+
 nlohmann::json QuestJournal::Get(MpActor& actor, uint32_t questId)
 {
   auto& owner = Owner(actor);
