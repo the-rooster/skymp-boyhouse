@@ -2790,6 +2790,10 @@ bool QuestScriptRuntime::Execute(
     PapyrusDebug::RegisterCampaignUserLogs(
       vm, QuestJournal::Owner(actor).GetFormId(), world.logger);
     vm.SetStrictExecution(true);
+    vm.prepareEventBody = [&](const Object& object, const char* event,
+                              FunctionInfo& fn) {
+      CampaignModelMotion::Prepare(vm, object, event, fn);
+    };
     if (startup)
       vm.SetUnboundMemberObserver([&](IGameObject& receiver, const char* type,
                                       const char* name, auto kind,
@@ -3154,6 +3158,26 @@ bool QuestScriptRuntime::Execute(
                               "GetPlayer takes no arguments");
                           return VarValue(resolve(0x14).get());
                         });
+    vm.RegisterFunction(
+      "ObjectReference", CampaignModelMotion::kRequest, FunctionType::Method,
+      [&](VarValue self, std::vector<VarValue> args) {
+        if (args.size() != 2 || args[0].GetType() != VarValue::kType_Integer ||
+            static_cast<int>(args[0]) != 4 ||
+            args[1].GetType() != VarValue::kType_Bool ||
+            !static_cast<bool>(args[1]))
+          throw std::runtime_error("Unsupported projected model motion");
+        const auto original = formId(self);
+        if (!loaded || original != loadedReference ||
+            (referenceEvent && Lower(referenceEvent) != "oncellattach" &&
+             Lower(referenceEvent) != "onload") ||
+            (job &&
+             (job->kind != QuestJobState::Kind::ReferenceLoad ||
+              job->loadPhase != QuestJobState::LoadPhase::Load)))
+          throw std::runtime_error(
+            "Model motion requires its original load recipient");
+        QuestJournal::RequestProjectedKeyframe(actor, original);
+        return VarValue::None();
+      });
     vm.RegisterFunction(
       "Game", "GetForm", FunctionType::GlobalFunction,
       [&](VarValue, std::vector<VarValue> args) {

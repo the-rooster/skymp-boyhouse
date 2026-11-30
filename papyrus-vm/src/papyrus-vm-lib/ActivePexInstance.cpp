@@ -70,6 +70,17 @@ FunctionInfo ActivePexInstance::GetFunctionByName(const char* name,
             // return func; ???
             function = func.function; // ???
             function.valid = true;
+            if (parentVM->IsStrictExecution() && parentVM->prepareEventBody &&
+                (name[0] == 'O' || name[0] == 'o')) {
+              auto* recipient = static_cast<IGameObject*>(activeInstanceOwner);
+              if (recipient) {
+                const auto& roots = recipient->ListActivePexInstances();
+                if (std::any_of(
+                      roots.begin(), roots.end(),
+                      [&](const auto& root) { return root.get() == this; }))
+                  parentVM->prepareEventBody(object, name, function);
+              }
+            }
             return function;
           }
         }

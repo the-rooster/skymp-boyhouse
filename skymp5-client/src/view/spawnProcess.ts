@@ -11,13 +11,15 @@ export class SpawnProcess {
   private originalAI?: boolean;
   private aiCaptured = false;
   private configured = false;
+  private submittedKeyframe = false;
+  private keyframeApplied = false;
 
   constructor(
     appearance: Appearance | null,
     pos: NiPoint3,
     private reference: OwnedReference,
     private lifetime: OwnedReferenceLifetime,
-    private callback: () => void,
+    private callback: (keyframeApplied: boolean) => void,
     rotation?: NiPoint3,
     private isDead = false,
   ) {
@@ -67,9 +69,15 @@ export class SpawnProcess {
         return;
       }
       ObjectReferenceEx.dealWithRef(refr, refr.getBaseObject()!, false);
-      if (this.lifetime.isCurrent(this.reference)) return refr.setMotionType(MotionType.Keyframed, true);
+      if (this.lifetime.isCurrent(this.reference)) {
+        this.submittedKeyframe = true;
+        return refr.setMotionType(MotionType.Keyframed, true);
+      }
     }, () => {
       if (!this.configured) return this.finish();
+      // This completion runs only after the native promise resolves for the
+      // same owned generation. A rejected or retired copy has no receipt.
+      this.keyframeApplied = this.submittedKeyframe;
       // Enabling/loading an actor can replace its disabled placement with the
       // engine's PlaceAtMe position. Apply the target again to the loaded copy.
       this.lifetime.enqueue(this.reference, () => this.resolve().setPosition(...this.position), () => this.observe());
@@ -94,7 +102,7 @@ export class SpawnProcess {
         const actor = Actor.from(this.resolve());
         if (actor && this.originalAI !== undefined && actor.isAIEnabled() !== this.originalAI)
           throw Error('Native spawn did not restore its original AI state');
-        this.callback();
+        this.callback(this.keyframeApplied);
       });
       else this.observe();
     });

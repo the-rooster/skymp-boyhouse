@@ -250,8 +250,9 @@ export class FormView {
 
         if (refr) {
           const reference = this.ownedReference;
-          new SpawnProcess(model.appearance || null, spawnPos, reference, this.lifetime, () => {
+          new SpawnProcess(model.appearance || null, spawnPos, reference, this.lifetime, keyframeApplied => {
             if (this.ownedReference !== reference || !this.lifetime.isCurrent(reference)) return;
+            this.keyframedReference = keyframeApplied ? reference : undefined;
             this.ready = true;
             this.spawnMoment = Date.now();
           }, model.movement.rot, desiredDead);
@@ -296,6 +297,7 @@ export class FormView {
     this.retireFactions();
     if (this.ownedReference) this.lifetime.retire(this.ownedReference);
     this.ownedReference = undefined;
+    this.keyframedReference = undefined;
     this.refrId = 0;
     this.ready = false;
     this.localImmortal = false;
@@ -313,6 +315,7 @@ export class FormView {
   }
 
   private ownedReference?: OwnedReference;
+  private keyframedReference?: OwnedReference;
   private factionOwner?: string;
   private factionError?: string;
   private factionSnapshot?: FormModel['campaignFactions'];
@@ -334,6 +337,7 @@ export class FormView {
     if (!reference || reference.isDeleted() || reference.isDisabled() || !reference.is3DLoaded()) return result;
     if (model.movement && ObjectReferenceEx.getWorldOrCell(reference) !== model.movement.worldOrCell) return result;
     const actor = Actor.from(reference);
+    if (!actor && owned && this.keyframedReference !== owned) return result;
     if (actor && actor.isDead() !== (model.isDead ?? model.movement?.isDead ?? false)) return result;
     const operations = SpApiInteractor.getControllerInstance().lookupListener(NativeReferenceOperationService).operations;
     if (operations.isBusy(this.refrId)) return result;

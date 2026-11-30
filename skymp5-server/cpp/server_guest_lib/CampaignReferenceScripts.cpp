@@ -1,7 +1,10 @@
 #include "CampaignReferenceScripts.h"
 #include "WorldState.h"
 #include "libespm/RecordHeaderAccess.h"
+#include "papyrus-vm/VirtualMachine.h"
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cstring>
 #include <optional>
 #include <set>
@@ -168,4 +171,118 @@ std::vector<espm::QuestScript> CampaignReferenceScripts::Read(
   Merge(result, browser.LookupById(sourceId), world);
   Merge(result, reference, world);
   return result;
+}
+
+namespace {
+std::string MotionName(std::string value)
+{
+  for (auto& c : value)
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return value;
+}
+std::string Symbol(const VarValue& arg)
+{
+  return arg.GetType() == VarValue::kType_Identifier
+    ? MotionName(static_cast<const char*>(arg))
+    : "";
+}
+bool IntegerArg(const VarValue& v, int n)
+{
+  return v.GetType() == VarValue::kType_Integer && static_cast<int>(v) == n;
+}
+bool BooleanArg(const VarValue& v, bool b)
+{
+  return v.GetType() == VarValue::kType_Bool && static_cast<bool>(v) == b;
+}
+bool IsLocal(const FunctionInfo& f, const std::string& name,
+             const char* expected)
+{
+  return !name.empty() &&
+    std::count_if(f.locals.begin(), f.locals.end(), [&](const auto& local) {
+      return MotionName(local.name) == name &&
+        MotionName(local.type) == expected;
+    }) == 1;
+}
+bool OriginalMotionGetter(VirtualMachine& vm, const Object& object)
+{
+  if (MotionName(object.parentClassName) != "objectreference")
+    return false;
+  for (const auto& p : object.properties)
+    if (MotionName(p.name) == "motion_keyframed")
+      return false;
+  for (const auto& s : object.states)
+    for (const auto& fn : s.functions) {
+      const auto name = MotionName(fn.name);
+      if (name == "setmotiontype" || name == "is3dloaded")
+        return false;
+    }
+  const auto source = vm.GetPexByName("ObjectReference");
+  const auto script = source.fn ? source.fn() : nullptr;
+  if (!script || script->objectTable.size() != 1)
+    return false;
+  for (const auto& p : script->objectTable[0].properties) {
+    if (MotionName(p.name) != "motion_keyframed")
+      continue;
+    const auto& body = p.readHandler.code.instructions;
+    return p.flags == 1 && MotionName(p.type) == "int" && body.size() == 1 &&
+      body[0].op == FunctionCode::kOp_Return && body[0].args.size() == 1 &&
+      IntegerArg(body[0].args[0], 4);
+  }
+  return false;
+}
+}
+
+void CampaignModelMotion::Prepare(VirtualMachine& vm, const Object& object,
+                                  const char* event, FunctionInfo& f)
+{
+  const auto name = MotionName(event);
+  if (name != "onload" && name != "oncellattach")
+    return;
+  auto& ops = f.code.instructions;
+  using Op = FunctionCode;
+  // The renderer query may only govern a keyframe request to this same
+  // reference. Reject changed branches, extra effects, and nonlocal writes.
+  const std::array<std::pair<uint8_t, size_t>, 9> layout{
+    { { Op::kOp_CompareEQ, 3 },
+      { Op::kOp_Cast, 2 },
+      { Op::kOp_JumpF, 2 },
+      { Op::kOp_CallMethod, 4 },
+      { Op::kOp_Cast, 2 },
+      { Op::kOp_JumpF, 2 },
+      { Op::kOp_PropGet, 3 },
+      { Op::kOp_CallMethod, 6 },
+      { Op::kOp_Jump, 1 } }
+  };
+  if (ops.size() != layout.size() || !f.params.empty() || f.flags ||
+      MotionName(f.returnType) != "none")
+    return;
+  for (size_t i = 0; i < ops.size(); ++i)
+    if (ops[i].op != layout[i].first || ops[i].args.size() != layout[i].second)
+      return;
+  const auto guard = Symbol(ops[0].args[0]);
+  const auto ready = Symbol(ops[3].args[2]);
+  const auto mode = Symbol(ops[6].args[2]);
+  if (!IsLocal(f, guard, "bool") || !IsLocal(f, ready, "bool") ||
+      !IsLocal(f, mode, "int") || guard == ready ||
+      Symbol(ops[0].args[1]).empty() || !BooleanArg(ops[0].args[2], false) ||
+      Symbol(ops[1].args[0]) != guard || Symbol(ops[1].args[1]) != guard ||
+      Symbol(ops[2].args[0]) != guard || !IntegerArg(ops[2].args[1], 3) ||
+      Symbol(ops[3].args[0]) != "is3dloaded" ||
+      Symbol(ops[3].args[1]) != "self" || !IntegerArg(ops[3].args[3], 0) ||
+      Symbol(ops[4].args[0]) != guard || Symbol(ops[4].args[1]) != ready ||
+      Symbol(ops[5].args[0]) != guard || !IntegerArg(ops[5].args[1], 4) ||
+      Symbol(ops[6].args[0]) != "motion_keyframed" ||
+      Symbol(ops[6].args[1]) != "self" ||
+      Symbol(ops[7].args[0]) != "setmotiontype" ||
+      Symbol(ops[7].args[1]) != "self" ||
+      !IsLocal(f, Symbol(ops[7].args[2]), "none") ||
+      !IntegerArg(ops[7].args[3], 2) || Symbol(ops[7].args[4]) != mode ||
+      !BooleanArg(ops[7].args[5], true) || !IntegerArg(ops[8].args[0], 1) ||
+      !OriginalMotionGetter(vm, object))
+    return;
+  // Keep the original saved-variable guard, getter, operands and instruction
+  // offsets. The client evaluates Is3DLoaded on its own generation when it
+  // applies the requested motion. No server-side Boolean substitutes for it.
+  ops[3] = { Op::kOp_Jump, { VarValue(2) } };
+  ops[7].args[0] = VarValue(VarValue::kType_Identifier, kRequest);
 }
