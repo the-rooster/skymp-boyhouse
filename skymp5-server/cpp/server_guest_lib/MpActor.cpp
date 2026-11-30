@@ -2,6 +2,7 @@
 #include "ActiveMagicEffectsMap.h"
 #include "ActorValues.h"
 #include "CampaignFactionApi.h"
+#include "CampaignReferenceBinding.h"
 #include "ChangeFormGuard.h"
 #include "ClientEffectContext.h"
 #include "CropRegeneration.h"
@@ -455,6 +456,26 @@ std::string MpActor::GetCampaignFactionsJson() const
   return result.dump();
 }
 
+namespace {
+void SendToCampaignObservers(MpActor& actor, const IMessageBase& message)
+{
+  std::set<MpActor*> recipients;
+  const auto include = [&](MpActor* listener) {
+    // Full replacement baselines contain the recipient's own actor and its
+    // direct subscriptions. An offline observer's host may have no model for
+    // this actor, so forwarding through that NPC would not synchronize it.
+    if (listener && actor.SharesWorldInstance(*listener) &&
+        listener->GetUserId() != Networking::InvalidUserId)
+      recipients.insert(listener);
+  };
+  include(&actor);
+  for (auto listener : actor.GetActorListeners())
+    include(listener);
+  for (auto recipient : recipients)
+    recipient->SendToUser(message, true);
+}
+}
+
 void MpActor::SendCampaignFactionsUpdate()
 {
   UpdatePropertyMessage message;
@@ -466,20 +487,7 @@ void MpActor::SendCampaignFactionsUpdate()
   // accidentally sending an authored actor update down the client's
   // original-reference path.
   message.refrId = 0;
-  std::set<MpActor*> recipients;
-  const auto include = [&](MpActor* listener) {
-    // Full replacement baselines contain the recipient's own actor and its
-    // direct subscriptions. An offline observer's host may have no model for
-    // this actor, so forwarding through that NPC would not synchronize it.
-    if (listener && SharesWorldInstance(*listener) &&
-        listener->GetUserId() != Networking::InvalidUserId)
-      recipients.insert(listener);
-  };
-  include(this);
-  for (auto listener : GetActorListeners())
-    include(listener);
-  for (auto recipient : recipients)
-    recipient->SendToUser(message, true);
+  SendToCampaignObservers(*this, message);
 }
 
 void MpActor::Disable()
@@ -889,7 +897,11 @@ void MpActor::NetSendChangeValues(
   }
 
   if (numUpdatedValues > 0) {
-    GetActorToSendTo().SendToUser(message, true);
+    if (GetDynamicFields().GetValueDump(CampaignReferenceBinding::kProperty) !=
+        "null")
+      SendToCampaignObservers(*this, message);
+    else
+      GetActorToSendTo().SendToUser(message, true);
   }
 }
 

@@ -100,6 +100,9 @@ public:
     const CampaignStoryObservation* observation = nullptr, bool canFace = false);
   // The caller authenticates the socket, released party projection and ordered
   // response history. Only the captured turn can complete its original INFO.
+  // The server hit handler may apply nonlethal damage if every original
+  // OnHit recipient resolves to an empty handler in its current state.
+  static void ValidateNonlethalPlayerHit(MpActor& player, MpActor& target);
   static nlohmann::json PlayerDialogueChoices(
     MpActor& actor, MpActor& speaker, const std::vector<uint32_t>& completed);
   struct DialogueTurn

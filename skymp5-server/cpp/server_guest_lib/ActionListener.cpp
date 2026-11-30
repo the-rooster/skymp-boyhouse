@@ -15,6 +15,7 @@
 #include "Overloaded.h"
 #include "QuestJobRunner.h"
 #include "QuestJournal.h"
+#include "QuestScriptRuntime.h"
 #include "WorldState.h"
 #include "gamemode_events/CustomEvent.h"
 #include "gamemode_events/EatItemEvent.h"
@@ -1508,6 +1509,12 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
   auto sourceInEspm =
     partOne.GetEspm().GetBrowser().LookupById(hitData.source);
 
+  if (aggressor != myActor && targetRef->AsActor() &&
+      targetRef->GetDynamicFields().GetValueDump(
+        CampaignReferenceBinding::kProperty) != "null") {
+    return;
+  }
+
   const bool isSourceSpell =
     sourceInEspm.rec && sourceInEspm.rec->GetType() == espm::SPEL::kType;
 
@@ -1687,14 +1694,37 @@ void ActionListener::OnWeaponHit(MpActor* aggressor,
 {
   const auto currentHitTime = std::chrono::steady_clock::now();
 
-  SendPapyrusOnHitEvent(aggressor, targetRef, hitData);
-
   auto* targetActorPtr = targetRef ? targetRef->AsActor() : nullptr;
+  const bool privateNpc = targetActorPtr &&
+    targetActorPtr->GetDynamicFields().GetValueDump(
+      CampaignReferenceBinding::kProperty) != "null";
+  if (!privateNpc)
+    SendPapyrusOnHitEvent(aggressor, targetRef, hitData);
   if (!targetActorPtr) {
     return; // Not an actor, damage calculation is not needed
   }
 
   auto& targetActor = *targetActorPtr;
+
+  if (privateNpc) {
+    const auto source =
+      partOne.GetEspm().GetBrowser().LookupById(hitData.source);
+    if (!source.rec || source.rec->IsDeleted() ||
+        source.rec->GetType() != espm::WEAP::kType || hitData.projectile ||
+        hitData.isBashAttack || hitData.isPowerAttack ||
+        hitData.isSneakAttack ||
+        IsBowOrCrossbowShot(hitData, &partOne.worldState))
+      throw std::runtime_error(
+        "Private weapon hit requires an ordinary melee attack");
+    const float reach = GetReach(*aggressor, hitData.source, 1.f);
+    // A placed leveled NPC can have zero OBND in its winning NPC_ (the
+    // resolved creature has a model). Keep this conservative reach check
+    // independent of upstream's unbounded creature-box workaround.
+    const auto distance =
+      (aggressor->GetPos() - targetActor.GetPos()).SqrLength();
+    if (!std::isfinite(reach) || reach <= 0 || !(distance <= reach * reach))
+      throw std::runtime_error("Private melee target is outside weapon reach");
+  }
 
   const auto lastHitTimeAnyTarget = aggressor->GetLastHitTime(std::nullopt);
   const std::chrono::duration<float> timePassedAnyTarget =
@@ -1829,9 +1859,23 @@ void ActionListener::OnWeaponHit(MpActor* aggressor,
     ? 0.f
     : currentActorValues.healthPercentage;
 
-  targetActor.NetSetPercentages(
-    currentActorValues, aggressor,
-    std::vector<espm::ActorValue>{ espm::ActorValue::Health });
+  const auto healthFilter =
+    std::vector<espm::ActorValue>{ espm::ActorValue::Health };
+  if (privateNpc) {
+    QuestScriptRuntime::ValidateNonlethalPlayerHit(*aggressor, targetActor);
+    if (!std::isfinite(currentActorValues.healthPercentage) ||
+        currentActorValues.healthPercentage <= 0.f) {
+      targetActor.NetSendChangeValues(targetActor.GetActorValues(),
+                                      healthFilter);
+      throw std::runtime_error(
+        "Private lethal hit requires an atomic death, loot and quest event");
+    }
+    targetActor.SetPercentages(currentActorValues, aggressor);
+    targetActor.NetSendChangeValues(targetActor.GetActorValues(),
+                                    healthFilter);
+  } else {
+    targetActor.NetSetPercentages(currentActorValues, aggressor, healthFilter);
+  }
   aggressor->SetLastHitTime(targetActor.GetFormId(), currentHitTime);
 
   spdlog::debug(

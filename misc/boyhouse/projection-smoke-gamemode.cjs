@@ -7,7 +7,7 @@ const server = globalThis.mp;
 const community = process.env.BOYHOUSE_PROTOCOL_COMMUNITY === "1";
 const guestRestart = process.env.BOYHOUSE_GUEST_RESTART;
 const phases = process.env.BOYHOUSE_PROTOCOL_SCENE_PHASES === "1";
-const polls = process.env.BOYHOUSE_PLAYER_DIALOGUE || community || guestRestart || phases || process.env.BOYHOUSE_SCENE_GROUP ? 400 : 80;
+const polls = process.env.BOYHOUSE_PRIVATE_COMBAT || process.env.BOYHOUSE_PLAYER_DIALOGUE || community || guestRestart || phases || process.env.BOYHOUSE_SCENE_GROUP ? 400 : 80;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const packet = (bot, content) => bot.send({ t: 1, contentJsonDump: JSON.stringify(content) });
 const scope = p => server.get(p.actor, "worldInstance");
@@ -90,6 +90,10 @@ async function finishCreation(p) {
 (async () => {
   if (process.env.BOYHOUSE_AUTOMATIC_DOORS === "1") {
     await require("./automatic-door-smoke.cjs").run({server, sleep, login, acknowledge, prepared, finishCreation, command, scope});
+    process.exit(0);
+  }
+  if (process.env.BOYHOUSE_PRIVATE_COMBAT) {
+    await require("./private-combat-smoke.cjs")({server, sleep, login, acknowledge, command, finishCreation});
     process.exit(0);
   }
   if (process.env.BOYHOUSE_PLAYER_DIALOGUE) {
