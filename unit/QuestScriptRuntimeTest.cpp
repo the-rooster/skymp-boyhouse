@@ -4910,6 +4910,8 @@ TEST_CASE("An authenticated High Gate scroll pickup runs the original stage "
                      scrollBase = 0x457ab, quest = 0x443f4, cell = 0x2f83d;
   PartOne server;
   server.AttachEspm(&GetEspmLoader());
+  const auto storage = std::make_shared<RuntimeIntegrationStorage>();
+  server.AttachSaveStorage(storage);
   auto& world = server.worldState;
   world.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
     (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa")
@@ -4926,6 +4928,7 @@ TEST_CASE("An authenticated High Gate scroll pickup runs the original stage "
   server.SetUserActor(0, ownerId);
   auto& owner = world.GetFormAt<MpActor>(ownerId);
   owner.SetWorldInstance("campaign:" + std::to_string(ownerId) + ":startup");
+  owner.RegisterProfileId(42);
   CampaignReferenceFactory::Ensure(owner, { original }, 1);
   auto& copy = CampaignReferenceBinding::Resolve(owner, original);
   REQUIRE(copy.GetCellOrWorld() == owner.GetCellOrWorld());
@@ -4949,6 +4952,7 @@ TEST_CASE("An authenticated High Gate scroll pickup runs the original stage "
   server.SetUserActor(1, otherId);
   auto& other = world.GetFormAt<MpActor>(otherId);
   other.SetWorldInstance("campaign:" + std::to_string(otherId) + ":startup");
+  other.RegisterProfileId(43);
   DoMessage(server, 1,
             nlohmann::json{ { "t", MsgType::Activate },
                             { "data",
@@ -4995,6 +4999,8 @@ TEST_CASE("An authenticated High Gate scroll pickup runs the original stage "
       REQUIRE(copy.IsHarvested());
       ++committed;
     });
+  world.Tick();
+  storage->batches.clear();
   activate();
   CHECK(prepared == 1);
   CHECK(committed == 1);
@@ -5007,6 +5013,16 @@ TEST_CASE("An authenticated High Gate scroll pickup runs the original stage "
         inventory.GetItemCount(scrollBase) + 1);
   CHECK(copy.IsDisabled());
   CHECK(copy.IsHarvested());
+  world.Tick();
+  REQUIRE(storage->batches.size() == 1);
+  const auto& batch = storage->batches.front();
+  REQUIRE(batch.at(copy.GetIdx())->isDisabled);
+  REQUIRE(batch.at(copy.GetIdx())->isHarvested);
+  REQUIRE(batch.at(owner.GetIdx())->inv.GetItemCount(scrollBase) ==
+          inventory.GetItemCount(scrollBase) + 1);
+  REQUIRE(batch.at(owner.GetIdx())->dynamicFields.GetValueDump(
+            QuestJournal::kProperty) ==
+          owner.GetDynamicFields().GetValueDump(QuestJournal::kProperty));
   const auto after = QuestJournal::Snapshot(owner);
   activate(); // Removed from the recipient's subscribed set.
   CHECK(QuestJournal::Snapshot(owner) == after);
