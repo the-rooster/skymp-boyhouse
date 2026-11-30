@@ -46,7 +46,7 @@ function verify(reward, legacy = false) {
     execute(200);
   } catch (error) {
     assert.match(error.message, legacy ? /saved campaign player level/
-                                       : /SetRelationshipRank|Nested quest lifecycle/);
+                                       : /Nested quest lifecycle/);
     assert.deepEqual(server.get(actor, journal), beforeJournal);
     assert.deepEqual(server.get(actor, 'inventory'), beforeInventory);
     assert.equal(progress().stage, 30);
