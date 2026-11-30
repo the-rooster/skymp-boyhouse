@@ -1,6 +1,14 @@
 # Boyhouse SkyMP fork
 
-Experimental work on personal campaigns in a shared Skyrim world. Upstream baseline: `2849e676fe008925384b26f34476e382a30bd877`. Target: 16-32 players; the laboratory uses four slots and has not been load-tested.
+Experimental work on personal campaigns in a shared Skyrim world. Upstream baseline: `2849e676fe008925384b26f34476e382a30bd877`. The LAN playtest supports 32 connections. A native transport test covered 32 players queuing, readying, receiving their own world baselines, and retaining one party after character creation. Rendered gameplay at that scale remains unverified.
+
+## Party lobby and campaign entry
+
+On servers with `boyhouseInstances.experimental`, `projection` and `campaignLobby` enabled, the client opens an in-game roster after authentication. Each player can invite a friend, accept an invitation, or ready up alone. Members ready up before the leader selects **Enter shared world**. The server assigns characters on departure and carries membership into the existing party and private-location system. Returning explorers resume at their individual saved locations.
+
+**Start Helgen** is reserved for the original shared MQ101 opening. Its availability depends on an installed server-side opening implementation. The current playtest offers shared-world exploration. The intended opening keeps the party in one host campaign through the wagon ride and escape.
+
+In the native verification container, run `node misc/boyhouse/protocol-smoke.cjs --projection --campaign-lobby` with the five original masters mounted at `/game-data`. The test checks the lobby, the Helgen refusal before spawn, two character baselines, the in-world party and an unrelated player who remains queued.
 
 ## Implemented boundary prototype
 
