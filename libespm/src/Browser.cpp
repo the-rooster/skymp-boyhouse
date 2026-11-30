@@ -54,7 +54,8 @@ struct Browser::Impl
   std::vector<const RecordHeader*> scenes;
   std::once_flag collectTopicInfos;
   std::vector<const RecordHeader*> topicInfos;
-  std::vector<const RecordHeader*> storyEvents, storyBranches, storyQuestNodes;
+  std::vector<const RecordHeader*> storyEvents, storyBranches, storyQuestNodes,
+    dialogueBranches;
   std::vector<const RecordHeader*> worlds;
   std::vector<const RecordHeader*> cells;
   std::vector<const RecordHeader*> leveledItems, leveledActors, leveledSpells;
@@ -143,6 +144,8 @@ const std::vector<const RecordHeader*>& Browser::GetRecordsByType(
   if (!std::strcmp(type, espm::QUST::kType)) {
     return pImpl->quests;
   }
+  if (!std::strcmp(type, "DLBR"))
+    return pImpl->dialogueBranches;
   if (!std::strcmp(type, "SMEN"))
     return pImpl->storyEvents;
   if (!std::strcmp(type, "SMBN"))
@@ -185,7 +188,8 @@ const std::vector<const RecordHeader*>& Browser::GetRecordsByType(
     return pImpl->leveledSpells;
   throw std::runtime_error(
     "GetRecordsByType currently supports only REFR, ACHR, "
-    "COBJ, KYWD, LCTN, FACT, QUST, SCEN, INFO, SMEN, SMBN, SMQN, WRLD, CELL, LVLI, LVLN and LVSP "
+    "COBJ, KYWD, LCTN, FACT, QUST, SCEN, INFO, DLBR, SMEN, SMBN, SMQN, WRLD, "
+    "CELL, LVLI, LVLN and LVSP "
     "records");
 }
 
@@ -330,6 +334,8 @@ bool Browser::ReadAny(const GroupStack* parentGrStack)
       pImpl->quests.push_back(recHeader);
     }
 
+    if (t == "DLBR")
+      pImpl->dialogueBranches.push_back(recHeader);
     if (t == "SMEN")
       pImpl->storyEvents.push_back(recHeader);
     if (t == "SMBN")

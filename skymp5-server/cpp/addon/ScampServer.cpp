@@ -152,6 +152,10 @@ Napi::Object ScampServer::Init(Napi::Env env, Napi::Object exports)
                      &ScampServer::CaptureCampaignActorDialogue),
       InstanceMethod("startCampaignActorDialogue",
                      &ScampServer::StartCampaignActorDialogue),
+      InstanceMethod("playerDialogueChoices",
+                     &ScampServer::PlayerDialogueChoices),
+      InstanceMethod("capturePlayerDialogue",
+                     &ScampServer::CapturePlayerDialogue),
       InstanceMethod("getCampaignStoryHandoff",
                      &ScampServer::GetCampaignStoryHandoff),
       InstanceMethod("acknowledgeCampaignStoryHandoff",
@@ -2466,6 +2470,91 @@ Napi::Value ScampServer::SubmitCampaignActorDialogue(
         found != storySaves.end() && !found->second)
       storySaves.erase(found);
     throw;
+  }
+}
+
+Napi::Value ScampServer::PlayerDialogueChoices(const Napi::CallbackInfo& info)
+{
+  try {
+    if (info.Length() != 3 || !info[2].IsArray())
+      throw std::invalid_argument(
+        "Expected player, private speaker and completed turns");
+    auto input = info[2].As<Napi::Array>();
+    if (input.Length() > 12)
+      throw std::invalid_argument("Invalid player conversation depth");
+    std::vector<uint32_t> path;
+    for (uint32_t i = 0; i < input.Length(); ++i)
+      path.push_back(ProbeFormId(input.Get(i)));
+    auto& world = partOne->worldState;
+    auto player = world.LookupFormByIdNoLoad(ProbeFormId(info[0]));
+    auto speaker = world.LookupFormByIdNoLoad(ProbeFormId(info[1]));
+    if (!player || !speaker || !player->AsActor() || !speaker->AsActor() ||
+        !StorySaveReady(QuestJournal::Owner(*player->AsActor()).GetFormId()))
+      throw std::runtime_error("Player dialogue participants are unavailable");
+    return NapiHelper::ParseJson(
+      info.Env(),
+      QuestScriptRuntime::PlayerDialogueChoices(*player->AsActor(),
+                                                *speaker->AsActor(), path)
+        .dump());
+  } catch (const std::exception& e) {
+    throw Napi::Error::New(info.Env(), e.what());
+  }
+}
+
+Napi::Value ScampServer::CapturePlayerDialogue(const Napi::CallbackInfo& info)
+{
+  try {
+    if (info.Length() != 3 || !info[2].IsArray())
+      throw std::invalid_argument(
+        "Expected player, private speaker and server conversation path");
+    const auto input = info[2].As<Napi::Array>();
+    if (!input.Length() || input.Length() > 12)
+      throw std::invalid_argument("Invalid player conversation depth");
+    std::vector<uint32_t> history;
+    for (uint32_t i = 0; i < input.Length(); ++i)
+      history.push_back(ProbeFormId(input.Get(i)));
+    auto& world = partOne->worldState;
+    auto player = world.LookupFormByIdNoLoad(ProbeFormId(info[0]));
+    auto speaker = world.LookupFormByIdNoLoad(ProbeFormId(info[1]));
+    if (!player || !speaker || !player->AsActor() || !speaker->AsActor())
+      throw std::invalid_argument("Missing private dialogue participants");
+    const auto ownerId = QuestJournal::Owner(*player->AsActor()).GetFormId();
+    if (!StorySaveReady(ownerId))
+      throw std::runtime_error("Player dialogue campaign is saving");
+    auto turn = QuestScriptRuntime::CapturePlayerDialogue(
+      *player->AsActor(), *speaker->AsActor(), std::move(history));
+    auto self = std::make_shared<Napi::ObjectReference>(
+      Napi::Persistent(info.This().As<Napi::Object>()));
+    auto response = Napi::Object::New(info.Env());
+    response.Set("topic", turn.topic);
+    response.Set("finish",
+                 Napi::Function::New(
+                   info.Env(),
+                   [this, self, ownerId, turn = std::move(turn.finish)](
+                     const Napi::CallbackInfo& end) {
+                     try {
+                       if (end.Length() || !StorySaveReady(ownerId))
+                         throw std::runtime_error(
+                           "Invalid or pending player dialogue end");
+                       storySaves.emplace(ownerId, nullptr);
+                       try {
+                         const auto receipt = turn();
+                         if (receipt)
+                           storySaves.at(ownerId) = receipt;
+                         else
+                           storySaves.erase(ownerId);
+                         return Napi::Boolean::New(end.Env(), bool(receipt));
+                       } catch (...) {
+                         storySaves.erase(ownerId);
+                         throw;
+                       }
+                     } catch (const std::exception& e) {
+                       throw Napi::Error::New(end.Env(), e.what());
+                     }
+                   }));
+    return response;
+  } catch (const std::exception& e) {
+    throw Napi::Error::New(info.Env(), e.what());
   }
 }
 

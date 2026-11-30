@@ -38,6 +38,18 @@ void ScampServerListener::OnCustomPacket(Networking::UserId userId,
               Napi::String::New(env, contentStr) });
 }
 
+void ScampServerListener::OnPlayerDialogueActivate(Networking::UserId user,
+                                                   uint32_t actor,
+                                                   uint32_t speaker)
+{
+  auto& env = server.tickEnv;
+  server.emit.Value().Call(server.emitter.Value(),
+                           { Napi::String::New(env, "playerDialogueActivate"),
+                             Napi::Number::New(env, user),
+                             Napi::Number::New(env, actor),
+                             Napi::Number::New(env, speaker) });
+}
+
 bool ScampServerListener::OnMpApiEvent(const GameModeEvent& event)
 {
   const char* eventName = event.GetName();

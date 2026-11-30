@@ -1,4 +1,5 @@
 import { WorldProjectionCoordinator } from '../../campaign/worldProjectionCoordinator';
+import { DialoguePanel, dialoguePanelScript, dialogueObservationScript } from '../../campaign/playerDialoguePanel';
 import { MsgType } from '../../messages';
 import { logError } from '../../logging';
 import { ClientListener, CombinedController, Sp } from './clientListener';
@@ -100,13 +101,245 @@ export class CampaignProjectionService extends ClientListener {
     readonly enabled: boolean;
     private dialogue: { cue: SceneDialogueCue; expires: number }[] = [];
     private lastDialogueSequence = 0;
+    private activation?: { local: number; handle: number; copy: number; epoch: string; expires: number };
+    private conversation?: { id: string; speaker: number; local: number; handle: number; epoch: string; index: number;
+        choices: {info: number; topic: number}[]; info?: number; reading?: boolean; waiting?: boolean; expires: number };
+    private playerDialoguePackets: Record<string, unknown>[] = [];
+    private playerDialogueClicks: unknown[][] = [];
+    private nextSpeakerCheck = 0;
+    private observation?: { conversation: string; index: number; speaker: number; epoch: string; expires: number };
+    private dialogueFocused = false;
     private phase?: { cue: ScenePhaseCue; deadline: number; startBy: number; submitted: boolean; facingChanged?: boolean };
     private presented?: ScenePhaseCue;
     private run?: { id: number; scene: number; index: number; stopped: boolean; version: 2 | 3 };
 
+    private playerDialogueClick(args: unknown[], engine: NativeWorldProjectionService): void {
+        const [tag, id, index, action, info] = args;
+        const c = this.conversation;
+        if (tag !== 'boyhousePrivateDialogue' || !c || id !== c.id || index !== c.index) return;
+        if (action === 'cancel') {
+            this.reportPlayerDialogue('cancel');
+            this.closePlayerDialogue();
+            return;
+        }
+        if (
+            c.waiting ||
+            this.coordinator.status.phase !== 'ready' ||
+            this.coordinator.replica.packetEpoch !== c.epoch ||
+            engine.playerDialogueCopy(c.local, c.handle, c.epoch) !== c.speaker
+        )
+            return;
+        if (
+            action === 'choose' &&
+            !c.info &&
+            Number.isInteger(info) &&
+            c.choices.some((choice) => choice.info === info)
+        ) {
+            c.info = Number(info);
+            c.waiting = true;
+            this.reportPlayerDialogue('begin', c.info);
+        } else if (action === 'finish' && c.info && c.reading) {
+            c.waiting = true;
+            this.reportPlayerDialogue('end', c.info);
+        }
+    }
+
+    private acceptPlayerDialogue(
+        content: Record<string, unknown>,
+        epoch: string,
+        engine: NativeWorldProjectionService
+    ): void {
+        const speaker = content.speaker;
+        if (typeof speaker !== 'number' || !Number.isSafeInteger(speaker)) return;
+        const form = (n: unknown): n is number =>
+            typeof n === 'number' && Number.isInteger(n) && n > 0 && n < 0xff000000;
+        try {
+            if (typeof content.conversation !== 'string' || !/^[a-f0-9]{32}$/.test(content.conversation))
+                return;
+            if (content.action === 'observeEnd') {
+                if (
+                    this.observation?.conversation === content.conversation &&
+                    this.observation.index === content.index
+                )
+                    this.clearObservation();
+                return;
+            }
+            if (
+                content.action === 'observe' &&
+                typeof content.index === 'number' &&
+                Number.isSafeInteger(content.index) &&
+                form(content.topic) &&
+                form(content.info)
+            ) {
+                if (!this.sp.browser.isVisible() || this.sp.browser.isFocused()) return;
+                const text = engine.playerDialogueText(
+                    speaker,
+                    epoch,
+                    { topic: content.topic, info: content.info },
+                    true
+                );
+                if (text) {
+                    this.observation = {
+                        conversation: content.conversation,
+                        index: content.index,
+                        speaker, epoch,
+                        expires: Date.now() + 120000,
+                    };
+                    this.sp.browser.executeJavaScript(
+                        dialogueObservationScript({
+                            speaker: text.name,
+                            prompt: text.prompt,
+                            lines: text.lines,
+                        })
+                    );
+                }
+                return;
+            }
+            if (content.action === 'open') {
+                const intent = this.activation;
+                this.activation = undefined;
+                if (!intent || intent.expires < Date.now() || intent.copy !== speaker || intent.epoch !== epoch)
+                    return;
+                if (engine.playerDialogueCopy(intent.local, intent.handle, epoch) !== speaker) return;
+                this.closePlayerDialogue();
+                this.conversation = {
+                    id: content.conversation,
+                    speaker,
+                    local: intent.local,
+                    handle: intent.handle,
+                    epoch,
+                    index: 1,
+                    choices: [],
+                    expires: Date.now() + 120000,
+                };
+            }
+            const c = this.conversation;
+            if (!c || c.id !== content.conversation || c.speaker !== speaker || c.epoch !== epoch) return;
+            if (content.action === 'close') {
+                this.closePlayerDialogue();
+                return;
+            }
+            if (content.action === 'open' || content.action === 'options') {
+                const next = content.action === 'open' ? 1 : c.index + 1;
+                if (
+                    content.index !== next ||
+                    !Array.isArray(content.choices) ||
+                    !content.choices.length ||
+                    content.choices.length > 64
+                )
+                    throw Error('Invalid original dialogue choices');
+                let name = '';
+                c.choices = [];
+                const buttons: DialoguePanel['buttons'] = [];
+                for (const choice of content.choices) {
+                    if (!choice || !form(choice.info) || !form(choice.topic))
+                        throw Error('Invalid original dialogue topic');
+                    const text = engine.playerDialogueText(speaker, epoch, choice, false);
+                    if (!text) throw Error('Original dialogue prompt unavailable');
+                    name = text.name;
+                    c.choices.push({ info: choice.info, topic: choice.topic });
+                    buttons.push({ label: text.prompt, action: 'choose', info: choice.info });
+                }
+                buttons.push({ label: 'Leave', action: 'cancel' });
+                c.index = next;
+                c.info = undefined;
+                c.waiting = false;
+                c.reading = false;
+                c.expires = Date.now() + 120000;
+                this.showPlayerDialogue({
+                    conversation: c.id,
+                    index: c.index,
+                    speaker: name,
+                    lines: [],
+                    buttons,
+                });
+            } else if (
+                content.action === 'read' &&
+                content.index === c.index &&
+                content.info === c.info &&
+                form(content.info) &&
+                form(content.topic) &&
+                c.choices.some((x) => x.info === content.info && x.topic === content.topic)
+            ) {
+                const text = engine.playerDialogueText(
+                    speaker,
+                    epoch,
+                    { topic: content.topic, info: content.info },
+                    true
+                );
+                if (!text || !text.lines.length) throw Error('Original dialogue reply unavailable');
+                c.waiting = false;
+                c.reading = true;
+                c.expires = Date.now() + 120000;
+                this.showPlayerDialogue({
+                    conversation: c.id,
+                    index: c.index,
+                    speaker: text.name,
+                    lines: text.lines,
+                    buttons: [
+                        { label: 'Continue', action: 'finish' },
+                        { label: 'Leave', action: 'cancel' },
+                    ],
+                });
+            }
+        } catch (error) {
+            if (content.action !== 'observe' && content.action !== 'observeEnd') {
+                this.reportPlayerDialogue('cancel');
+                this.closePlayerDialogue();
+            }
+            logError(this, 'Private dialogue was unavailable', error);
+        }
+    }
+
+    private reportPlayerDialogue(action: 'begin' | 'end' | 'cancel', info?: number): void {
+        const turn = this.conversation;
+        if (!turn) return;
+        this.controller.emitter.emit('sendMessage', {
+            message: {
+                t: MsgType.CustomPacket,
+                contentJsonDump: JSON.stringify({
+                    customPacketType: 'boyhouse.playerDialogue',
+                    action,
+                    conversation: turn.id,
+                    packetEpoch: turn.epoch,
+                    index: turn.index,
+                    info,
+                }),
+            },
+            reliability: 'reliable',
+        });
+    }
+
+    private closePlayerDialogue(): void {
+        this.conversation = undefined;
+        if (!this.dialogueFocused) return;
+        this.dialogueFocused = false;
+        this.sp.browser.executeJavaScript(dialoguePanelScript());
+        this.sp.browser.setFocused(false);
+    }
+
+    private showPlayerDialogue(panel: DialoguePanel): void {
+        if (!this.sp.browser.isVisible()) throw Error('The game HUD is unavailable');
+        if (!this.dialogueFocused) {
+            if (this.sp.browser.isFocused()) throw Error('Another menu is active');
+            this.sp.browser.setFocused(true);
+            this.dialogueFocused = true;
+        }
+        this.sp.browser.executeJavaScript(dialoguePanelScript(panel));
+    }
+
+    private clearObservation(): void {
+        if (!this.observation) return;
+        this.observation = undefined;
+        this.sp.browser.executeJavaScript(dialogueObservationScript());
+    }
+
     private clearDialogue(): void {
+        this.playerDialoguePackets = []; this.playerDialogueClicks = [];
+        this.clearObservation();
         this.dialogue = [];
         this.lastDialogueSequence = 0;
+        this.activation = undefined; this.closePlayerDialogue();
         this.phase = undefined; this.presented = undefined; this.run = undefined;
     }
 
@@ -144,9 +377,53 @@ export class CampaignProjectionService extends ClientListener {
             `${Date.now()}_${Math.random().toString(36).slice(2)}`));
         for (const event of ['connectionDisconnect', 'connectionDenied', 'connectionFailed'] as const)
             controller.emitter.on(event, () => { this.clearDialogue(); this.coordinator.disconnect(); });
+        controller.on('activate', (event) => {
+            const epoch = this.coordinator.replica.packetEpoch;
+            if (!epoch || this.coordinator.status.phase !== 'ready' || event.caster?.getFormID() !== 0x14)
+                return;
+            const local = event.target?.getFormID();
+            if (!local) return;
+            const handle = sp.getReferenceHandle(local);
+            const copy = engine.playerDialogueCopy(local, handle, epoch);
+            if (copy) this.activation = { local, handle, copy, epoch, expires: Date.now() + 10000 };
+        });
+        controller.on('browserMessage', (event) => {
+            if (event.arguments[0] === 'boyhousePrivateDialogue' && this.playerDialogueClicks.length < 16)
+                this.playerDialogueClicks.push(event.arguments);
+        });
+        controller.on('update', () => {
+            const epoch = this.coordinator.replica.packetEpoch;
+            for (const packet of this.playerDialoguePackets.splice(0)) {
+                if (epoch && packet.packetEpoch === epoch && this.coordinator.status.phase === 'ready')
+                    this.acceptPlayerDialogue(packet, epoch, engine);
+            }
+            for (const args of this.playerDialogueClicks.splice(0)) this.playerDialogueClick(args, engine);
+            const now = Date.now();
+            if (now < this.nextSpeakerCheck) return;
+            this.nextSpeakerCheck = now + 250;
+            const observation = this.observation;
+            if (observation && (now >= observation.expires ||
+                !engine.observesPlayerDialogue(observation.speaker, observation.epoch))) this.clearObservation();
+            const c = this.conversation;
+            if (
+                c &&
+                (now >= c.expires ||
+                    engine.playerDialogueCopy(c.local, c.handle, c.epoch) !== c.speaker ||
+                    (this.dialogueFocused && (!sp.browser.isVisible() || !sp.browser.isFocused())))
+            ) {
+                this.reportPlayerDialogue('cancel');
+                this.closePlayerDialogue();
+            }
+        });
         controller.emitter.on('customPacketMessage', event => {
             let packet: unknown;
             try { packet = JSON.parse(event.message.contentJsonDump); } catch { return; }
+            if (packet && typeof packet === 'object' && 'customPacketType' in packet &&
+                packet.customPacketType === 'boyhouse.playerDialogue') {
+                const content = packet as Record<string, unknown>;
+                if (this.playerDialoguePackets.length < 64) this.playerDialoguePackets.push(content);
+                return;
+            }
             if (isSceneDialogueCue(packet) || isScenePhase(packet)) {
                 const phase = this.coordinator.status.phase;
                 if ((phase === 'releasing' || phase === 'ready') &&

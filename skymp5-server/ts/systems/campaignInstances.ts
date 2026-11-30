@@ -4,12 +4,14 @@ import { PartyInstances } from "../campaign/partyInstances";
 import { loadSceneTimingIndex } from "../campaign/sceneTimingIndex";
 import { playTimedScene } from "../campaign/sceneDialogueClock";
 import { CampaignSceneDialogue } from "../campaign/sceneDialogue";
+import { PlayerDialogue } from "../campaign/playerDialogue";
 import { ProjectionFeed } from "../campaign/projectionFeed";
 
 export class CampaignInstances implements System {
   systemName = "CampaignInstances";
   private authority: PartyInstances | undefined;
   private projection: ProjectionFeed | undefined;
+  private playerDialogue?: PlayerDialogue;
   private actionBudget = new Map<number, { next: number; notifyAfter: number }>();
 
   async initAsync(ctx: SystemContext): Promise<void> {
@@ -130,6 +132,17 @@ export class CampaignInstances implements System {
           return routed;
         });
       }
+      const playerDialogue = this.playerDialogue = new PlayerDialogue(projection, this.authority, {
+        user: (actor: number) => ctx.svr.getUserByActor(actor),
+        sameCell: (actor: number, speaker: number) => api.getActorCellOrWorld(actor) === api.getActorCellOrWorld(speaker),
+        choices: (actor: number, speaker: number, path: number[]) => ctx.svr.playerDialogueChoices(actor, speaker, path),
+        capture: (actor: number, speaker: number, path: number[]) => ctx.svr.capturePlayerDialogue(actor, speaker, path),
+        send: (user: number, packet: unknown) => ctx.svr.sendCustomPacket(user, JSON.stringify(packet)),
+      });
+      ctx.svr.on("playerDialogueActivate", (user, actor, speaker) => {
+        try { playerDialogue.activate(user, actor, speaker); }
+        catch (error) { console.debug("Player dialogue activation declined", error); }
+      });
       const dialogue = new CampaignSceneDialogue(projection, this.authority, {
         user: (actor: number) => ctx.svr.getUserByActor(actor),
         plan: (owner: number, quest: number, scene: number) => ctx.svr.getCampaignSceneDialoguePlan(owner, quest, scene),
@@ -216,6 +229,7 @@ export class CampaignInstances implements System {
     await new Promise(resolve => setTimeout(resolve, 250));
     for (const actor of this.authority?.reconcile() ?? []) this.sendState(actor, ctx);
     this.projection?.poll();
+    this.playerDialogue?.poll();
   }
 
   private sendState(actor: number, ctx: SystemContext): void {
@@ -226,6 +240,11 @@ export class CampaignInstances implements System {
   }
 
   customPacket(userId: number, type: string, content: Content, ctx: SystemContext): void {
+    if (type === "boyhouse.playerDialogue") {
+      try { this.playerDialogue?.packet(userId, content); }
+      catch (error) { console.debug("Player dialogue turn declined", error); }
+      return;
+    }
     if (type === "boyhouse.projection") { this.projection?.packet(userId, content); return; }
     if (type !== "boyhouse.instance" || !this.authority) return;
     const actor = ctx.svr.getUserActor(userId);
@@ -277,6 +296,7 @@ export class CampaignInstances implements System {
   }
 
   disconnect(userId: number, ctx: SystemContext): void {
+    this.playerDialogue?.disconnect(userId);
     this.projection?.disconnect(userId);
     this.actionBudget.delete(userId);
     const actor = ctx.svr.getUserActor(userId);

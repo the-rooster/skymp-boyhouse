@@ -6,6 +6,7 @@ namespace ObjectReferenceApi {
 
 Napi::Value SetSceneActorYaw(const Napi::CallbackInfo& info);
 Napi::Value SetCollision(const Napi::CallbackInfo& info);
+Napi::Value GetPlayerDialogueResponse(const Napi::CallbackInfo& info);
 Napi::Value GetReferenceHandle(const Napi::CallbackInfo& info);
 
 inline void Register(Napi::Env env, Napi::Object& exports)
@@ -15,6 +16,10 @@ inline void Register(Napi::Env env, Napi::Object& exports)
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetCollision)));
   exports.Set("setSceneActorYaw", Napi::Function::New(
     env, NapiHelper::WrapCppExceptions(SetSceneActorYaw)));
+  exports.Set(
+    "getPlayerDialogueResponse",
+    Napi::Function::New(
+      env, NapiHelper::WrapCppExceptions(GetPlayerDialogueResponse)));
   exports.Set("getReferenceHandle",
               Napi::Function::New(
                 env, NapiHelper::WrapCppExceptions(GetReferenceHandle)));

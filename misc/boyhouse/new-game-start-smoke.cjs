@@ -62,9 +62,11 @@ async function exercise(mode, dir) {
   function check(actor, keys) {
     const ledger = state(actor);
     assert.deepEqual(Object.keys(ledger.quests).sort(), [...keys].sort());
+    assert.deepEqual(Object.keys(ledger.originalStarts ?? {}).sort(), [...keys].sort());
     for (const key of keys) {
       if (Object.hasOwn(roots, key)) {
         const index = originals[key] ? 10 : 0;
+        assert.equal(ledger.originalStarts[key], index);
         assert.deepEqual(ledger.quests[key], {...accepted, stage:index, stages:[index]});
         for (const [alias, original] of (originals[key] || []).entries()) {
           assert.equal(ledger.vm.aliases[key + "/alias:" + alias], server.getDescFromId(original));
@@ -72,7 +74,10 @@ async function exercise(mode, dir) {
         const root = ledger.vm?.scripts?.[key + "/" + roots[key]];
         assert.equal(root?.schemaVersion, 1, "original QF attachment missing");
         assert.equal(typeof root.values, "object");
-      } else assert.deepEqual(ledger.quests[key], accepted);
+      } else {
+        assert.equal(ledger.originalStarts[key], null);
+        assert.deepEqual(ledger.quests[key], accepted);
+      }
     }
     if (keys.some(key => Object.hasOwn(roots, key))) assert.ok(ledger.revision > 1);
     else assert.equal(ledger.revision, keys.length ? 1 : 0);

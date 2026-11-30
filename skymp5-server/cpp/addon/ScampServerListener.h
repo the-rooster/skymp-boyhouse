@@ -15,6 +15,8 @@ public:
   void OnCustomPacket(Networking::UserId userId,
                       const simdjson::dom::element& content) override;
 
+  void OnPlayerDialogueActivate(Networking::UserId user, uint32_t actor,
+                                uint32_t speaker) override;
   bool OnMpApiEvent(const GameModeEvent& event) override;
 
 private:

@@ -54,3 +54,33 @@ Napi::Value ObjectReferenceApi::SetSceneActorYaw(const Napi::CallbackInfo& info)
   actor->SetRotationZ(static_cast<float>(degrees * degreesToRadians));
   return Napi::Boolean::New(info.Env(), true);
 }
+
+Napi::Value ObjectReferenceApi::GetPlayerDialogueResponse(
+  const Napi::CallbackInfo& info)
+{
+  const auto speakerId = NapiHelper::ExtractUInt32(info[0], "speaker");
+  const auto handle = NapiHelper::ExtractUInt32(info[1], "speakerHandle");
+  const auto topicId = NapiHelper::ExtractUInt32(info[2], "topic");
+  const auto infoId = NapiHelper::ExtractUInt32(info[3], "info");
+  auto* speaker = RE::TESForm::LookupByID<RE::Actor>(speakerId);
+  auto* topic = RE::TESForm::LookupByID<RE::TESTopic>(topicId);
+  auto* line = RE::TESForm::LookupByID<RE::TESTopicInfo>(infoId);
+  if (!speaker || speaker->IsDeleted() || !handle ||
+      speaker->GetHandle().native_handle() != handle || !topic || !line ||
+      line->parentTopic != topic || !topic->ownerQuest || line->dataInfo)
+    throw std::runtime_error("Invalid local player dialogue response");
+  // Read the localized response list. Do not Say or Activate the actor:
+  // either can enter local dialogue processing and run its INFO fragment.
+  const auto dialogue = line->GetDialogueData(speaker);
+  auto result = Napi::Array::New(info.Env());
+  uint32_t i = 0;
+  for (const auto* reply : dialogue.responses) {
+    if (!reply || !reply->text.c_str() || !*reply->text.c_str() ||
+        reply->text.size() > 8192 || i >= 64)
+      throw std::runtime_error("Invalid localized player response");
+    result.Set(i++, Napi::String::New(info.Env(), reply->text.c_str()));
+  }
+  if (!i)
+    throw std::runtime_error("Missing localized player response");
+  return result;
+}

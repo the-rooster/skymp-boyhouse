@@ -69,6 +69,8 @@ public:
   Napi::Value SetCampaignSceneFacingCapability(const Napi::CallbackInfo& info);
   Napi::Value CaptureCampaignActorDialogue(const Napi::CallbackInfo& info);
   Napi::Value StartCampaignActorDialogue(const Napi::CallbackInfo& info);
+  Napi::Value PlayerDialogueChoices(const Napi::CallbackInfo& info);
+  Napi::Value CapturePlayerDialogue(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignStoryHandoff(const Napi::CallbackInfo& info);
   Napi::Value AcknowledgeCampaignStoryHandoff(const Napi::CallbackInfo& info);
   bool StorySaveReady(uint32_t owner);

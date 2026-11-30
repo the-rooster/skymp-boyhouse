@@ -12,5 +12,8 @@ public:
   virtual void OnDisconnect(Networking::UserId userId) = 0;
   virtual void OnCustomPacket(Networking::UserId userId,
                               const simdjson::dom::element& content) = 0;
+  virtual void OnPlayerDialogueActivate(Networking::UserId, uint32_t, uint32_t)
+  {
+  }
   virtual bool OnMpApiEvent(const GameModeEvent& event) = 0;
 };

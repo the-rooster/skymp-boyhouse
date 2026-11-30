@@ -315,6 +315,94 @@ private:
   std::map<std::string, VarValue> values;
 };
 
+// A registered birth alias may receive a normal load or activation even when
+// its general adapter is disabled. Run the original handler in a VM with only
+// Game.GetPlayer, scalar storage and detached objects. A handler that needs a
+// write or another native must use its normal explicitly enrolled adapter.
+class ReadOnlyAliasVariables : public Variables
+{
+public:
+  using Variables::Variables;
+  VarValue* GetVariableByName(const char* name, const PexScript& pex) override
+  {
+    auto* value = Variables::GetVariableByName(name, pex);
+    if (value && !initial.count(value)) {
+      if (value->promise || value->GetType() < VarValue::kType_String ||
+          value->GetType() > VarValue::kType_Bool)
+        throw std::runtime_error(
+          "Passive alias handler requires scalar storage");
+      initial.emplace(value, *value);
+    }
+    return value;
+  }
+  void CheckUnchanged() const
+  {
+    for (const auto& [value, before] : initial)
+      if (value->promise || value->GetType() != before.GetType() ||
+          !(*value == before))
+        throw std::runtime_error(
+          "Original alias handler requires a writable adapter");
+  }
+
+private:
+  std::map<const VarValue*, VarValue> initial;
+};
+
+void ObserveBornAlias(MpActor& actor, uint32_t quest,
+                      const espm::QuestAliasDefinition& def,
+                      const espm::QuestScriptData::Alias& binding,
+                      const char* event,
+                      const std::vector<PexScript::Lazy>& scripts,
+                      QuestVmState& source, VirtualMachine& runtime)
+{
+  auto& world = *actor.GetParent();
+  const auto rec = world.GetEspm().GetBrowser().LookupById(quest);
+  const auto owner = QuestJournal::Owner(actor).GetFormId();
+  const auto key = FormDesc::FromFormId(quest, world.espmFiles).ToString() +
+    "/alias:" + std::to_string(def.id) + "/";
+  if (rec.ToGlobalId(binding.object.formId) != quest)
+    throw std::runtime_error("Invalid original alias attachment");
+  VirtualMachine observer(scripts);
+  observer.SetStrictExecution(true);
+  observer.RestoreExecutionBudget(runtime.GetExecutedInstructions());
+  auto player = std::make_shared<CampaignFormObject>(
+    world.GetEspm().GetBrowser().LookupById(0x14), owner, 0x14);
+  observer.RegisterFunction("Game", "GetPlayer", FunctionType::GlobalFunction,
+                            [player](VarValue, std::vector<VarValue> args) {
+                              if (!args.empty())
+                                throw std::runtime_error(
+                                  "GetPlayer takes no arguments");
+                              return VarValue(player.get());
+                            });
+  const auto receiver =
+    std::make_shared<CampaignAliasObject>(owner, quest, def);
+  QuestVmState heap(Json::object(), {}, {});
+  std::vector<std::shared_ptr<ReadOnlyAliasVariables>> vars;
+  std::vector<VirtualMachine::ScriptInfo> attachments;
+  for (const auto& script : binding.scripts) {
+    if (script.status & 2)
+      continue;
+    const auto pex = observer.GetPexByName(script.name);
+    if (!pex.fn || !pex.fn())
+      throw std::runtime_error("Missing original alias handler");
+    auto holder = std::make_shared<ReadOnlyAliasVariables>(
+      script, rec, source.GetScript(key + Lower(script.name)),
+      Variables::Resolve{}, Variables::ResolveAlias{}, heap);
+    vars.push_back(holder);
+    attachments.push_back({ script.name, holder });
+  }
+  observer.AddObject(receiver, attachments);
+  auto stack =
+    std::shared_ptr<StackData>(new StackData{ StackIdHolder(observer) });
+  std::vector<VarValue> args;
+  if (std::string_view(event) == "OnActivate")
+    args.emplace_back(player.get());
+  observer.SendEventSynchronous(receiver, event, args, stack);
+  for (auto& holder : vars)
+    holder->CheckUnchanged();
+  runtime.RestoreExecutionBudget(observer.GetExecutedInstructions());
+}
+
 struct LogEntry
 {
   uint8_t flags = 0;
@@ -534,6 +622,24 @@ ReferenceEventContext ReadReferenceEvent(MpObjectReference& target,
   return ReadInteraction(nullptr, target, eventName, *source);
 }
 
+std::shared_ptr<PexScript> ReadCampaignPex(IScriptStorage& storage,
+                                           const std::string& scriptName)
+{
+  const auto bytes = storage.GetScriptPex(scriptName.c_str());
+  if (bytes.empty())
+    throw std::runtime_error("Missing PEX: " + scriptName);
+  const auto parsed =
+    Reader(std::vector<std::vector<uint8_t>>{ bytes }).GetSourceStructures();
+  if (parsed.size() != 1)
+    throw std::runtime_error("Invalid PEX: " + scriptName);
+  const auto& candidate = parsed.front();
+  if (candidate->objectTable.size() != 1 ||
+      Lower(candidate->objectTable.front().NameIndex) != Lower(scriptName))
+    throw std::runtime_error("PEX script binding mismatch: " + scriptName);
+  candidate->source = scriptName;
+  return candidate;
+}
+
 std::vector<PexScript::Lazy> LoadCampaignScripts(WorldState& world)
 {
   auto* storage = world.GetScriptStorage();
@@ -543,27 +649,12 @@ std::vector<PexScript::Lazy> LoadCampaignScripts(WorldState& world)
   for (const auto& name : storage->ListScripts(false)) {
     auto cached = std::make_shared<std::shared_ptr<PexScript>>();
     const std::string scriptName(name.begin(), name.end());
-    scripts.push_back(
-      { scriptName, [cached, storage, scriptName] {
-         if (!*cached) {
-           const auto bytes = storage->GetScriptPex(scriptName.c_str());
-           if (bytes.empty())
-             throw std::runtime_error("Missing PEX: " + scriptName);
-           const auto parsed =
-             Reader(std::vector<std::vector<uint8_t>>{ bytes })
-               .GetSourceStructures();
-           if (parsed.size() != 1)
-             throw std::runtime_error("Invalid PEX: " + scriptName);
-           const auto& candidate = parsed.front();
-           if (candidate->objectTable.size() != 1 ||
-               Lower(candidate->objectTable.front().NameIndex) != Lower(scriptName))
-             throw std::runtime_error("PEX script binding mismatch: " +
-                                      scriptName);
-           candidate->source = scriptName;
-           *cached = candidate;
-         }
-         return *cached;
-       } });
+    scripts.push_back({ scriptName, [cached, storage, scriptName] {
+                         if (!*cached) {
+                           *cached = ReadCampaignPex(*storage, scriptName);
+                         }
+                         return *cached;
+                       } });
   }
   return scripts;
 }
@@ -2127,6 +2218,402 @@ void QuestScriptRuntime::ValidateReferenceLoad(
     QuestJournal::ReadInventory(actor, *target);
 }
 
+namespace {
+struct PlayerDialogueRecord
+{
+  uint32_t topic = 0, quest = 0, branch = 0, rootTopic = 0;
+  std::vector<uint32_t> links;
+  std::optional<espm::DialogueEndFragment> end;
+};
+
+uint32_t PlayerDialogueParticipants(MpActor& actor, MpActor& speaker)
+{
+  auto& owner = QuestJournal::Owner(actor);
+  if (actor.GetWorldInstance().empty() || actor.GetProfileId() < 0 ||
+      speaker.GetProfileId() >= 0 || actor.IsDead() || actor.IsDisabled() ||
+      speaker.IsDead() || speaker.IsDisabled() || speaker.IsDeleted() ||
+      !actor.SharesWorldInstance(speaker) ||
+      !(actor.GetCellOrWorld() == speaker.GetCellOrWorld()) ||
+      !((actor.GetPos() - speaker.GetPos()).SqrLength() <= 256.f * 256.f))
+    throw std::runtime_error(
+      "Player and dialogue speaker must be together in their private cell");
+  auto& world = *actor.GetParent();
+  auto frame = world.GetEspm().GetBrowser().LookupById(
+    actor.GetCellOrWorld().ToFormId(world.espmFiles));
+  if (!frame.rec || frame.rec->IsDeleted() || frame.rec->GetType() != "CELL")
+    throw std::runtime_error("Player dialogue requires an interior cell");
+  const auto [bound, original] = CampaignReferenceBinding::Context(speaker);
+  if (bound != &owner || !original ||
+      &CampaignReferenceBinding::Resolve(actor, original) != &speaker)
+    throw std::runtime_error(
+      "Dialogue speaker has no matching private identity");
+  return original;
+}
+
+uint16_t RequireOwningQuestStageFragment(const FunctionInfo& body);
+
+uint16_t OriginalDialogueStage(WorldState& world,
+                               const espm::DialogueEndFragment& end)
+{
+  auto* storage = world.GetScriptStorage();
+  if (!storage)
+    throw std::runtime_error("Player dialogue requires original scripts");
+  const auto pex = ReadCampaignPex(*storage, end.script.name);
+  const auto& def = pex->objectTable.front();
+  if (Lower(def.parentClassName) != "topicinfo" || !def.autoStateName.empty())
+    throw std::runtime_error("Unsupported original dialogue script class");
+  const FunctionInfo* body = nullptr;
+  for (const auto& state : def.states) {
+    if (!state.name.empty())
+      continue;
+    for (const auto& fn : state.functions) {
+      if (Lower(fn.name) == Lower(end.function)) {
+        if (body)
+          throw std::runtime_error("Ambiguous original player INFO fragment");
+        body = &fn.function;
+      }
+    }
+  }
+  if (!body)
+    throw std::runtime_error("Missing original player INFO fragment");
+  return RequireOwningQuestStageFragment(*body);
+}
+
+PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
+                                        uint32_t id)
+{
+  auto& world = *actor.GetParent();
+  auto& browser = world.GetEspm().GetBrowser();
+  auto lookup = [&](uint32_t form, const char* expected) {
+    const auto rec = browser.LookupById(form);
+    if (!rec.rec || rec.rec->IsDeleted() || (rec.rec->GetFlags() & 0x1000) ||
+        rec.rec->GetType().ToString() != expected)
+      throw std::runtime_error("Invalid original player dialogue record");
+    return rec;
+  };
+  auto fields = [&](const espm::LookupResult& rec, auto visit) {
+    espm::RecordHeaderAccess::IterateFields(
+      rec.rec,
+      [&](const char* tag, uint32_t size, const char* data) {
+        visit(std::string_view(tag, 4), size, data);
+      },
+      world.GetEspmCache());
+  };
+  const auto word = [](const char* bytes, uint32_t size) {
+    if (size != 4)
+      throw std::runtime_error("Invalid player dialogue field size");
+    uint32_t value;
+    std::memcpy(&value, bytes, 4);
+    return value;
+  };
+  // Require the verified single INFO, ordinary custom player topic, top-level
+  // branch and exact source ownership. A condition on another response cannot
+  // silently change which original line the player was eligible to choose.
+  const auto info = lookup(id, "INFO");
+  PlayerDialogueRecord result;
+  result.quest = RecordOwningQuest(info, world);
+  for (const auto* group : browser.GetParentGroupsEnsured(info.rec)) {
+    uint32_t raw;
+    if (group->GetParentDIAL(raw))
+      result.topic = info.ToGlobalId(raw);
+  }
+  if (browser.SoleTopicInfo(result.topic) != id)
+    throw std::runtime_error("Dialogue topic requires single winning INFO");
+  const auto topic = lookup(result.topic, "DIAL");
+  auto words = [&](const espm::LookupResult& rec,
+                   const std::set<std::string_view>& numeric,
+                   const std::set<std::string_view>& harmless) {
+    std::map<std::string, uint32_t> values;
+    fields(rec, [&](auto tag, auto size, const char* data) {
+      if (numeric.count(tag)) {
+        if (!values.emplace(std::string(tag), word(data, size)).second)
+          throw std::runtime_error("Duplicate player dialogue field");
+      } else if (!harmless.count(tag))
+        throw std::runtime_error("Unsupported player dialogue field");
+    });
+    return values;
+  };
+  // Keys must outlive the transient decompressed record views.
+  const auto tv =
+    words(topic, { "QNAM", "BNAM", "TIFC", "DATA", "SNAM", "FULL" },
+          { "PNAM", "EDID" });
+  if (!tv.at("FULL") || tv.at("DATA") || tv.at("TIFC") != 1 ||
+      tv.at("SNAM") != 0x54535543 ||
+      topic.ToGlobalId(tv.at("QNAM")) != result.quest)
+    throw std::runtime_error("Unsupported original player topic");
+  result.branch = topic.ToGlobalId(tv.at("BNAM"));
+  const auto branch = lookup(result.branch, "DLBR");
+  const auto bv =
+    words(branch, { "QNAM", "TNAM", "DNAM", "SNAM" }, { "EDID" });
+  if (branch.ToGlobalId(bv.at("QNAM")) != result.quest || bv.at("TNAM") ||
+      bv.at("DNAM") != 1 || !bv.at("SNAM"))
+    throw std::runtime_error("Unsupported original dialogue branch");
+  result.rootTopic = branch.ToGlobalId(bv.at("SNAM"));
+
+  const auto quest = lookup(result.quest, "QUST");
+  bool prefix = true;
+  fields(quest, [&](auto tag, auto, auto) {
+    if (tag == "INDX" || tag == "QOBJ" || tag == "ANAM")
+      prefix = false;
+    if (prefix && tag != "EDID" && tag != "VMAD" && tag != "FULL" &&
+        tag != "DNAM" && tag != "FLTR" && tag != "NEXT")
+      throw std::runtime_error("Unsupported quest-wide dialogue conditions");
+  });
+  const auto saved = QuestJournal::Get(actor, result.quest);
+  if (saved.at("running") != true)
+    throw std::runtime_error("Player dialogue quest is not running");
+  if (!QuestJournal::OriginallyStarted(actor, result.quest))
+    QuestJournal::RequireAdapter(actor, result.quest);
+  QuestVmState vm(QuestJournal::ScriptState(actor), {}, {});
+  std::vector<CampaignCondition> predicates;
+  bool matchedSpeaker = false, matchedStage = false, flags = false;
+  size_t responses = 0, texts = 0;
+  fields(info, [&](auto tag, auto size, const char* data) {
+    if (tag == "CTDA") {
+      espm::CTDA c;
+      if (size != sizeof(c))
+        throw std::runtime_error("Malformed dialogue condition");
+      std::memcpy(&c, data, size);
+      const auto params = c.GetDefaultData();
+      if (c.operatorFlag ||
+          c.runOnType != espm::CTDA::RunOnTypeFlags::Subject || c.reference ||
+          params.secondParameter || !params.firstParameter)
+        throw std::runtime_error("Unsupported player response condition");
+      const auto target = info.ToGlobalId(params.firstParameter);
+      if (c.functionIndex == 72) {
+        lookup(target, "NPC_");
+        if (matchedSpeaker || c.comparisonValue != 1.f ||
+            speaker.GetBaseId() != target)
+          throw std::runtime_error("Player response has a different speaker");
+        matchedSpeaker = true;
+      } else {
+        if (c.functionIndex == 58 && target == result.quest)
+          matchedStage = true;
+        else if (c.functionIndex != 74)
+          throw std::runtime_error("Unsupported player response predicate");
+        predicates.push_back(CampaignCondition::Compile(
+          c, [&](uint32_t raw) { return info.ToGlobalId(raw); }));
+      }
+    } else if (tag == "VMAD") {
+      if (result.end)
+        throw std::runtime_error("Duplicate player INFO VMAD");
+      result.end = espm::DialogueEndFragment::Parse(
+        reinterpret_cast<const uint8_t*>(data), size);
+    } else if (tag == "TCLT") {
+      const auto raw = word(data, size);
+      if (!raw || result.links.size() >= 64)
+        throw std::runtime_error("Invalid player dialogue topic links");
+      result.links.push_back(info.ToGlobalId(raw));
+    } else if (tag == "ENAM") {
+      if (flags || word(data, size))
+        throw std::runtime_error("Unsupported player INFO flags or timer");
+      flags = true;
+    } else if (tag == "CNAM") {
+      if (size != 1 || *data)
+        throw std::runtime_error("Unsupported INFO favor level");
+    } else if (tag == "TRDT") {
+      if (size != 24 || responses != texts || ++responses > 64)
+        throw std::runtime_error("Malformed player response list");
+    } else if (tag == "NAM1") {
+      if (!word(data, size) || responses != ++texts)
+        throw std::runtime_error("Missing localized player response");
+    } else if (tag != "NAM2" && tag != "NAM3")
+      throw std::runtime_error("Unsupported player INFO field");
+  });
+  if (!responses || texts != responses || !flags || !matchedSpeaker ||
+      !matchedStage ||
+      !CampaignCondition::Evaluate(
+        predicates,
+        { actor,
+          result.quest,
+          [&](uint32_t global) {
+            const auto rec = lookup(global, "GLOB");
+            const auto value = vm.GetGlobal(
+              FormDesc::FromFormId(global, world.espmFiles).ToString());
+            return value ? *value : GlobalDefault(rec, world);
+          },
+          {},
+          {} }))
+    throw std::runtime_error("Original player dialogue is ineligible");
+  if (result.end &&
+      saved.at("stage").get<uint32_t>() >=
+        OriginalDialogueStage(world, *result.end))
+    throw std::runtime_error("Player INFO requires a forward quest stage");
+  return result;
+}
+
+PlayerDialogueRecord PlayerDialoguePath(MpActor& actor, MpActor& speaker,
+                                        const std::vector<uint32_t>& history)
+{
+  if (history.empty() || history.size() > 12)
+    throw std::runtime_error("Invalid player dialogue path");
+  std::optional<PlayerDialogueRecord> previous;
+  std::set<uint32_t> seen;
+  for (const auto id : history) {
+    auto current = ReadPlayerDialogue(actor, speaker, id);
+    if (!seen.insert(id).second ||
+        (previous ? previous->end || previous->branch != current.branch ||
+             std::find(previous->links.begin(), previous->links.end(),
+                       current.topic) == previous->links.end()
+                  : current.topic != current.rootTopic))
+      throw std::runtime_error(
+        "Player response is outside the authored choice path");
+    previous = std::move(current);
+  }
+  return *previous;
+}
+
+// Verify the authored function's data flow before giving the original quest
+// its transaction-scoped permission. The numeric stage comes only from PEX
+// and the ordinary SetStage VM native still runs the original quest fragment.
+uint16_t RequireOwningQuestStageFragment(const FunctionInfo& body)
+{
+  if (body.IsNative() || body.IsGlobal() || Lower(body.returnType) != "none" ||
+      body.params.size() != 1 ||
+      Lower(body.params.front().type) != "objectreference")
+    throw std::runtime_error("Unsupported dialogue end fragment signature");
+  const auto& code = body.code.instructions;
+  auto symbol = [](const VarValue& var) -> std::string {
+    if (var.GetType() != VarValue::kType_Identifier &&
+        var.GetType() != VarValue::kType_String)
+      return {};
+    return Lower(static_cast<const char*>(var));
+  };
+  auto local = [&](const VarValue& var, const char* type) {
+    const auto key = symbol(var);
+    return !key.empty() &&
+      std::any_of(body.locals.begin(), body.locals.end(),
+                  [&](const auto& def) {
+                    return Lower(def.name) == key && Lower(def.type) == type;
+                  });
+  };
+  auto integer = [](const VarValue& var, int exact) {
+    return var.GetType() == VarValue::kType_Integer &&
+      static_cast<int>(var) == exact;
+  };
+  size_t n = 0;
+  if (code.size() >= 2 && code[0].op == FunctionCode::kOp_Cast &&
+      code[0].args.size() == 2 && local(code[0].args[0], "actor") &&
+      symbol(code[0].args[1]) == Lower(body.params.front().name) &&
+      code[1].op == FunctionCode::kOp_Assign && code[1].args.size() == 2 &&
+      local(code[1].args[0], "actor") &&
+      symbol(code[1].args[1]) == symbol(code[0].args[0]))
+    n = 2;
+  if (code.size() != n + 2)
+    throw std::runtime_error("Unsupported operations in player INFO fragment");
+  const auto& get = code[n];
+  const auto& set = code[n + 1];
+  if (get.op != FunctionCode::kOp_CallMethod || get.args.size() != 4 ||
+      symbol(get.args[0]) != "getowningquest" ||
+      symbol(get.args[1]) != "self" || !local(get.args[2], "quest") ||
+      !integer(get.args[3], 0) || set.op != FunctionCode::kOp_CallMethod ||
+      set.args.size() != 5 || symbol(set.args[0]) != "setstage" ||
+      symbol(set.args[1]) != symbol(get.args[2]) ||
+      !local(set.args[2], "bool") || !integer(set.args[3], 1) ||
+      set.args[4].GetType() != VarValue::kType_Integer ||
+      static_cast<int>(set.args[4]) < 0 ||
+      static_cast<int>(set.args[4]) > 65535)
+    throw std::runtime_error(
+      "Player INFO requires original GetOwningQuest().SetStage(literal)");
+  return static_cast<uint16_t>(static_cast<int>(set.args[4]));
+}
+}
+
+Json QuestScriptRuntime::PlayerDialogueChoices(
+  MpActor& actor, MpActor& speaker, const std::vector<uint32_t>& completed)
+{
+  PlayerDialogueParticipants(actor, speaker);
+  auto& browser = actor.GetParent()->GetEspm().GetBrowser();
+  Json choices = Json::array();
+  QuestJournal::Atomic(actor, [&] {
+    std::optional<PlayerDialogueRecord> previous;
+    std::vector<uint32_t> candidates;
+    if (completed.empty()) {
+      candidates = browser.PlayerDialogueRoots(speaker.GetBaseId());
+    } else {
+      previous = PlayerDialoguePath(actor, speaker, completed);
+      if (previous->end || completed.size() >= 12)
+        return;
+      for (auto topic : previous->links) {
+        const auto info = browser.SoleTopicInfo(topic);
+        if (info &&
+            std::find(completed.begin(), completed.end(), info) ==
+              completed.end())
+          candidates.push_back(info);
+      }
+    }
+    for (auto id : candidates) {
+      std::optional<PlayerDialogueRecord> item;
+      try {
+        item = ReadPlayerDialogue(actor, speaker, id);
+      } catch (const std::exception&) {
+        continue; // Unsupported or ineligible choices never enter the offer.
+      }
+      if (previous ? item->branch != previous->branch
+                   : item->topic != item->rootTopic)
+        continue;
+      if (choices.size() >= 64)
+        throw std::runtime_error("Too many player dialogue choices");
+      choices.push_back({ { "info", id }, { "topic", item->topic } });
+    }
+  });
+  return choices;
+}
+
+QuestScriptRuntime::DialogueTurn QuestScriptRuntime::CapturePlayerDialogue(
+  MpActor& actor, MpActor& speaker, std::vector<uint32_t> history)
+{
+  if (history.empty() || history.size() > 12)
+    throw std::invalid_argument("Invalid player conversation depth");
+  auto snapshot = QuestJournal::CaptureReadContext(actor);
+  auto& world = *actor.GetParent();
+  const auto who = world.LookupFormByIdNoLoad(actor.GetFormId());
+  const auto npc = world.LookupFormByIdNoLoad(speaker.GetFormId());
+  const auto epoch = speaker.GetWorldInstanceEpoch();
+  const auto original = PlayerDialogueParticipants(actor, speaker);
+  auto validate = [who, npc, original, epoch, history] {
+    auto& actor = *who->AsActor();
+    auto& speaker = *npc->AsActor();
+    if (speaker.GetWorldInstanceEpoch() != epoch ||
+        PlayerDialogueParticipants(actor, speaker) != original)
+      throw std::runtime_error("Player dialogue binding changed");
+    QuestJournal::ReadReference(actor, speaker);
+    return PlayerDialoguePath(actor, speaker, history);
+  };
+  PlayerDialogueRecord turn;
+  QuestJournal::Atomic(actor, [&] { turn = validate(); });
+  const bool scripted = turn.end.has_value();
+  snapshot.Validate(actor);
+  return {
+    turn.topic,
+    [snapshot, who, validate, scripted, original, id = history.back(),
+     used = false]() mutable -> std::shared_ptr<const SaveReceipt> {
+      if (used)
+        throw std::runtime_error("Player dialogue end already consumed");
+      used = true;
+      auto& actor = *who->AsActor();
+      snapshot.Validate(actor);
+      if (!scripted) {
+        QuestJournal::Atomic(actor, [&] { validate(); });
+        return {};
+      }
+      return QuestJournal::AtomicDurable(actor, [&] {
+        const auto current = validate();
+        QuestJournal::AuthorizeDialogueFragment(actor, current.quest);
+        auto& world = *actor.GetParent();
+        const auto record =
+          world.GetEspm().GetBrowser().LookupById(current.quest);
+        const auto metadata =
+          espm::QuestScriptData::Read(record.rec, world.GetEspmCache());
+        const PlayerDialogueEnd end{ id, original, current.end.value() };
+        Execute(actor, current.quest, 0, metadata, LoadCampaignScripts(world),
+                0, nullptr, 0, nullptr, {}, false, {}, {}, {}, nullptr,
+                nullptr, Pickup::None, {}, &end);
+      });
+    }
+  };
+}
+
 bool QuestScriptRuntime::ExecuteStage(MpActor& actor, uint32_t questId,
                                       uint16_t stage)
 {
@@ -2255,7 +2742,8 @@ bool QuestScriptRuntime::Execute(
   const std::map<uint32_t, espm::QuestScriptData>& overrides,
   const std::string& contentManifest, const QuestJobClock& clock,
   std::optional<QuestJobTimerAnchor>* timerAnchor, StartupProbe* startup,
-  Pickup pickup, const std::function<bool()>& guestPickup)
+  Pickup pickup, const std::function<bool()>& guestPickup,
+  const PlayerDialogueEnd* dialogue)
 {
   if (!actor.GetParent())
     throw std::runtime_error("Unregistered campaign actor");
@@ -2477,6 +2965,25 @@ bool QuestScriptRuntime::Execute(
       if (id == 0x14 || rec.rec->GetType() != "QUST") {
         auto form = std::make_shared<CampaignFormObject>(rec, owner, id);
         objects[id] = form;
+        if (dialogue && id == dialogue->info) {
+          const auto& script = dialogue->binding.script;
+          const auto lazy = vm.GetPexByName(script.name);
+          const auto pex = lazy.fn ? lazy.fn() : nullptr;
+          if (!pex || pex->objectTable.size() != 1 ||
+              Lower(pex->objectTable.front().parentClassName) != "topicinfo" ||
+              Lower(pex->objectTable.front().NameIndex) != Lower(script.name))
+            throw std::runtime_error(
+              "Missing original TopicInfo fragment script");
+          const auto key =
+            FormDesc::FromFormId(questId, world.espmFiles).ToString() +
+            "/info:" + FormDesc::FromFormId(id, world.espmFiles).ToString() +
+            "/" + Lower(script.name);
+          auto holder =
+            std::make_shared<Variables>(script, rec, state.GetScript(key),
+                                        resolve, resolveAlias, state, true);
+          variables.emplace(key, holder);
+          vm.AddObject(form, { { script.name, holder } });
+        }
         if (id != 0x14 &&
             (rec.rec->GetType() == "REFR" || rec.rec->GetType() == "ACHR")) {
           std::vector<VirtualMachine::ScriptInfo> bindings;
@@ -3399,7 +3906,10 @@ bool QuestScriptRuntime::Execute(
       }
       return true;
     };
-    auto eventRecipients = [&](uint32_t targetId, bool includeAliases) {
+    using PassiveAlias = std::pair<uint32_t, espm::QuestScriptData::Alias>;
+    std::map<const IGameObject*, PassiveAlias> passiveAliases;
+    auto eventRecipients = [&](uint32_t targetId, bool includeAliases,
+                               const char* event = nullptr) {
       vm.CheckExecutionBudget();
       std::vector<std::shared_ptr<IGameObject>> recipients{ resolve(
         targetId) };
@@ -3444,6 +3954,24 @@ bool QuestScriptRuntime::Execute(
           } else if (saved && saved->is_null() && (definition->flags & 2)) {
             continue;
           }
+          // Only an already saved, matching birth alias can receive this
+          // read-only original event without its general quest adapter.
+          if (!job && event && saved && saved->is_string() &&
+              saved->get<std::string>() == questKey(targetId) &&
+              QuestJournal::OriginallyStarted(actor, id) &&
+              !QuestJournal::HasExplicitAdapter(actor, id) &&
+              ((std::string_view(event) == "OnActivate" &&
+                eventSource == 0x14) ||
+               std::string_view(event) == "OnCellLoad" ||
+               std::string_view(event) == "OnLoad")) {
+            if (recipients.size() >= QuestJobState::MaxRecipients)
+              throw std::runtime_error("Quest event recipient limit exceeded");
+            auto alias =
+              std::make_shared<CampaignAliasObject>(owner, id, *definition);
+            passiveAliases.emplace(alias.get(), PassiveAlias{ id, binding });
+            recipients.push_back(std::move(alias));
+            continue;
+          }
           // Check enrollment before loading a potential recipient's scripts.
           QuestJournal::RequireAdapter(actor, id);
           auto alias = std::dynamic_pointer_cast<CampaignAliasObject>(
@@ -3464,8 +3992,19 @@ bool QuestScriptRuntime::Execute(
     auto dispatchReferenceEvent = [&](uint32_t targetId, const char* name,
                                       const std::vector<VarValue>& args,
                                       bool includeAliases) {
-      for (const auto& recipient : eventRecipients(targetId, includeAliases))
-        vm.SendEventSynchronous(recipient, name, args, stack);
+      for (const auto& recipient :
+           eventRecipients(targetId, includeAliases, name)) {
+        const auto passive = passiveAliases.find(recipient.get());
+        if (passive == passiveAliases.end()) {
+          vm.SendEventSynchronous(recipient, name, args, stack);
+        } else {
+          const auto& [id, binding] = passive->second;
+          ObserveBornAlias(actor, id,
+                           *definitions(id).Find(binding.object.alias),
+                           binding, name, scripts, state, vm);
+          passiveAliases.erase(passive);
+        }
+      }
     };
     auto eventArguments = [&](const CampaignInventoryApi::Event& event) {
       return std::vector<VarValue>{
@@ -3819,6 +4358,29 @@ bool QuestScriptRuntime::Execute(
           }
         }
       }
+    } else if (dialogue) {
+      const auto roots = vm.GetEventAttachments(resolve(dialogue->info));
+      if (roots.size() != 1)
+        throw std::runtime_error("Ambiguous dialogue fragment receiver");
+      const auto& root = roots.front();
+      const auto body =
+        root->GetFunctionByName(dialogue->binding.function.c_str(), "");
+      if (!body.valid)
+        throw std::runtime_error("Missing player dialogue end fragment");
+      const auto expected = RequireOwningQuestStageFragment(body);
+      if (QuestJournal::Get(actor, questId).at("stage").get<uint32_t>() >=
+          expected)
+        throw std::runtime_error("Player INFO requires a forward quest stage");
+      std::vector<VarValue> args{ VarValue(resolve(dialogue->speaker).get()) };
+      const auto result = root->StartFunction(body, args, stack);
+      if (result.promise)
+        throw std::runtime_error(
+          "Latent dialogue fragment requires a durable continuation");
+      const auto visited = QuestJournal::Get(actor, questId).at("stages");
+      if (std::find(visited.begin(), visited.end(), expected) == visited.end())
+        throw std::runtime_error(
+          "Original INFO did not reach its authored stage");
+      changed = true;
     } else if (referenceEvent && !job) {
       if (guestPickup)
         guestQuest = RequireGuestPickupQuest(actor, loadedReference, state);
@@ -3949,7 +4511,7 @@ bool QuestScriptRuntime::Execute(
       // a rejected diagnostic. Unwind before the journal can publish anything.
       throw StartupExercised{};
     });
-  } else if (job)
+  } else if (job || dialogue)
     run();
   else
     QuestJournal::Atomic(actor, run);

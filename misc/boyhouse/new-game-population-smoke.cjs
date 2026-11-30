@@ -36,6 +36,11 @@ async function run(mode, dir) {
   server.createActor(actor, [0,0,0], 0, 0x3c, 1700 + actor - first, true);
   const born = server.get(actor, journal);
   const selected = Object.keys(born.quests);
+  assert.deepEqual(Object.keys(born.originalStarts ?? {}).sort(), [...selected].sort());
+  for (const key of selected) {
+    const stages = born.quests[key].stages;
+    assert.equal(born.originalStarts[key], stages.length ? stages[0] : null, "Original birth provenance " + key);
+  }
   assert.equal(born.story.schedule.owner, server.getDescFromId(actor));
   assert.equal(server.get(actor, "private.boyhouse.questAdapters") ?? null, null);
   if (mode === "restore") assert.deepEqual(selected, []);

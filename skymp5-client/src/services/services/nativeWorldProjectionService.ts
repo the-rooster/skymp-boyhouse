@@ -169,6 +169,44 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         return actor.is3DLoaded() ? actor : 'unloaded';
     }
 
+    private playerDialogueSpeaker(copy: number, epoch: string): Actor | undefined {
+        const actor = this.sceneActor(copy, epoch);
+        const player = this.sp.Game.getPlayer();
+        if (typeof actor === 'string' || !player || !actor.isActivationBlocked()) return;
+        const cell = this.sceneCell(player);
+        if (!cell?.startsWith('i') || this.sceneCell(actor) !== cell) return;
+        const local = actor.getFormID();
+        const owned = this.owned.state.references.get(local);
+        if (!owned || !this.owned.isCurrent(owned) || this.sp.getReferenceHandle(local) !== owned.handle) return;
+        return actor;
+    }
+
+    observesPlayerDialogue(copy: number, epoch: string): boolean {
+        return this.playerDialogueSpeaker(copy, epoch) !== undefined;
+    }
+
+    playerDialogueCopy(local: number, handle: number, epoch: string): number | undefined {
+        if (!local || !handle || this.sp.getReferenceHandle(local) !== handle) return;
+        const copy = this.view.getRemoteRefrId(local);
+        const speaker = this.playerDialogueSpeaker(copy, epoch);
+        const player = this.sp.Game.getPlayer();
+        if (speaker?.getFormID() === local && player && player.getDistance(speaker) <= 256) return copy;
+    }
+
+    playerDialogueText(copy: number, epoch: string, choice: {topic: number; info: number}, response: boolean):
+        { name: string; prompt: string; lines: string[] } | undefined {
+        const speaker = this.playerDialogueSpeaker(copy, epoch);
+        if (!speaker) return;
+        const topic = this.sp.Topic.from(this.sp.Game.getFormEx(choice.topic));
+        const prompt = topic?.getName();
+        if (!prompt) return;
+        const id = speaker.getFormID();
+        return {
+            name: speaker.getDisplayName(), prompt,
+            lines: response ? this.sp.getPlayerDialogueResponse(id, this.sp.getReferenceHandle(id), choice.topic, choice.info) : [],
+        };
+    }
+
     presentSceneDialogue(cue: SceneDialogueCue): 'submitted' | 'missing' | 'unloaded' | 'ineligible' {
         const actor = this.sceneActor(cue.speaker, cue.packetEpoch);
         if (typeof actor === 'string') return actor;

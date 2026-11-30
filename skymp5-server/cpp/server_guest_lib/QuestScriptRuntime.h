@@ -97,6 +97,18 @@ public:
     std::optional<double> explicitHours,
     std::optional<uint64_t> expectedRevision = {},
     const CampaignStoryObservation* observation = nullptr, bool canFace = false);
+  // The caller authenticates the socket, released party projection and ordered
+  // response history. Only the captured turn can complete its original INFO.
+  static nlohmann::json PlayerDialogueChoices(
+    MpActor& actor, MpActor& speaker, const std::vector<uint32_t>& completed);
+  struct DialogueTurn
+  {
+    uint32_t topic;
+    std::function<std::shared_ptr<const SaveReceipt>()> finish;
+  };
+  static DialogueTurn CapturePlayerDialogue(MpActor& actor, MpActor& speaker,
+                                            std::vector<uint32_t> history);
+
   static nlohmann::json StoryHandoff(MpActor& owner);
   static std::shared_ptr<const SaveReceipt> AcknowledgeStoryHandoff(
     MpActor& owner, uint64_t sequence);
@@ -159,6 +171,11 @@ private:
     Activate,
     DefaultOnly
   };
+  struct PlayerDialogueEnd
+  {
+    uint32_t info, speaker;
+    espm::DialogueEndFragment binding;
+  };
   static bool Execute(
     MpActor& actor, uint32_t questId, uint16_t stage,
     const espm::QuestScriptData& metadata,
@@ -171,5 +188,6 @@ private:
     const std::string& contentManifest = {}, const QuestJobClock& clock = {},
     std::optional<QuestJobTimerAnchor>* timerAnchor = nullptr,
     StartupProbe* startup = nullptr, Pickup pickup = Pickup::None,
-    const std::function<bool()>& guestPickup = {});
+    const std::function<bool()>& guestPickup = {},
+    const PlayerDialogueEnd* dialogue = nullptr);
 };

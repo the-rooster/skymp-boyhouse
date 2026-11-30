@@ -70,4 +70,13 @@ struct QuestScriptData
   static QuestScriptData ReadSimple(const RecordHeader* record,
                                     CompressedFieldsCache& cache);
 };
+
+// TES5 INFO VMAD uses a begin/end mask rather than QUST stage/log entries.
+// The supported binding has one property-free script and an end fragment.
+struct DialogueEndFragment
+{
+  QuestScript script;
+  std::string function;
+  static DialogueEndFragment Parse(const uint8_t* bytes, size_t size);
+};
 }

@@ -1,0 +1,103 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { routes } = require('./player-dialogue-smoke.cjs');
+
+module.exports = async ({ server, sleep, login, acknowledge, command, finishCreation }) => {
+  const route = routes.find((r) => r.key === process.env.BOYHOUSE_PLAYER_DIALOGUE);
+  const type = 'boyhouse.playerDialogue',
+    journal = 'private.boyhouse.questJournal';
+  const players = [];
+  for (const [i, label] of ['owner', 'visitor', 'other'].entries()) {
+    const p = await login(8100 + i, label);
+    await acknowledge(p);
+    await finishCreation(p);
+    players.push(p);
+  }
+  const [host, guest, other] = players;
+  for (const p of [host, other]) {
+    await command(p, { action: 'enter', area: 'fixture' });
+    await acknowledge(p);
+  }
+  await command(host, { action: 'invite', target: guest.actor });
+  await command(guest, { action: 'accept', leader: host.actor });
+  await command(guest, { action: 'enter', owner: host.actor, area: 'fixture' });
+  await acknowledge(guest);
+
+  const speaker = server
+    .get(host.actor, 'campaignReferences')
+    .references.find((x) => x.original === route.speaker).copy;
+  const phase = (p, message) => p.bot.send({ t: 34, epoch: p.replica.packetEpoch, message });
+  const send = (p, body) =>
+    phase(p, {
+      t: 1,
+      contentJsonDump: JSON.stringify({
+        customPacketType: type,
+        packetEpoch: p.replica.packetEpoch,
+        ...body,
+      }),
+    });
+  const drain = (p) =>
+    p.bot
+      .pollCustomPackets(p.replica.packetEpoch)
+      .map(JSON.parse)
+      .filter((x) => x.customPacketType === type);
+  const activate = (p) =>
+    phase(p, { t: 6, data: { caster: 0x14, target: speaker, isSecondActivation: false } });
+  send(guest, { action: 'begin', index: 1, info: route.infos[2], conversation: 'unissued' });
+  activate(other);
+  await sleep(100);
+  for (const p of players) assert.deepEqual(drain(p), []);
+  const inbox = new Map(players.map((player) => [player, []]));
+  async function expectPacket(player, action, index) {
+    const queued = inbox.get(player);
+    for (let poll = 0; poll < 200; ++poll) {
+      queued.push(...drain(player));
+      const found = queued.findIndex(
+        (packet) => packet.action === action && (index === undefined || packet.index === index),
+      );
+      if (found >= 0) return queued.splice(found, 1)[0];
+      await sleep(25);
+    }
+    assert.fail('Missing ' + action + ' for turn ' + index + '; received ' + JSON.stringify(queued));
+  }
+  activate(guest);
+  let offer = await expectPacket(guest, 'open', 1);
+  assert.equal(offer.speaker, speaker);
+  const conversation = offer.conversation;
+  for (const [i, info] of route.infos.entries()) {
+    const index = i + 1;
+    assert.equal(offer.conversation, conversation);
+    const choice = offer.choices.find((choice) => choice.info === info);
+    assert.ok(choice, 'Original response is missing from the issued choice list');
+    send(guest, { action: 'begin', conversation, index, info });
+    const reply = await expectPacket(guest, 'read', index);
+    assert.equal(reply.topic, choice.topic);
+    assert.equal(reply.info, info);
+    const seen = await expectPacket(host, 'observe', index);
+    assert.equal(seen.speaker, speaker);
+    assert.equal(seen.info, info);
+    assert.equal(seen.topic, choice.topic);
+    assert.deepEqual(drain(other), []);
+    send(guest, { action: 'end', conversation, index, info });
+    await expectPacket(host, 'observeEnd', index);
+    if (index < route.infos.length) offer = await expectPacket(guest, 'options', index + 1);
+    else await expectPacket(guest, 'close');
+  }
+  assert.equal(server.get(host.actor, journal).quests[route.key].stage, 20);
+  assert.equal(server.get(guest.actor, journal).quests[route.key].stage, 10);
+  assert.equal(server.get(other.actor, journal).quests[route.key].stage, 10);
+  assert.equal(server.get(host.actor, 'private.boyhouse.questAdapters') ?? null, null);
+  require('node:fs').writeSync(
+    1,
+    JSON.stringify({
+      quest: route.key,
+      activatedByVisitor: true,
+      selectedInfos: route.infos,
+      ownerStage: 20,
+      visitorStage: 10,
+      outsiderStage: 10,
+      observedTurns: 3,
+      engineEvents: 'headless reports',
+    }) + '\n',
+  );
+};

@@ -73,6 +73,7 @@ struct Transaction
   std::unique_ptr<AdmissionBuilder> builder;
   const Json* initialLedger = nullptr;
   uint32_t birthQuest = 0;
+  uint32_t dialogueQuest = 0;
 };
 thread_local Transaction* transaction = nullptr;
 
@@ -552,7 +553,7 @@ void Validate(const Json& ledger, bool validateHeap = true)
       if (field != "schemaVersion" && field != "revision" &&
           field != "quests" && field != "jobs" && field != "vm" &&
           field != "referenceInit" && field != "story" &&
-          field != "rewardContext")
+          field != "rewardContext" && field != "originalStarts")
         throw std::runtime_error("Unknown private campaign journal field");
     const auto jobs = QuestJobState::Read(ledger.at("jobs"));
     if (validateHeap) {
@@ -619,6 +620,19 @@ void Validate(const Json& ledger, bool validateHeap = true)
       const auto form = FormDesc::FromString(key);
       if (form.file.empty() || form.ToString() != key)
         throw std::runtime_error("Invalid initialized reference identity");
+    }
+  }
+  if (ledger.contains("originalStarts")) {
+    const auto& starts = ledger.at("originalStarts");
+    if (!starts.is_object() || starts.size() > ledger.at("quests").size())
+      throw std::runtime_error("Invalid original quest registrations");
+    for (const auto& [key, index] : starts.items()) {
+      const auto& visited = ledger.at("quests").at(key).at("stages");
+      if (index.is_null())
+        continue; // Authored stage-free birth can acquire stages later.
+      const auto stage = Integer(index, 65535, "original startup stage");
+      if (std::find(visited.begin(), visited.end(), stage) == visited.end())
+        throw std::runtime_error("Missing original startup stage");
     }
   }
   for (const auto& [key, quest] : ledger.at("quests").items()) {
@@ -890,6 +904,7 @@ void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed,
       auto quest = EmptyQuest();
       MarkStarted(quest);
       journal["quests"][key] = std::move(quest);
+      journal["originalStarts"][key] = nullptr;
     }
     if (!newGame->Started().empty())
       journal["revision"] = 1;
@@ -902,6 +917,11 @@ void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed,
                                                   newGame->Scripts());
           },
           false, {}, nullptr, &journal, &birth);
+        const auto key =
+          FormDesc::FromFormId(birth.quest, owner.GetParent()->espmFiles)
+            .ToString();
+        journal["originalStarts"][key] =
+          birth.index ? Json(*birth.index) : Json(nullptr);
       } catch (const std::exception& error) {
         if (auto logger = owner.GetParent()->logger)
           logger->warn("Skipped new-game stage for {:x}: {}", birth.quest,
@@ -1053,6 +1073,8 @@ bool QuestJournal::Apply(MpActor& actor, const nlohmann::json& command)
     quest["running"] = false;
     quest["active"] = false;
   } else if (op == "reset") {
+    if (ledger.contains("originalStarts"))
+      ledger["originalStarts"].erase(def.key);
     quest = EmptyQuest();
     if (ledger.contains("vm")) {
       QuestVmState::ResetQuest(ledger["vm"], def.key + "/");
@@ -2248,20 +2270,57 @@ void QuestJournal::MarkReferenceInitialized(MpActor& actor, uint32_t original)
   ledger["revision"] = revision + 1;
 }
 
+bool QuestJournal::OriginallyStarted(MpActor& actor, uint32_t questId)
+{
+  auto& owner = Owner(actor);
+  if (!transaction || transaction->owner != &owner)
+    throw std::logic_error(
+      "Original registration requires its campaign transaction");
+  const auto key =
+    FormDesc::FromFormId(questId, owner.GetParent()->espmFiles).ToString();
+  const auto& ledger = transaction->ledger;
+  return ledger.contains("originalStarts") &&
+    ledger.at("originalStarts").contains(key);
+}
+
+void QuestJournal::AuthorizeDialogueFragment(MpActor& actor, uint32_t questId)
+{
+  auto& owner = Owner(actor);
+  if (!transaction || transaction->owner != &owner || !transaction->durable ||
+      transaction->birthQuest || transaction->dialogueQuest)
+    throw std::logic_error(
+      "Dialogue fragment requires its own durable transaction");
+  const auto quest = Get(actor, questId);
+  if (quest.at("running") != true)
+    throw std::runtime_error("Dialogue quest has stopped");
+  if (!OriginallyStarted(actor, questId))
+    RequireAdapter(actor, questId);
+  transaction->dialogueQuest = questId;
+}
+
+bool QuestJournal::HasExplicitAdapter(MpActor& actor, uint32_t questId)
+{
+  auto& owner = Owner(actor);
+  const auto key = Lookup(owner, questId).key;
+  const auto enabled =
+    Json::parse(owner.GetDynamicFields().GetValueDump(kEnabled));
+  return enabled.is_array() &&
+    std::find(enabled.begin(), enabled.end(), key) != enabled.end();
+}
+
 void QuestJournal::RequireAdapter(MpActor& actor, uint32_t questId)
 {
   auto& owner = Owner(actor);
-  const auto def = Lookup(owner, questId);
+  if (transaction && transaction->owner == &owner &&
+      transaction->dialogueQuest && transaction->dialogueQuest == questId)
+    return;
   if (transaction && transaction->birthQuest) {
     if (transaction->owner == &actor && &owner == &actor &&
         transaction->birthQuest == questId)
       return;
     throw std::runtime_error("New-game startup cannot access another quest adapter");
   }
-  const auto enabled =
-    Json::parse(owner.GetDynamicFields().GetValueDump(kEnabled));
-  if (!enabled.is_array() ||
-      std::find(enabled.begin(), enabled.end(), def.key) == enabled.end())
+  if (!HasExplicitAdapter(actor, questId))
     throw std::runtime_error(
       "Quest execution adapter is not enabled for this campaign");
 }

@@ -66,6 +66,8 @@ public:
   static nlohmann::json Snapshot(MpActor& actor);
   static std::string SnapshotStamp(MpActor& actor);
   static nlohmann::json Get(MpActor& actor, uint32_t questId);
+  static bool HasExplicitAdapter(MpActor& actor, uint32_t questId);
+  static bool OriginallyStarted(MpActor& actor, uint32_t questId);
   static void RequireAdapter(MpActor& actor, uint32_t questId);
   static bool Apply(MpActor& actor, const nlohmann::json& command);
   // Record an intentional execution of an already-visited authored repeatable
@@ -161,6 +163,7 @@ public:
 
 private:
   friend class QuestScriptRuntime;
+  static void AuthorizeDialogueFragment(MpActor& actor, uint32_t quest);
   // Successful runtime return is the only publisher of a builder capture.
   // Generic execution leases do not use this admission-only handshake.
   static void CompleteAdmissionCapture(MpActor& actor,

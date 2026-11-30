@@ -1247,13 +1247,13 @@ void MpObjectReference::Activate(MpObjectReference& source, bool defaultOnly,
   ActivateImpl(source, defaultOnly, second, false);
 }
 
-void MpObjectReference::ActivateFromAssignedPlayer(MpActor& player,
+bool MpObjectReference::ActivateFromAssignedPlayer(MpActor& player,
                                                    bool second)
 {
-  ActivateImpl(player, false, second, true);
+  return ActivateImpl(player, false, second, true);
 }
 
-void MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
+bool MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
                                      bool defaultProcessingOnly,
                                      bool isSecondActivation,
                                      bool assignedPlayerPacket)
@@ -1351,6 +1351,7 @@ void MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
       auto arg = activationSource.ToVarValue();
       SendPapyrusEvent("SkympOnActivateClose", &arg, 1);
     }
+    return processed;
   } else {
     ActivateEvent activateEvent(GetFormId(), activationSource.GetFormId());
 
@@ -1367,8 +1368,9 @@ void MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
         SendPapyrusEvent("OnActivate", &arg, 1);
       }
     };
-    if (!activationBlockedByMpApi &&
-        (!activationBlocked || defaultProcessingOnly)) {
+    const bool processed = !activationBlockedByMpApi &&
+      (!activationBlocked || defaultProcessingOnly);
+    if (processed) {
       if (GetDynamicFields().GetValueDump(
             CampaignReferenceBinding::kProperty) != "null") {
         const auto base =
@@ -1380,7 +1382,7 @@ void MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
               "A private item needs a collecting actor");
           QuestScriptRuntime::CollectMiscItem(
             *collector, *this, defaultProcessingOnly, guestPickup);
-          return;
+          return true;
         }
       }
       try {
@@ -1390,7 +1392,7 @@ void MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
         // must be able to retire this packet and deliver subsequent actions.
         spdlog::debug("Campaign door {:#x} refused actor {:#x}: {}",
                       GetFormId(), activationSource.GetFormId(), error.what());
-        return;
+        return false;
       }
       if (!sourceFinished)
         finishSource();
@@ -1407,6 +1409,7 @@ void MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
       auto arg = activationSource.ToVarValue();
       SendPapyrusEvent("OnActivate", &arg, 1);
     }
+    return processed;
   }
 }
 

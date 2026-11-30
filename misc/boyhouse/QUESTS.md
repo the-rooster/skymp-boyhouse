@@ -1936,3 +1936,21 @@ An original SEQ registration can start a quest that has later stages without set
 The client tree includes a Skyrim save template. Run `python3 misc/boyhouse/quest_template_stages.py build/quest-new-game-private.json --output build/quest-new-game-template-comparison.json` to compare registered quest records with that existing character. The tool resolves the save's own plugin order and checks the individual stage status bits. All 414 registered quests were present in the original control, and all 161 successful isolated startup probes matched the saved visited stages. The 50 control probes blocked by the implicit-stage check each had saved runtime data and no saved stage changes. Riften and Shor's Stone both had stage 10 set, and DialogueTutorial and the shipwreck had stage zero set. This comparison provides offline evidence for startup behavior. The template is an existing character and cannot establish how a quest will end in multiplayer.
 
 The save reader follows the repository's SFReader and the QUST change record layout documented by [FallrimTools](https://github.com/mdfairch/FallrimTools/blob/main/src/main/java/resaver/ess/ChangeFormQust.java).
+
+### Party conversations with an original quest NPC
+
+Enable projection and register the new-game quests you want through `boyhouseInstances.newGameQuests`. The Sibbi Black-Briar conversation in Riften Jail (`53306:Skyrim.esm`) and Filnjar's conversation in his house (`e49e7:Skyrim.esm`) both start at stage 10. The campaign owner or a visitor in that owner's private interior can activate the replicated NPC, select the original questions and read the NPC's localized replies. Choosing Continue at the end of the third reply runs the original INFO end fragment on the server. Both original fragments call SetStage(20) on the owning quest. The owner receives the resulting journal change. Other party members in that cell can read the conversation as it happens.
+
+The server checks the linked topics, speaker, stage, globals, campaign membership and released copy before accepting a response. The game client needs the matching SkyMP plugin and SkyrimPlatform build. Its panel reads localized dialogue records from the player's installed game. This route currently presents text. Original voice playback and a rendered Skyrim walkthrough still require separate verification.
+
+The generic handler admits ordinary single-INFO player topics that use the supported conditions and an identifiable original end fragment. More complex branches, multiple candidate replies and other fragment effects still need implementation. Fresh original starts establish the quest's authority for this route. A legacy journal without that provenance needs an already enrolled quest adapter.
+
+The three-client checks use the ordinary area scanner within 16 game units of each speaker and all supported original new-game starts. With a 512-unit Riften Jail area, nearby props also run `defaultDisableHavokOnLoad`. Their `ObjectReference.Is3DLoaded` call currently stops entry before the new phase releases. Wider-room coverage requires handling those authored load scripts.
+
+Run these checks inside the project verification container with the five masters and `Skyrim - Misc.bsa` mounted at `/game-data` and the matching native addon under `build/dist/server`.
+
+```sh
+node misc/boyhouse/player-dialogue-smoke.cjs
+node misc/boyhouse/protocol-smoke.cjs --projection --player-dialogue
+node misc/boyhouse/protocol-smoke.cjs --projection --player-dialogue --shors
+```

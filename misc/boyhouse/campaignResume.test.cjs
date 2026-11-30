@@ -198,11 +198,13 @@ async function systemsFixture(resumeResult = { attempt: "attempt-1", actor, phas
   const dependencies = { "../settings": { Settings: { get: async () => settings } },
     "../campaign/sceneTimingIndex": require("../../skymp5-server/ts/campaign/sceneTimingIndex"),
     "../campaign/sceneDialogueClock": require("../../skymp5-server/ts/campaign/sceneDialogueClock"),
+    "../campaign/playerDialogue": require("../../skymp5-server/ts/campaign/playerDialogue"),
     "../campaign/sceneDialogue": require("../../skymp5-server/ts/campaign/sceneDialogue"),
     "../campaign/partyInstances": { PartyInstances }, "../campaign/projectionFeed": { ProjectionFeed } };
   const { CampaignInstances } = loadSystem("campaignInstances.ts", dependencies);
   const { Spawn } = loadSystem("spawn.ts", dependencies);
   const svr = {
+    on: gm.on.bind(gm),
     get: (_id, key) => ({ type: "MpActor", worldInstance: currentPhase, campaignReferences: manifest() })[key],
     set: (_id, key, value) => calls.push(["set", key, value]),
     getActorsByProfileId: () => [actor],

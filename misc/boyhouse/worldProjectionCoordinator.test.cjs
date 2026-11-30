@@ -68,6 +68,7 @@ function bindingFixture(enabled = true, initiallyConnected = false) {
   const dependencies = {
     '../../campaign/worldProjectionCoordinator': { WorldProjectionCoordinator },
     '../../campaign/questJournalReplica': { QuestJournalReplica },
+    '../../campaign/playerDialoguePanel': require('../../skymp5-client/src/campaign/playerDialoguePanel.ts'),
     '../../messages': { MsgType: { CustomPacket: 1 } }, '../../logging': { logError() {} },
     './clientListener': { ClientListener: class {} }, './networkingService': { NetworkingService },
   };
@@ -79,7 +80,7 @@ function bindingFixture(enabled = true, initiallyConnected = false) {
   function deliver() {
     while (packets.length) emitter.emit('customPacketMessage', { message: { contentJsonDump: JSON.stringify(packets.shift()) } });
   }
-  return { emitter, events, sent, calls, channel, projection, journal, storage, engine, feed, packets, elapse(ms) { now += ms; },
+  return { emitter, events, sent, calls, channel, projection, journal, storage, engine, sp, feed, packets, elapse(ms) { now += ms; },
     connect() { connected = true; feed.connect(0); emitter.emit('connectionAccepted', {}); },
     deliver, error(value) { engineError = value; },
     release() { deliver(); events.emit('tick'); events.emit('update'); deliver(); events.emit('update'); },
@@ -364,6 +365,8 @@ function engineFixture(options = {}) {
       isInDialogueWithPlayer: () => false, getDialogueTarget: () => null, actor: state.actor, kind: state.kind,
       isDead() { valid(); return !!state.dead; }, is3DLoaded() { valid(); return !!state.loaded; },
       getParentCell() { valid(); return { getFormID: () => state.cell ?? 81 }; },
+      getName() { valid(); return state.name; }, getDisplayName() { valid(); return state.name; },
+      getDistance(other) { valid(); return Math.abs((state.x || 0) - other.getPositionX()); },
       getWorldSpace() { valid(); return state.world ? { getFormID: () => state.world } : null; },
       getAngleZ() { valid(); return state.yaw ?? 0; },
       getPositionX() { valid(); return state.x || 0; }, getPositionY() { valid(); return state.y || 0; },
@@ -770,4 +773,158 @@ test('projection release negotiates body capability exactly and keeps headtracki
     } else assert.throws(()=>f.feed.sendScenePhase(0,release,packet,3),/compatible/);
     assert.throws(()=>f.feed.sendScenePhase(0,release,packet,4),/compatible/);
   }
+});
+
+test('private dialogue choices present original response text and never activate or Say on a local NPC', () => {
+  const f = bindingFixture();
+  f.events.emit('tick');
+  f.connect();
+  f.release();
+  const epoch = f.projection.coordinator.replica.packetEpoch,
+    local = 0xff003001,
+    speaker = 0xff001754;
+  let handle = 52,
+    focused = false,
+    visible = true;
+  const scripts = [];
+  f.sp.getReferenceHandle = (id) => (id === local ? handle : 0);
+  f.sp.browser = {
+    isVisible: () => visible,
+    isFocused: () => focused,
+    setFocused: (v) => {
+      focused = v;
+    },
+    setVisible: (v) => {
+      visible = v;
+    },
+    executeJavaScript: (source) => scripts.push(source),
+  };
+  f.engine.playerDialogueCopy = (id, h, e) =>
+    id === local && h === handle && e === epoch ? speaker : undefined;
+  f.engine.playerDialogueText = (_s, _e, x, read) => ({
+    name: 'Speaker',
+    prompt: 'Ask ' + x.topic,
+    lines: read ? ['First original line', 'Second original line'] : [],
+  });
+  const conversation = 'a'.repeat(32),
+    base = { customPacketType: 'boyhouse.playerDialogue', speaker, packetEpoch: epoch, conversation };
+  const offer = { ...base, action: 'open', index: 1, choices: [{ info: 11, topic: 91 }] };
+  const emit = (body) => {
+    f.emitter.emit('customPacketMessage', { message: { contentJsonDump: JSON.stringify(body) } });
+    f.elapse(251);
+    f.events.emit('update');
+  };
+  const activate = () =>
+    f.events.emit('activate', { caster: { getFormID: () => 0x14 }, target: { getFormID: () => local } });
+  const click = (action, info) => {
+    f.events.emit('browserMessage', { arguments: ['boyhousePrivateDialogue', conversation, 1, action, info] });
+    f.events.emit('update');
+  };
+  const reports = () =>
+    f.sent
+      .filter((x) => x.customPacketType === 'boyhouse.playerDialogue')
+      .map((x) => [x.action, x.info, x.index]);
+  emit(offer);
+  assert.equal(focused, false);
+  activate();
+  emit({ ...offer, packetEpoch: 'old' });
+  emit(offer);
+  assert.equal(focused, true);
+  assert.match(scripts.at(-1), /Ask 91/);
+  assert.doesNotMatch(scripts.at(-1), /First original line/);
+  click('choose', 88);
+  click('finish', 11);
+  assert.deepEqual(reports(), []);
+  click('choose', 11);
+  click('choose', 11);
+  assert.deepEqual(reports(), [['begin', 11, 1]]);
+  emit({ ...base, action: 'read', index: 1, info: 11, topic: 91 });
+  assert.match(scripts.at(-1), /First original line/);
+  assert.match(scripts.at(-1), /Second original line/);
+  click('finish', 11);
+  click('finish', 11);
+  assert.deepEqual(reports(), [
+    ['begin', 11, 1],
+    ['end', 11, 1],
+  ]);
+  emit({ ...base, action: 'close' });
+  assert.equal(focused, false);
+  assert.equal(visible, true);
+  activate();
+  emit(offer);
+  ++handle;
+  f.elapse(251);
+  f.events.emit('update');
+  assert.equal(focused, false);
+  assert.deepEqual(reports().at(-1), ['cancel', undefined, 1]);
+  activate();
+  f.elapse(10001);
+  emit(offer);
+  assert.equal(focused, false);
+
+  let observerInCell = true;
+  f.engine.observesPlayerDialogue = () => observerInCell;
+  const observed = { ...base, action:'observe', index:2, topic:91, info:11 };
+  emit(observed);
+  assert.match(scripts.at(-1), /Second original line/);
+  assert.equal(focused, false);
+  const displayed = scripts.length;
+  emit({...observed, action:'observeEnd', index:1});
+  assert.equal(scripts.length, displayed);
+  emit({...observed, action:'observeEnd'});
+  assert.equal(scripts.length, displayed + 1);
+  assert.match(scripts.at(-1), /\(null\)/);
+  emit(observed);
+  observerInCell = false;
+  f.elapse(251);
+  f.events.emit('update');
+  assert.match(scripts.at(-1), /\(null\)/);
+});
+
+test('original player dialogue reads only the released blocked actor and revalidates its owned handle, cell and reach', async () => {
+  const f = engineFixture(),
+    epoch = 'a'.repeat(32),
+    local = 0xff009001;
+  const copy = f.projection.references[0].copy,
+    id = f.projection.references[0].original;
+  const choice = { topic: 0x53251, info: 0x5326b };
+  f.forms.set(choice.topic, { kind: 'DIAL', name: 'Original choice' });
+  f.view.getProjectedLocalRefrId = (original) => (original === id ? local : 0);
+  f.view.getRemoteRefrId = (actor) => (actor === local ? copy : 0);
+  f.begin();
+  f.playerReady();
+  f.viewsReady();
+  await f.drain();
+  f.engine.release();
+  const speaker = { actor: true, loaded: true, handle: 31, blocked: true, name: 'Speaker', x: 256 };
+  f.forms.set(local, speaker);
+  const read = () => f.engine.playerDialogueText(copy, epoch, choice, true);
+  const reachable = () => f.engine.playerDialogueCopy(local, 31, epoch);
+  let calls = 0;
+  f.sp.getPlayerDialogueResponse = (...args) => {
+    assert.deepEqual(args, [local, 31, choice.topic, choice.info]);
+    ++calls;
+    return ['Original line'];
+  };
+  assert.equal(read(), undefined);
+  f.owned.references.claim(local);
+  assert.equal(reachable(), copy);
+  assert.equal(f.engine.playerDialogueText(copy, epoch, choice, false).prompt, 'Original choice');
+  assert.equal(calls, 0);
+  assert.deepEqual(Array.from(read().lines), ['Original line']);
+  speaker.x = 257;
+  assert.equal(reachable(), undefined);
+  assert.equal(read().name, 'Speaker', 'Same-cell observer can read from outside interaction range');
+  speaker.blocked = false;
+  assert.equal(read(), undefined);
+  speaker.blocked = true;
+  speaker.cell = 0;
+  assert.equal(read(), undefined);
+  speaker.cell = 81;
+  speaker.world = 60;
+  assert.equal(read(), undefined);
+  delete speaker.world;
+  speaker.handle = 32;
+  assert.equal(read(), undefined);
+  assert.equal(calls, 2);
 });

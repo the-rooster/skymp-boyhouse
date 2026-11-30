@@ -17,6 +17,8 @@ export declare function writePlugin(pluginName: string, newSources: string, over
 export declare function getPlatformVersion(): string
 export declare function disableCtrlPrtScnHotkey(): void
 export declare function blockPapyrusEvents(block: boolean): void
+// Read localized original lines on update without executing the local INFO.
+export declare function getPlayerDialogueResponse(speaker: number, speakerHandle: number, topic: number, info: number): string[]
 // Current-world engine identity; zero for absent/deleted references. Call on update.
 export declare function setSceneActorYaw(refrFormId: number, handle: number, degrees: number): boolean
 export declare function getQuestObjectiveText(questFormId: number, objectiveIndex: number): string | undefined

@@ -1621,4 +1621,5 @@ export declare function interruptCast(actorCasterFormId: number, castingSource: 
 export declare function getAnimationVariablesFromActor(actorFormId: number): ActorAnimationVariables;
 export declare function applyAnimationVariablesToActor(actorFormId: number, animationVariables: ActorAnimationVariables): boolean;
 
+export declare function getPlayerDialogueResponse(speaker: number, speakerHandle: number, topic: number, info: number): string[];
 export declare function setCollision(refrFormId: number, collision: boolean): void;

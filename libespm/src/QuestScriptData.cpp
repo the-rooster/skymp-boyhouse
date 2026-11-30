@@ -224,4 +224,28 @@ QuestScriptData QuestScriptData::ReadSimple(const RecordHeader* record,
     cache);
   return result;
 }
+
+DialogueEndFragment DialogueEndFragment::Parse(const uint8_t* bytes,
+                                               size_t size)
+{
+  if (!bytes || !size || size > 64 * 1024 * 1024)
+    throw std::runtime_error("Invalid INFO VMAD buffer");
+  Cursor cursor(bytes, size);
+  const auto version = cursor.Read<uint16_t>();
+  const auto format = cursor.Read<uint16_t>();
+  cursor.Header(version, format);
+  auto scripts = cursor.Scripts(format);
+  if (scripts.size() != 1 || scripts.front().name.empty() ||
+      scripts.front().status || !scripts.front().properties.empty() ||
+      cursor.Read<uint8_t>() != 2 || cursor.Read<uint8_t>() != 2)
+    cursor.Fail("expected a single dialogue end fragment");
+  const auto file = cursor.String();
+  if (file != scripts.front().name || cursor.Read<uint8_t>() != 1 ||
+      cursor.String() != file)
+    cursor.Fail("dialogue fragment binding mismatch");
+  auto function = cursor.String();
+  if (function.empty() || cursor.Remaining())
+    cursor.Fail("invalid dialogue end function");
+  return { std::move(scripts.front()), std::move(function) };
+}
 }

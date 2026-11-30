@@ -1,0 +1,187 @@
+'use strict';
+
+// Original five-master branches with the real private copy, new-game startup,
+// INFO end script and quest stage fragment. Skyrim menu/audio are not simulated.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { spawnSync } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const masters = ['Skyrim.esm', 'Update.esm', 'Dawnguard.esm', 'HearthFires.esm', 'Dragonborn.esm'];
+const routes = [
+  {
+    key: '53306:Skyrim.esm',
+    speaker: 0x19dd3,
+    global: '3c50c:Skyrim.esm',
+    cell: 690979,
+    pos: [426, 657, 256],
+    infos: [0x5326b, 0x5326a, 0x3c4c9],
+  },
+  {
+    key: 'e49e7:Skyrim.esm',
+    speaker: 0x19e09,
+    global: 'e49f6:Skyrim.esm',
+    cell: 79958,
+    pos: [1190, -59, 240],
+    infos: [0xe49a9, 0xe49e2, 0xe49e6],
+  },
+];
+const journal = 'private.boyhouse.questJournal',
+  enabled = 'private.boyhouse.questAdapters';
+const owner = 0xff009601,
+  visitor = owner + 1,
+  outsider = owner + 2;
+
+async function run(mode, dir, index) {
+  const r = routes[index];
+  const { ScampServer } = require(path.resolve(__dirname, '../../build/dist/server/scam_native.node'));
+  const data = process.env.BOYHOUSE_GAME_DATA_IN_CONTAINER || '/game-data';
+  const svr = new ScampServer(
+    JSON.stringify({
+      port: 0,
+      maxPlayers: 4,
+      listenHost: '127.0.0.1',
+      offlineMode: true,
+      npcEnabled: false,
+      logLevel: 'error',
+      dataDir: path.join(dir, 'data'),
+      databaseDriver: 'sqlite',
+      databaseName: path.join(dir, 'world.sqlite3'),
+      loadOrder: masters.map((m) => path.join(data, m)),
+      archives: [path.join(data, 'Skyrim - Misc.bsa')],
+      boyhouseInstances: { experimental: true, newGameQuests: [r.key] },
+    }),
+  );
+  svr._setSelf(svr);
+  svr.attachSaveStorage();
+  const ledger = (id) => svr.get(id, journal);
+  if (mode === 'restore') {
+    for (const [i, id] of [owner, visitor, outsider].entries()) {
+      assert.deepEqual(svr.getActorsByProfileId(7000 + i), [id]);
+      assert.equal(ledger(id).quests[r.key].stage, i === 0 ? 20 : 10);
+      assert.equal(svr.get(id, enabled) ?? null, null);
+    }
+    return;
+  }
+  for (const [i, id] of [owner, visitor, outsider].entries()) {
+    svr.createActor(id, r.pos, 0, r.cell, 7000 + i, true);
+    assert.equal(ledger(id).quests[r.key].stage, 10);
+    assert.equal(ledger(id).originalStarts[r.key], 10);
+    const own = id === visitor ? owner : id;
+    svr.set(id, 'worldInstance', 'campaign:' + own + ':fixture');
+    if (id !== visitor)
+      svr.set(id, 'campaignReferences', { references: [r.speaker], encounterLevel: 1 });
+  }
+  const copyFor = (id) =>
+    svr.get(id, 'campaignReferences').references.find((x) => x.original === r.speaker).copy;
+  const speaker = copyFor(owner),
+    other = copyFor(outsider);
+  assert.notEqual(speaker, other);
+  assert.ok(svr.playerDialogueChoices(visitor, speaker, []).some((c) => c.info === r.infos[0]));
+  assert.ok(svr.playerDialogueChoices(owner, speaker, []).some((c) => c.info === r.infos[0]));
+  assert.throws(() => svr.capturePlayerDialogue(visitor, other, [r.infos[0]]));
+  assert.throws(() => svr.capturePlayerDialogue(visitor, speaker, [r.infos[2]]), /choice path/);
+  assert.throws(
+    () => svr.capturePlayerDialogue(visitor, speaker, [r.infos[0], r.infos[2]]),
+    /choice path/,
+  );
+  assert.throws(
+    () => svr.set(owner, 'questCommand', { op: 'setStage', quest: parseInt(r.key, 16), index: 20 }),
+    /adapter/,
+  );
+  const original = ledger(owner);
+  const legacy = structuredClone(original);
+  delete legacy.originalStarts;
+  svr.set(owner, journal, legacy);
+  assert.ok(!svr.playerDialogueChoices(visitor, speaker, []).some((choice) => choice.info === r.infos[0]));
+  assert.throws(() => svr.capturePlayerDialogue(visitor, speaker, [r.infos[0]]), /adapter/);
+  assert.deepEqual(ledger(owner), legacy);
+  svr.set(owner, journal, original);
+  // The terminal response adds an original GetGlobalValue == 0 condition.
+  // A saved value in the owner's personal VM must override the original default.
+  const changedGlobal = structuredClone(original);
+  changedGlobal.vm.globals = { ...changedGlobal.vm.globals, [r.global]: 1 };
+  svr.set(owner, journal, changedGlobal);
+  const beforeTerminal = r.infos.slice(0, -1);
+  assert.ok(
+    !svr
+      .playerDialogueChoices(visitor, speaker, beforeTerminal)
+      .some((choice) => choice.info === r.infos.at(-1)),
+  );
+  assert.throws(() => svr.capturePlayerDialogue(visitor, speaker, r.infos), /ineligible/);
+  svr.set(owner, journal, original);
+  for (let i = 0; i < r.infos.length - 1; i++) {
+    const turn = svr.capturePlayerDialogue(visitor, speaker, r.infos.slice(0, i + 1));
+    assert.equal(turn.finish(), false);
+    assert.throws(() => turn.finish(), /consumed/);
+    assert.deepEqual(ledger(owner), original);
+  }
+  const stale = svr.capturePlayerDialogue(visitor, speaker, r.infos);
+  svr.set(visitor, 'worldInstance', 'campaign:' + visitor + ':fixture');
+  assert.throws(() => stale.finish());
+  svr.set(visitor, 'worldInstance', 'campaign:' + owner + ':fixture');
+  const end = svr.capturePlayerDialogue(visitor, speaker, r.infos);
+  const competing = svr.capturePlayerDialogue(owner, speaker, r.infos);
+  assert.equal(end.finish(), true);
+  assert.equal(ledger(owner).quests[r.key].stage, 20);
+  assert.deepEqual(ledger(owner).quests[r.key].stages, [10, 20]);
+  assert.ok(ledger(owner).quests[r.key].objectives['10']?.displayed);
+  assert.equal(ledger(visitor).quests[r.key].stage, 10);
+  assert.equal(ledger(outsider).quests[r.key].stage, 10);
+  const deadline = Date.now() + 20000;
+  while (svr.getCampaignStoryHandoff(owner).status === 'saving') {
+    assert.ok(Date.now() < deadline);
+    svr.tick();
+    await delay(10);
+  }
+  assert.throws(() => competing.finish(), /changed/);
+  assert.throws(() => svr.capturePlayerDialogue(owner, speaker, r.infos), /ineligible/);
+  assert.equal(svr.get(owner, enabled) ?? null, null);
+  // Give the other fresh characters their normal first save as well.
+  for (let i = 0; i < 40; i++) {
+    svr.tick();
+    await delay(25);
+  }
+}
+module.exports = { routes };
+if (require.main === module && process.argv[2]) {
+  run(process.argv[2], process.argv[3], Number(process.argv[4])).then(
+    () => process.exit(0),
+    (e) => {
+      console.error(e);
+      process.exit(1);
+    },
+  );
+} else if (require.main === module) {
+  for (const [i, r] of routes.entries()) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'player-dialogue-'));
+    fs.mkdirSync(path.join(dir, 'data', 'scripts'), { recursive: true });
+    for (const mode of ['write', 'restore']) {
+      const child = spawnSync(process.execPath, [__filename, mode, dir, String(i)], {
+        encoding: 'utf8',
+        timeout: 90000,
+      });
+      assert.equal(
+        child.status,
+        0,
+        mode +
+          ' ' +
+          r.key +
+          ' ' +
+          dir +
+          ' ' +
+          (child.error ?? '') +
+          '\n' +
+          child.stdout +
+          '\n' +
+          child.stderr,
+      );
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  console.log(
+    JSON.stringify({ originalResponses: 6, endFragments: 2, stages: [20, 20], sqliteRestarts: 2 }),
+  );
+}

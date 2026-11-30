@@ -306,3 +306,37 @@ TEST_CASE("Reference layers map object arrays through their source plugin",
   REQUIRE(values[1].formId == 0x14);
   REQUIRE(values[2].formId == 0);
 }
+
+TEST_CASE("Original INFO end binding rejects partial or competing fragments",
+          "[PlayerDialogue][VMAD]")
+{
+  Bytes b;
+  b.Put<uint16_t>(5);
+  b.Put<uint16_t>(2);
+  b.Put<uint16_t>(1);
+  b.String("TIF__0003C4C9");
+  b.Put<uint8_t>(0);
+  b.Put<uint16_t>(0);
+  b.Put<uint8_t>(2);
+  const auto mask = b.bytes.size();
+  b.Put<uint8_t>(2);
+  b.String("TIF__0003C4C9");
+  b.Put<uint8_t>(1);
+  b.String("TIF__0003C4C9");
+  b.String("Fragment_0");
+  const auto binding =
+    espm::DialogueEndFragment::Parse(b.bytes.data(), b.bytes.size());
+  REQUIRE(binding.script.name == "TIF__0003C4C9");
+  REQUIRE(binding.function == "Fragment_0");
+  for (size_t i = 0; i < b.bytes.size(); ++i)
+    REQUIRE_THROWS(espm::DialogueEndFragment::Parse(b.bytes.data(), i));
+  for (uint8_t invalid : { 0, 1, 3, 4 }) {
+    b.bytes[mask] = invalid;
+    REQUIRE_THROWS(
+      espm::DialogueEndFragment::Parse(b.bytes.data(), b.bytes.size()));
+  }
+  b.bytes[mask] = 2;
+  b.bytes.push_back(0);
+  REQUIRE_THROWS(
+    espm::DialogueEndFragment::Parse(b.bytes.data(), b.bytes.size()));
+}

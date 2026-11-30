@@ -863,13 +863,26 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
       (msg.data.caster != 0x14 || !targetPtr->GetListeners().count(ac)))
     return; // A network request represents the subscribing player's own
             // action.
+  bool activated = false;
   if (msg.data.caster == 0x14) {
-    targetPtr->ActivateFromAssignedPlayer(*ac, msg.data.isSecondActivation);
+    activated =
+      targetPtr->ActivateFromAssignedPlayer(*ac, msg.data.isSecondActivation);
   } else {
     auto& source = partOne.worldState.GetFormAt<MpObjectReference>(
       static_cast<uint32_t>(msg.data.caster));
     targetPtr->Activate(source, kDefaultProcessingOnlyFalse,
                         msg.data.isSecondActivation);
+  }
+  if (activated && !msg.data.isSecondActivation && msg.data.caster == 0x14 &&
+      targetPtr->AsActor() && targetPtr->AsActor()->GetProfileId() < 0) {
+    for (const auto& listener : partOne.GetListeners()) {
+      if (partOne.serverState.ActorByUser(rawMsgData.userId) != ac ||
+          ac->GetWorldInstance().empty() ||
+          !ac->SharesWorldInstance(*targetPtr))
+        break;
+      listener->OnPlayerDialogueActivate(rawMsgData.userId, ac->GetFormId(),
+                                         targetPtr->GetFormId());
+    }
   }
   if (hosterId) {
     auto actor =
