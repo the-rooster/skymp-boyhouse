@@ -1,4 +1,5 @@
 #include "QuestNewGameStarts.h"
+#include "CampaignFactionApi.h"
 #include "FormDesc.h"
 #include "QuestScriptRuntime.h"
 #include "WorldState.h"
@@ -112,11 +113,13 @@ uint32_t InitialOriginal(WorldState& world, const espm::LookupResult& quest,
                          const espm::QuestAliasDefinition& alias)
 {
   if (alias.kind != espm::QuestAliasDefinition::Kind::Reference ||
-      alias.flags || alias.creation || !alias.conditions.empty() ||
+      (alias.flags != 0 && !(alias.flags == 2 && alias.Has("ALFC"))) ||
+      alias.creation || !alias.conditions.empty() ||
       !alias.unknownFields.empty())
     return 0;
   for (const auto& [tag, entries] : alias.fields) {
-    if (tag == "ALID" || tag == "FNAM" || tag == "ALUA" || tag == "ALFR")
+    if (tag == "ALFC" || tag == "ALID" || tag == "FNAM" || tag == "ALUA" ||
+        tag == "ALFR")
       continue;
     if ((tag == "VTCK" || tag == "KSIZ" || tag == "COCT") &&
         alias.Unsigned(tag) == 0)
@@ -172,7 +175,11 @@ uint32_t InitialOriginal(WorldState& world, const espm::LookupResult& quest,
         parent = true;
     },
     cache);
-  return parent ? 0 : original;
+  if (parent ||
+      !CampaignFactionApi::RedundantAliasFactions(world, quest, alias,
+                                                  original))
+    return 0;
+  return original;
 }
 
 std::string Unsupported(WorldState& world, uint32_t id,
@@ -272,7 +279,8 @@ std::string Unsupported(WorldState& world, uint32_t id,
     "VMAD", "INDX", "QSDT", "CNAM", "QOBJ", "FNAM", "NNAM"
   };
   static const std::set<std::string_view> aliasFields = {
-    "ALST", "ALID", "ALUA", "ALFR", "ALED", "VTCK", "KSIZ", "COCT", "QSTA"
+    "ALST", "ALFC", "ALID", "ALUA", "ALFR",
+    "ALED", "VTCK", "KSIZ", "COCT", "QSTA"
   };
   bool atStart = false, sawLog = false;
   std::string reason;

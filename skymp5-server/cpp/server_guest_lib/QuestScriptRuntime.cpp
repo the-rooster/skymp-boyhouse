@@ -895,7 +895,8 @@ std::optional<uint32_t> DialogueUniqueBase(
 
 std::optional<DialogueMember> CheckStartupAlias(
   const espm::QuestAliasDefinition& alias, const espm::LookupResult& quest,
-  bool actorDialogue, bool registeredStart = false)
+  bool actorDialogue, bool registeredStart = false,
+  bool verifyBaseFactions = false)
 {
   using Kind = espm::QuestAliasDefinition::Kind;
   const bool fixed = registeredStart && (alias.Has("ALUA") || alias.Has("ALFR"));
@@ -959,6 +960,8 @@ std::optional<DialogueMember> CheckStartupAlias(
   for (const auto& [tag, values] : alias.fields) {
     if (tag == "ALID" || tag == "FNAM" || tag == "ALUA" || tag == "ALFR" ||
         tag == "ALFL" || (member && (tag == "ALFE" || tag == "ALFD")))
+      continue;
+    if (fixed && tag == "ALFC" && verifyBaseFactions)
       continue;
     if (member && tag == "CTDA")
       continue;
@@ -2039,7 +2042,8 @@ Json QuestScriptRuntime::ProbeStartup(
     // entire VM, then validate subsequent fills in their actual probe order.
     if (!probe.aliases.aliases.empty())
       CheckStartupAlias(probe.aliases.aliases.front(), record,
-                        dialogue != nullptr, registration != nullptr);
+                        dialogue != nullptr, registration != nullptr,
+                        registration != nullptr);
     Execute(actor, questId, 0, metadata, scripts, 0, nullptr, 0, nullptr, {},
             false, {}, {}, {}, nullptr, &probe);
     throw std::logic_error(
@@ -3341,6 +3345,12 @@ bool QuestScriptRuntime::Execute(
           throw std::runtime_error(
             "Quest birth alias lacks an original placement");
         const auto target = selected->second;
+        if (!CampaignFactionApi::RedundantAliasFactions(world, record, def,
+                                                        target))
+          throw StartupBlocked{
+            "alias.effect.ALFC",
+            "Alias factions are not already supplied by the original actor"
+          };
         const auto originalKey = questKey(target);
         if (const auto saved = state.GetAliasBinding(stateKey);
             saved && *saved != originalKey)
@@ -3372,6 +3382,20 @@ bool QuestScriptRuntime::Execute(
           const auto& physical = QuestJournal::ReadReference(actor, copy);
           if (physical.isDeleted)
             throw StartupBlocked{ "alias.fill.reference-state", label + " has a deleted private copy" };
+          if (def.Has("ALFC")) {
+            const auto factions = CampaignFactionApi::RedundantAliasFactions(
+              world, record, def, target);
+            if (!factions ||
+                std::any_of(factions->begin(), factions->end(),
+                            [&](uint32_t faction) {
+                              return CampaignFactionApi::GetRank(actor, copy,
+                                                                 faction) != 0;
+                            }))
+              throw StartupBlocked{ "alias.effect.ALFC",
+                                    label +
+                                      " has faction effects beyond its "
+                                      "existing rank-zero memberships" };
+          }
           if (filling && ((physical.isDisabled && !(def.flags & 0x80)) ||
                           (copy.AsActor() && physical.isDead && !(def.flags & 0x10)))) {
             if (def.flags & 2)
@@ -4147,7 +4171,10 @@ bool QuestScriptRuntime::Execute(
       for (const auto& def : startup->aliases.aliases) {
         const auto member =
           CheckStartupAlias(def, record, startup->dialogue != nullptr,
-                            startup->sequenceRegistration != nullptr || startup->birth != nullptr);
+                            startup->sequenceRegistration != nullptr ||
+                              startup->birth != nullptr,
+                            startup->sequenceRegistration != nullptr ||
+                              startup->birth != nullptr);
         const auto unique =
           DialogueUniqueBase(def, record, startup->dialogue != nullptr);
         if (member || unique) {

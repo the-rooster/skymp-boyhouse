@@ -30,6 +30,7 @@ const routes = [
     infos: [0xe49a9, 0xe49e2, 0xe49e6],
     unlocked: [0x6a701],
     otherSpeaker: [0x6a702],
+    manager: "2e11b:Skyrim.esm",
   },
 ];
 const journal = 'private.boyhouse.questJournal',
@@ -55,17 +56,27 @@ async function run(mode, dir, index) {
       databaseName: path.join(dir, 'world.sqlite3'),
       loadOrder: masters.map((m) => path.join(data, m)),
       archives: [path.join(data, 'Skyrim - Misc.bsa')],
-      boyhouseInstances: { experimental: true, newGameQuests: [r.key] },
+      boyhouseInstances: { experimental: true, newGameQuests: r.manager ? [r.key, r.manager] : [r.key] },
     }),
   );
   svr._setSelf(svr);
   svr.attachSaveStorage();
   const ledger = (id) => svr.get(id, journal);
+  function checkMineManager(id) {
+    if (!r.manager) return;
+    const saved = ledger(id);
+    assert.ok(Object.hasOwn(saved.originalStarts, r.manager));
+    assert.equal(saved.originalStarts[r.manager], null);
+    assert.equal(saved.quests[r.manager].running, true);
+    assert.deepEqual(saved.quests[r.manager].stages, []);
+    assert.equal(saved.vm.aliases[r.manager + "/alias:2"], "19e09:Skyrim.esm");
+  }
   if (mode === 'restore') {
     for (const [i, id] of [owner, visitor, outsider].entries()) {
       assert.deepEqual(svr.getActorsByProfileId(7000 + i), [id]);
       assert.equal(ledger(id).quests[r.key].stage, i === 0 ? 20 : 10);
       assert.equal(svr.get(id, enabled) ?? null, null);
+      checkMineManager(id);
     }
     return;
   }
@@ -73,6 +84,7 @@ async function run(mode, dir, index) {
     svr.createActor(id, r.pos, 0, r.cell, 7000 + i, true);
     assert.equal(ledger(id).quests[r.key].stage, 10);
     assert.equal(ledger(id).originalStarts[r.key], 10);
+    checkMineManager(id);
     const own = id === visitor ? owner : id;
     svr.set(id, 'worldInstance', 'campaign:' + own + ':fixture');
     if (id !== visitor)
@@ -83,6 +95,15 @@ async function run(mode, dir, index) {
   const speaker = copyFor(owner),
     other = copyFor(outsider);
   assert.notEqual(speaker, other);
+  if (r.manager) {
+    const filnjar = { type: 'form', desc: svr.getDescFromId(speaker) };
+    const readRankZero = () => svr.callPapyrusFunction('method', 'Actor', 'GetFactions', filnjar, [0, 0]).map((faction) => faction.desc);
+    for (const desc of ['51596:Skyrim.esm', '5091d:Skyrim.esm']) {
+      assert.ok(readRankZero().includes(desc));
+      assert.throws(() => svr.callPapyrusFunction('method', 'Actor', 'RemoveFromFaction', filnjar, [{ type: 'espm', desc }]), /alias faction/);
+      assert.ok(readRankZero().includes(desc));
+    }
+  }
   const roots = () => svr.playerDialogueChoices(visitor, speaker, []).map((choice) => choice.info);
   for (const info of r.unlocked) assert.ok(!roots().includes(info));
   assert.ok(svr.playerDialogueChoices(visitor, speaker, []).some((c) => c.info === r.infos[0]));

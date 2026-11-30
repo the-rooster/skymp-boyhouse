@@ -150,6 +150,10 @@ public:
   // into live actors. Explicit saved empty snapshots remain empty.
   static const std::vector<Faction>& ReadFactions(MpActor& actor,
                                                   MpObjectReference& target);
+  // Preserve original fixed-alias memberships which were redundant at birth.
+  // An explicit rank conflicting with an active alias needs separate layers.
+  static void RequireAliasFactionRanks(MpObjectReference& target,
+                                       const std::vector<Faction>& proposed);
   static void EditFactions(
     MpActor& actor, MpObjectReference& target,
     const std::function<void(std::vector<Faction>&)>& edit);

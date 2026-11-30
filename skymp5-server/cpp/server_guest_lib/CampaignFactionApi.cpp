@@ -4,9 +4,12 @@
 #include "MpActor.h"
 #include "QuestJournal.h"
 #include "WorldState.h"
+#include "libespm/ACHR.h"
+#include "libespm/QuestAliasData.h"
 #include "libespm/RecordHeaderAccess.h"
 #include <algorithm>
 #include <cstring>
+#include <set>
 
 namespace {
 std::vector<Faction> BaseFactions(WorldState& world, uint32_t baseId,
@@ -108,6 +111,67 @@ void SetRank(MpActor& actor, MpObjectReference& target, uint32_t factionId,
       found->rank = static_cast<int8_t>(rank);
   });
 }
+}
+
+std::optional<std::vector<uint32_t>>
+CampaignFactionApi::RedundantAliasFactions(
+  WorldState& world, const espm::LookupResult& quest,
+  const espm::QuestAliasDefinition& alias, uint32_t original)
+{
+  const auto fields = alias.fields.find("ALFC");
+  if (fields == alias.fields.end())
+    return std::vector<uint32_t>{};
+  if (alias.kind != espm::QuestAliasDefinition::Kind::Reference ||
+      fields->second.empty() || fields->second.size() > Faction::kMaxEntries)
+    return std::nullopt;
+  const auto& browser = world.GetEspm().GetBrowser();
+  const auto placed = browser.LookupById(original);
+  if (!placed.rec || placed.rec->IsDeleted() ||
+      placed.rec->GetType() != "ACHR")
+    return std::nullopt;
+  const auto baseId =
+    placed.ToGlobalId(reinterpret_cast<const espm::ACHR*>(placed.rec)
+                        ->GetData(world.GetEspmCache())
+                        .baseId);
+  const auto base = browser.LookupById(baseId);
+  if (!base.rec || base.rec->IsDeleted() || base.rec->GetType() != "NPC_")
+    return std::nullopt;
+  const auto npc = reinterpret_cast<const espm::NPC_*>(base.rec)->GetData(
+    world.GetEspmCache());
+  if (!npc.isUnique || npc.baseTemplate)
+    return std::nullopt;
+  const auto forced = alias.Unsigned("ALFR");
+  const auto unique = alias.Unsigned("ALUA");
+  if (forced.has_value() == unique.has_value() ||
+      (forced && quest.ToGlobalId(*forced) != original) ||
+      (unique &&
+       (quest.ToGlobalId(*unique) != baseId ||
+        world.GetEspm().GetPlacedActorsByBase(baseId) !=
+          std::vector<uint32_t>{ original })))
+    return std::nullopt;
+  std::set<uint32_t> seen;
+  for (const auto& bytes : fields->second) {
+    if (bytes.size() != sizeof(uint32_t))
+      return std::nullopt;
+    uint32_t local;
+    std::memcpy(&local, bytes.data(), sizeof(local));
+    const auto id = quest.ToGlobalId(local);
+    const auto faction = browser.LookupById(id);
+    if (!local || !faction.rec || faction.rec->IsDeleted() ||
+        faction.rec->GetType() != "FACT" || !seen.insert(id).second)
+      return std::nullopt;
+    bool matched = false;
+    for (const auto& membership : npc.factions) {
+      if (base.ToGlobalId(membership.formId) != id)
+        continue;
+      if (matched || membership.rank != 0)
+        return std::nullopt;
+      matched = true;
+    }
+    if (!matched)
+      return std::nullopt;
+  }
+  return std::vector<uint32_t>(seen.begin(), seen.end());
 }
 
 void CampaignFactionApi::ValidateFaction(MpActor& actor, uint32_t factionId)
