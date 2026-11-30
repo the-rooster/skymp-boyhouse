@@ -24,6 +24,7 @@ type Resolve = () => Actor | null;
 interface Rider {
     id: number;
     slot: number;
+    cart: number;
     model: FormModel;
     resolve: Resolve;
     current(): boolean;
@@ -62,9 +63,7 @@ export class HelgenSeats {
     prepare(plan: CartSeat[], target: WorldProjection, model: WorldModel, view: SeatView,
             owned: OwnedReferenceLifetime, cart: Ride['cart']): SeatControl {
         if (this.occupied || !plan.some(s => s.actor === target.actor) ||
-            plan[0]?.actor !== target.campaignOwner || plan.length < 1 || plan.length > seats.length ||
-            plan.some((s,i) => s.slot !== i + (plan.length === 2 || plan.length === 3 ? 1 : 0)) ||
-            new Set(plan.map(s => s.actor)).size !== plan.length || new Set(plan.map(s => s.slot)).size !== plan.length ||
+            plan[0]?.actor !== target.campaignOwner ||
             model.playerCharacterRefrId !== target.actor)
             throw Error('Invalid party seat roster');
         const ride: Ride = {riders: [], prisoners: [], cart};
@@ -95,9 +94,10 @@ export class HelgenSeats {
                 actor.isDead() || actor.getWorldSpace()?.getFormID() !== 0x3c || actor.isOnMount() ||
                 actor.getFurnitureReference() || actor.getSitState() !== 0 || !current())
                 throw Error('Party rider cannot board the carriage');
-            ride.riders.push({id, slot: entry.slot, model: form, resolve, current, mounted: false});
+            const index = entry.cart ?? seat.cart;
+            ride.riders.push({id, slot: entry.slot, cart:index, model: form, resolve, current, mounted: false});
 
-            if (!seat.original) continue;
+            if (index >= 2 || !seat.original) continue;
             const prisoner = target.references.find(r => r.original === seat.original);
             if (!prisoner || prisoner.kind !== 'actor' || prisoner.baseId !== seat.base || prisoner.deleted)
                 throw Error('Missing campaign prisoner binding');
@@ -147,8 +147,8 @@ export class HelgenSeats {
         }
         if (!hidden) return false;
         for (const r of ride.riders) {
-            const actor = r.resolve(), seat = seats[r.slot], vehicle = ride.cart[seat.cart]();
-            if (!actor || !r.current() || actor.isDead() || actor.isDisabled() || !actor.is3DLoaded() || !vehicle)
+            const actor = r.resolve(), seat = seats[r.slot];
+            if (!actor || !r.current() || actor.isDead() || actor.isDisabled() || !actor.is3DLoaded())
                 throw Error('Party rider or carriage changed');
             if (r.mounted) {
                 if (ride.halted && !r.stopped) {
@@ -158,8 +158,9 @@ export class HelgenSeats {
                 }
                 continue;
             }
-            const idle = this.sp.Idle.from(this.sp.Game.getFormEx(seat.idle));
-            if (!idle) throw Error('Missing prisoner seat idle');
+            const idle = this.sp.Idle.from(this.sp.Game.getFormEx(r.cart >= 2 ? seat.stop : seat.idle));
+            const vehicle = ride.cart[r.cart]();
+            if (!idle || !vehicle) throw Error('Missing prisoner seat idle or private vehicle');
             r.mounted = true;
             r.model.helgenSeat = true;
             // A script reload can retire every remote reference while leaving PlayerRef alive.

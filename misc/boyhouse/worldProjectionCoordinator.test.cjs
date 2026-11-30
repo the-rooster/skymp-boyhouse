@@ -501,6 +501,7 @@ function engineFixture(options = {}) {
   const factions = { blocksGameplayInput: false, readiness: { ready: true }, drained: { ready: true }, prepareDisposal: () => true };
   const dependencies = {
     './clientListener': { ClientListener: class {} }, '../../logging': { logError: (...args) => errors.push(args) },
+    '../../campaign/helgenCartRenderer': load('campaign/helgenCartRenderer.ts',{}),
     '../../campaign/helgenSeats': load('campaign/helgenSeats.ts',{}),
     '../../sync/animation': {allowPrisonerCartIdles(id,letter) {calls.push(['allow-idles',id,letter]);}},
     skyrimPlatform: {MotionType:{Dynamic:1,Keyframed:4}},
@@ -559,7 +560,7 @@ function engineFixture(options = {}) {
   };
 }
 
-async function helgenSeatFixture(isHost, production = false) {
+async function helgenSeatFixture(isHost, production = false, partySize = 2) {
   const originalIds = [0xb9df3,0xbb970], epoch = 'a'.repeat(32);
   const f = engineFixture(), copies = [0xff000120,0xff000121], locals = [0xff006070,0xff006071];
   const owner = isHost ? actor : actor+1;
@@ -572,9 +573,11 @@ async function helgenSeatFixture(isHost, production = false) {
   const peers = new Map([[other,otherLocal],[prisonerCopy,prisoner],...copies.map((c,i) => [c,locals[i]])]);
   f.projection.references.push({original:0x654f0,baseId:0xcd6bd,kind:'actor',copy:prisonerCopy,disabled:false,deleted:false},
     {original:0x654ef,baseId:0x1098a1,kind:'actor',copy:prisonerCopy+1,disabled:true,deleted:false});
-  for (const [id,base] of [[0x654f0,0xcd6bd],[0x654ef,0x1098a1]])
+  if (partySize > 4) f.projection.references.push({original:0x654ee,baseId:0xcd6bc,kind:'actor',
+    copy:prisonerCopy+2,disabled:true,deleted:false});
+  for (const [id,base] of [[0x654f0,0xcd6bd],[0x654ef,0x1098a1],[0x654ee,0xcd6bc]])
     f.forms.set(id,{handle:id,base,actor:true,loaded:true,world:60});
-  for (const id of [0x106ae4,0x106ae6,0x7592c,0x7592e,0xb8c51,0xb8c52,0xb8c4f,0x7592d]) f.forms.set(id,{handle:id,kind:'IDLE'});
+  for (const id of [0x106ae4,0x106ae6,0x106ae3,0x7592c,0x7592e,0x1c0bf,0xb8c51,0xb8c52,0xb8c50,0xb8c4f,0x7592d]) f.forms.set(id,{handle:id,kind:'IDLE'});
   f.sp.settings['skymp5-client'][production ? 'campaign-helgen-wagon-seats' : 'campaign-helgen-cart-test'] = true;
   f.view.getProjectedLocalRefrId = original => original===0x654f0 ? prisoner : locals[originalIds.indexOf(original)];
   f.view.getRemoteRefrId = local => [...peers].find(entry=>entry[1]===local)?.[0];
@@ -592,6 +595,24 @@ async function helgenSeatFixture(isHost, production = false) {
   const world=f.remote.getWorldModel();
   world.forms[0].movement={worldOrCell:60}; world.playerCharacterRefrId=actor;
   world.forms.push({refrId:other,movement:{worldOrCell:60}});
+  if (partySize > 4) {
+    for (let i=4; i<partySize; i+=4) {
+      const copy=0xff004070+i, local=0xff008070+i;
+      copies.push(copy); locals.push(local); peers.set(copy,local);
+      f.forms.set(local,{handle:200+i,loaded:true,base:0x75c16,world:60,motion:4,x:i*100,y:20,z:30});
+      f.owned.references.claim(local); world.forms.push({refrId:copy,baseId:0x75c16,movement:{worldOrCell:60}});
+    }
+    const ids=[owner];
+    for (let i=2; i<partySize; ++i) {
+      const id=actor+i, local=0xff007000+i;
+      ids.push(id); peers.set(id,local);
+      f.forms.set(local,{handle:300+i,base:7,actor:true,world:60,loaded:true});
+      f.owned.references.claim(local); world.forms.push({refrId:id,movement:{worldOrCell:60}});
+    }
+    ids.push(isHost?other:actor);
+    seats.splice(0,seats.length,...ids.map((id,i)=>({actor:id,slot:i%4,
+      cart:i===0?1:i<4?0:2+Math.floor((i-4)/4)})));
+  }
   const {HelgenCartRenderer} = load('campaign/helgenCartRenderer.ts',{});
   const clock = {now:1000};
   const sent = [], renderer = new HelgenCartRenderer((...args) => f.engine.acquireHelgenCarts(...args),
@@ -664,6 +685,63 @@ test('parked rehearsal keeps both carts keyframed and reports their poses throug
   assert.deepEqual(locals.map(id=>f.forms.get(id).motion),[4,4]);
   packet('halt'); renderer.tick(epoch); packet('stop',{reason:'arrived'}); await f.drain();
   assert.equal(f.forms.get(0x14).vehicle,0); assert.equal(f.forms.get(0x14).idle,0x7592c);
+});
+
+test('private convoy seats 5 and 32 players, pins each extra wagon, and uses all four native exit idles', async()=>{
+  for(const [isHost,partySize] of [[true,5],[true,32],[false,32]]) {
+    const {f,owner,world,seats,copies,locals,peers,epoch,renderer,packet,sent}=await helgenSeatFixture(isHost,true,partySize);
+    const event=(op,fields={})=>packet(op,{version:3,...fields});
+    const native=seat=>f.forms.get(seat.actor===actor?0x14:peers.get(seat.actor));
+    event('begin',{owner,copies,seats}); await f.drain(65); renderer.tick(epoch); renderer.tick(epoch);
+    assert.equal(sent.at(-1).op,'ready'); assert.equal(sent.at(-1).version,3);
+    const stops=[0xb8c4f,0xb8c51,0xb8c52,0xb8c50], exits=[0x7592d,0x7592c,0x7592e,0x1c0bf];
+    for(const seat of seats) {
+      assert.equal(native(seat).vehicle,locals[seat.cart]);
+      if(seat.cart>=2) assert.equal(native(seat).idle,stops[seat.slot]);
+    }
+    const xBefore=locals.map(id=>f.forms.get(id).x);
+    packet('stop',{reason:'arrived'}); renderer.tick(epoch);
+    assert.equal(native(seats.at(-1)).vehicle,locals.at(-1));
+    if(isHost) {
+      event('drive',{}); renderer.tick(epoch); assert.equal(sent.at(-1).op,'ready');
+      event('drive',{parked:true}); renderer.tick(epoch);
+      assert.equal(sent.at(-1).op,'sample'); assert.equal(sent.at(-1).poses.length,copies.length);
+      assert.deepEqual(locals.map(id=>f.forms.get(id).motion),locals.map(()=>4));
+    } else {
+      const poses=locals.map((_,i)=>[[100+i,0,0],[0,0,90]]);
+      event('pose',{sequence:1,poses:poses.slice(0,2)}); renderer.tick(epoch); await f.drain();
+      assert.deepEqual(locals.map(id=>f.forms.get(id).x),xBefore);
+      event('pose',{sequence:1,poses}); renderer.tick(epoch); await f.drain(80);
+      assert.deepEqual(locals.map(id=>f.forms.get(id).x),poses.map(p=>p[0][0]));
+      event('pose',{sequence:2,poses}); renderer.tick(epoch);
+      assert.ok(locals.every(id=>f.owned.references.state.references.get(id).work.length===0));
+    }
+    event('halt'); renderer.tick(epoch);
+    for(const seat of seats) assert.equal(native(seat).idle,stops[seat.slot]);
+    event('stop',{reason:'arrived'}); await f.drain(80);
+    for(const seat of seats) {
+      assert.equal(native(seat).idle,exits[seat.slot]); assert.equal(native(seat).vehicle,0);
+      assert.equal(world.forms.find(model=>model?.refrId===seat.actor).helgenSeat,undefined);
+    }
+    assert.ok(locals.every(id=>!f.owned.references.state.references.get(id).cartMotion));
+  }
+});
+
+test('convoy rejects a duplicate or unexpected cart binding and a stale lease detaches its riders',async()=>{
+  const {f,owner,world,seats,copies,locals,epoch,renderer,packet,sent}=await helgenSeatFixture(true,true,6);
+  const begin=(ids,roster)=>packet('begin',{version:3,owner,copies:ids,seats:roster});
+  begin(copies,[...seats.slice(0,5),{...seats[5],cart:1}]);
+  begin([...copies.slice(0,2),copies[0]],seats);
+  begin(copies,[...seats.slice(0,5),{...seats[5],actor:copies[2]}]);
+  const extra = world.forms.find(m=>m?.refrId===copies[2]);
+  extra.baseId=7; begin(copies,seats); assert.deepEqual(sent.map(p=>p.op),Array(4).fill('failed'));
+  assert.equal(f.forms.get(0x14).vehicle,undefined);
+  extra.baseId=0x75c16; begin(copies,seats); await f.drain(); renderer.tick(epoch); renderer.tick(epoch);
+  assert.equal(sent.at(-1).op,'ready');
+  f.forms.get(locals[2]).handle++; f.forms.get(locals[2]).motion=7;
+  renderer.tick(epoch); await f.drain(60);
+  assert.equal(sent.at(-1).op,'failed'); assert.equal(f.forms.get(0x14).vehicle,0);
+  assert.equal(f.forms.get(locals[2]).motion,7); assert.equal(f.flags[0],true);
 });
 
 test('authorized boarding waits for late guest 3D and discards pending work on revocation, new epoch or expiry', async()=>{

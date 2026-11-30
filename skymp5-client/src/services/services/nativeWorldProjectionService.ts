@@ -5,7 +5,8 @@ import { MotionType } from 'skyrimPlatform';
 import type { Actor, ObjectReference } from 'skyrimPlatform';
 import { HelgenSeats } from '../../campaign/helgenSeats';
 import { allowPrisonerCartIdles } from '../../sync/animation';
-import type { CartControl, CartPose, CartSeat, SeatControl } from '../../campaign/helgenCartRenderer';
+import { validCartRoster } from '../../campaign/helgenCartRenderer';
+import type { CartControl, CartPose, CartSeat, CartVersion, SeatControl } from '../../campaign/helgenCartRenderer';
 import { ordinarySceneYaw } from '../../campaign/ownedReferenceLifetime';
 import type { OwnedReference } from '../../campaign/ownedReferenceLifetime';
 import type { SceneDialogueCue, ScenePhaseCue } from './campaignProjectionService';
@@ -170,7 +171,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         this.reconcileControls();
     }
 
-    acquireHelgenCarts(owner: number, copies: number[], epoch: string, plan: CartSeat[]):
+    acquireHelgenCarts(owner: number, copies: number[], epoch: string, plan: CartSeat[], version: CartVersion = 2):
         {host: boolean; controls: CartControl[]; seats: SeatControl} | 'pending' | undefined {
         const target = this.target;
         const settings = this.sp.settings['skymp5-client'];
@@ -179,13 +180,15 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
             (area === 'campaign:'+owner+':helgen' && settings['campaign-helgen-wagon-seats'] === true);
         if (!allowed || this.blocked || this.loading || !this.installed ||
             !target?.identity || target.campaignOwner !== owner ||
-            epoch !== this.packetEpoch || copies.length !== 2) return;
+            epoch !== this.packetEpoch || (version === 3 && area !== 'campaign:'+owner+':helgen') ||
+            !validCartRoster(plan,owner,copies,version)) return;
         const model = this.controller.lookupListener(RemoteServer).getWorldModel();
         if (!Array.isArray(plan) || !plan.some(s => s.actor === target.actor) ||
             plan.some(s => this.copies.has(s.actor))) return;
         const originals = [0xb9df3,0xbb970];
         if (copies.some((copy,i) => {
             const ref = this.copies.get(copy);
+            if (i >= originals.length) return !!ref; // Extras have dynamic models and no original to replace.
             return !ref || ref.original !== originals[i] || ref.baseId !== 0x75c16 || ref.kind !== 'object' ||
                 ref.disabled || ref.deleted;
         })) return;
@@ -206,19 +209,23 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         const vehicles: (() => ObjectReference | undefined)[] = [];
         let seats: SeatControl;
         try {
-            for (let i = 0; i < originals.length; ++i) {
-                const original = originals[i], copy = copies[i], binding = this.copies.get(copy);
-                const local = this.view.getProjectedLocalRefrId(original);
+            for (let i = 0; i < copies.length; ++i) {
+                const original = originals[i], copy = copies[i];
+                const getLocal = original ? () => this.view.getProjectedLocalRefrId(original) :
+                    () => this.view.getLocalRefrId(copy);
+                const local = getLocal();
                 const owned = local && this.owned.state.references.get(local);
-                if (binding?.original !== original || binding?.baseId !== 0x75c16 || binding.kind !== 'object' ||
-                    binding.disabled || binding.deleted || !local || !owned || owned.cartMotion ||
-                    !model.forms.some(form => form?.refrId === copy && form.movement?.worldOrCell === 0x3c))
+                const form = model.forms.find(f => f?.refrId === copy);
+                if (!local || local < 0xff000000 || !owned || owned.cartMotion || !form ||
+                    form.movement?.worldOrCell !== 0x3c || (!original && form.baseId !== 0x75c16))
                     throw Error('Missing private carriage model');
                 const lifetime = this.owned;
                 const resolve = (): ObjectReference | undefined => {
                     if (this.target !== target || this.blocked || this.loading || this.packetEpoch !== epoch ||
                         !lifetime.isCurrent(owned) || this.sp.getReferenceHandle(local) !== owned.handle ||
-                        this.view.getProjectedLocalRefrId(original) !== local || this.view.getRemoteRefrId(local) !== copy)
+                        getLocal() !== local || this.view.getRemoteRefrId(local) !== copy ||
+                        this.view.getLocalRefrId(copy) !== local || !model.forms.includes(form) ||
+                        form.movement?.worldOrCell !== 0x3c || (!original && form.baseId !== 0x75c16))
                         return;
                     const ref = this.sp.ObjectReference.from(this.sp.Game.getFormEx(local));
                     if (ref && ref.getBaseObject()?.getFormID() === 0x75c16 && !ref.isDisabled() && !ref.isDeleted() &&
@@ -249,6 +256,9 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
                             () => { busy = false; });
                     },
                     apply: (pose: CartPose) => {
+                        // A parked convoy sends a heartbeat with every cart. Avoid native
+                        // transform jobs on up to nine props when they are already in place.
+                        if (version === 3 && sample().every((v,i) => v.every((n,j) => n === pose[i][j]))) return;
                         busy = true;
                         job(ref => { ref.stopTranslation(); return ref.setAngle(...pose[1]); });
                         job(ref => ref.setPosition(...pose[0]),() => { busy = false; });
@@ -280,7 +290,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
                         restore(0);
                     },
                 });
-                // Read and verify both mappings before touching either copy.
+                // Verify all bindings before changing any cart or boarding a rider.
                 acquire.push(() => {
                     owned.cartMotion = true;
                     busy = true;
