@@ -138,7 +138,8 @@ public:
   // events are accepted; native objects never enter the isolated VM. Guests
   // act as PlayerRef in the owner's history, just like Game.GetPlayer().
   static void CollectMiscItem(MpActor& actor, MpObjectReference& target,
-                              bool defaultOnly);
+                              bool defaultOnly,
+                              const std::function<bool()>& guestPickup = {});
   static void ExecuteReferenceEvent(MpObjectReference& target,
                                     const char* eventName,
                                     const VarValue* arguments, size_t count);
@@ -169,5 +170,6 @@ private:
     const std::map<uint32_t, espm::QuestScriptData>& overrides = {},
     const std::string& contentManifest = {}, const QuestJobClock& clock = {},
     std::optional<QuestJobTimerAnchor>* timerAnchor = nullptr,
-    StartupProbe* startup = nullptr, Pickup pickup = Pickup::None);
+    StartupProbe* startup = nullptr, Pickup pickup = Pickup::None,
+    const std::function<bool()>& guestPickup = {});
 };

@@ -1234,10 +1234,24 @@ void MpObjectReference::VisitProperties(CreateActorMessage& message,
     });
 }
 
-void MpObjectReference::Activate(MpObjectReference& activationSource,
-                                 bool defaultProcessingOnly,
-                                 bool isSecondActivation)
+void MpObjectReference::Activate(MpObjectReference& source, bool defaultOnly,
+                                 bool second)
 {
+  ActivateImpl(source, defaultOnly, second, false);
+}
+
+void MpObjectReference::ActivateFromAssignedPlayer(MpActor& player,
+                                                   bool second)
+{
+  ActivateImpl(player, false, second, true);
+}
+
+void MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
+                                     bool defaultProcessingOnly,
+                                     bool isSecondActivation,
+                                     bool assignedPlayerPacket)
+{
+  WorldState::GuestPickupCheck guestPickup;
   if (!SharesWorldInstance(activationSource)) {
     throw std::runtime_error("World instance does not match");
   }
@@ -1285,6 +1299,18 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
           throw std::runtime_error(
             "Campaign activation requires a living participant");
         sourceOriginal = 0x14;
+        if (assignedPlayerPacket && sourceActor != owner &&
+            !activationBlocked && !defaultProcessingOnly &&
+            !isSecondActivation) {
+          const auto base =
+            worldState->GetEspm().GetBrowser().LookupById(GetBaseId());
+          if (base.rec && base.rec->GetType() == "MISC") {
+            guestPickup = worldState->CaptureGuestPickup(*sourceActor, *owner);
+            if (!guestPickup || !guestPickup())
+              throw std::runtime_error(
+                "Private quest pickup requires a current party visit");
+          }
+        }
       } else {
         const auto [sourceOwner, originalSource] =
           CampaignReferenceBinding::Context(activationSource);
@@ -1334,8 +1360,8 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
           if (!collector)
             throw std::runtime_error(
               "A private item needs a collecting actor");
-          QuestScriptRuntime::CollectMiscItem(*collector, *this,
-                                              defaultProcessingOnly);
+          QuestScriptRuntime::CollectMiscItem(
+            *collector, *this, defaultProcessingOnly, guestPickup);
           return;
         }
       }
@@ -1349,7 +1375,7 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
         defaultProcessingOnly);
     }
 
-    if (!defaultProcessingOnly && !activationBlockedByMpApi) {
+    if (!defaultProcessingOnly && !activationBlockedByMpApi && !guestPickup) {
       auto arg = activationSource.ToVarValue();
       SendPapyrusEvent("OnActivate", &arg, 1);
     }

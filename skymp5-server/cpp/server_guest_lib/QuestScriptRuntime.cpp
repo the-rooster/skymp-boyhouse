@@ -424,6 +424,62 @@ ReferenceEventContext ReadInteraction(MpActor* requestedActor,
   return { actor, original, sourceOriginal };
 }
 
+// The original QUST and the campaign's saved runtime binding must name the
+// same winning placement. Looking only at saved aliases avoids decoding every
+// running quest for each attempted guest pickup.
+uint32_t RequireGuestPickupQuest(MpActor& guest, uint32_t original,
+                                 const QuestVmState& state)
+{
+  auto& world = *guest.GetParent();
+  const auto item = FormDesc::FromFormId(original, world.espmFiles).ToString();
+  const auto journal = QuestJournal::Snapshot(guest);
+  const auto& quests = journal.at("quests");
+  uint32_t matchingQuest = 0;
+  for (const auto& [aliasKey, value] : state.AliasBindings().items()) {
+    if (value != item)
+      continue;
+    const auto split = aliasKey.rfind("/alias:");
+    if (split == std::string::npos)
+      continue;
+    const auto key = aliasKey.substr(0, split);
+    if (!quests.contains(key) || quests.at(key).at("running") != true)
+      continue;
+    const auto id = FormDesc::FromString(key).ToFormId(world.espmFiles);
+    const auto record = world.GetEspm().GetBrowser().LookupById(id);
+    if (!record.rec || record.rec->IsDeleted() ||
+        record.rec->GetType() != "QUST")
+      throw std::runtime_error("Invalid running quest for guest pickup");
+    for (const auto& alias :
+         espm::QuestAliasData::Read(record.rec, world.GetEspmCache())
+           .aliases) {
+      const auto forced = alias.Unsigned("ALFR");
+      constexpr uint32_t questObject = 0x4;
+      if (alias.kind != espm::QuestAliasDefinition::Kind::Reference ||
+          !(alias.flags & questObject) || !forced ||
+          record.ToGlobalId(*forced) != original ||
+          key + "/alias:" + std::to_string(alias.id) != aliasKey)
+        continue;
+      if (alias.flags != questObject || !alias.unknownFields.empty() ||
+          !alias.conditions.empty() ||
+          std::any_of(
+            alias.fields.begin(), alias.fields.end(), [&](const auto& field) {
+              const auto& tag = field.first;
+              return tag != "ALFR" && tag != "FNAM" && tag != "ALID" &&
+                !(tag == "VTCK" && alias.Unsigned(tag) == 0);
+            }))
+        throw std::runtime_error(
+          "Unsupported guest quest object alias layout");
+      if (matchingQuest)
+        throw std::runtime_error("Ambiguous active quest object");
+      QuestJournal::RequireAdapter(guest, id);
+      matchingQuest = id;
+    }
+  }
+  if (!matchingQuest)
+    throw std::runtime_error("No running bound quest object for guest pickup");
+  return matchingQuest;
+}
+
 std::vector<std::string> ReferenceTemplates(const MpObjectReference& reference)
 {
   const auto* actor = reference.AsActor();
@@ -2110,18 +2166,19 @@ void QuestScriptRuntime::ExecuteReferenceLoad(
   Execute(actor, 0, 0, {}, scripts, original);
 }
 
-void QuestScriptRuntime::CollectMiscItem(MpActor& actor,
-                                         MpObjectReference& target,
-                                         bool defaultOnly)
+void QuestScriptRuntime::CollectMiscItem(
+  MpActor& actor, MpObjectReference& target, bool defaultOnly,
+  const std::function<bool()>& guestPickup)
 {
   const auto context = ReadInteraction(&actor, target, "OnActivate", actor);
-  if (&QuestJournal::Owner(actor) != &actor || context.source != 0x14)
+  if ((&QuestJournal::Owner(actor) != &actor) != bool(guestPickup) ||
+      context.source != 0x14 || (guestPickup && defaultOnly))
     throw std::runtime_error(
       "Private pickup requires the collecting campaign owner");
   Execute(actor, 0, 0, {}, LoadCampaignScripts(*actor.GetParent()),
           context.target, "OnActivate", context.source, nullptr, {}, false, {},
           {}, {}, nullptr, nullptr,
-          defaultOnly ? Pickup::DefaultOnly : Pickup::Activate);
+          defaultOnly ? Pickup::DefaultOnly : Pickup::Activate, guestPickup);
 }
 
 void QuestScriptRuntime::ExecuteReferenceEvent(MpObjectReference& target,
@@ -2198,7 +2255,7 @@ bool QuestScriptRuntime::Execute(
   const std::map<uint32_t, espm::QuestScriptData>& overrides,
   const std::string& contentManifest, const QuestJobClock& clock,
   std::optional<QuestJobTimerAnchor>* timerAnchor, StartupProbe* startup,
-  Pickup pickup)
+  Pickup pickup, const std::function<bool()>& guestPickup)
 {
   if (!actor.GetParent())
     throw std::runtime_error("Unregistered campaign actor");
@@ -3157,7 +3214,10 @@ bool QuestScriptRuntime::Execute(
       }
       return execution;
     };
+    uint32_t guestQuest = 0;
     execute = [&](uint32_t targetId, uint16_t targetStage, bool managedEntry) {
+      if (guestPickup && targetId != guestQuest)
+        throw std::runtime_error("Guest pickup reached another quest");
       if (pickup != Pickup::None &&
           QuestJournal::Get(actor, targetId).at("running") != true)
         throw std::runtime_error(
@@ -3751,8 +3811,11 @@ bool QuestScriptRuntime::Execute(
         }
       }
     } else if (referenceEvent && !job) {
+      if (guestPickup)
+        guestQuest = RequireGuestPickupQuest(actor, loadedReference, state);
       if (pickup != Pickup::None) {
-        const auto count = QuestJournal::CollectMiscItem(actor, *loaded);
+        const auto count =
+          QuestJournal::CollectMiscItem(actor, *loaded, guestPickup);
         const auto placed =
           world.GetEspm().GetBrowser().LookupById(loadedReference);
         const bool persistent = placed.rec &&
@@ -3760,7 +3823,19 @@ bool QuestScriptRuntime::Execute(
         inventoryEvents.push_back({ 0x14, loaded->GetBaseId(), count, 0, true,
                                     persistent ? loadedReference : 0 });
       }
-      if (pickup != Pickup::DefaultOnly)
+      if (guestPickup) {
+        const auto before = QuestJournal::Get(actor, guestQuest).at("stages");
+        const auto recipients = eventRecipients(loadedReference, true);
+        const std::vector<VarValue> args{ VarValue(
+          resolve(eventSource).get()) };
+        vm.SendEventSynchronous(recipients.front(), referenceEvent, args,
+                                stack);
+        if (QuestJournal::Get(actor, guestQuest).at("stages") == before)
+          throw std::runtime_error(
+            "The placed OnActivate did not advance its bound quest");
+        for (size_t i = 1; i < recipients.size(); ++i)
+          vm.SendEventSynchronous(recipients[i], referenceEvent, args, stack);
+      } else if (pickup != Pickup::DefaultOnly)
         dispatchReferenceEvent(loadedReference, referenceEvent,
                                { VarValue(resolve(eventSource).get()) }, true);
       if (pickup != Pickup::None)

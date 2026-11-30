@@ -14,6 +14,10 @@ const server = new ScampServer(JSON.stringify({
   npcEnabled: false, offlineMode: true, logLevel: "error",
 }));
 server._setSelf(server);
+if (process.argv.includes("--guest-quest-pickup")) {
+  require("./guest-quest-pickup-smoke.cjs")(server);
+  process.exit(0);
+}
 // The addon must expose the paired hook contract used by the production feed.
 // Runtime tests exercise real commit/rejection semantics beneath this bridge.
 for (const args of [[], [null], [null, () => true], [() => true, null],

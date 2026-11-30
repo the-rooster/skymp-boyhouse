@@ -372,3 +372,31 @@ test("a detached visitor cannot interrupt the owner's dialogue before party reco
   assert.equal(authority.canObserveScene(2, 1), false);
   assert.equal(authority.canObserveScene(1, 1), true);
 });
+
+test("a guest pickup pins the admitted guest, party and host visits", () => {
+  for (const removal of ["leave", "kick", "new host visit", "outside", "wrong phase"]) {
+    const f = fixture();
+    const a = f.authority;
+    f.adapter.isReady = () => true;
+    a.enter(1, 1, "town");
+    a.invite(1, 2);
+    assert.equal(a.captureGuestPickup(2, 1), undefined);
+    a.accept(2, 1);
+    assert.equal(a.captureGuestPickup(2, 1), undefined);
+    a.enter(2, 1, "town");
+    const check = a.captureGuestPickup(2, 1);
+    assert.equal(check(), true);
+    assert.equal(a.captureGuestPickup(1, 1), undefined);
+    if (removal === "leave") a.leave(2);
+    if (removal === "kick") a.kick(1, 2);
+    if (removal === "new host visit") a.enter(1, 1, "town");
+    if (removal === "outside") f.adapter.isInside = () => false;
+    if (removal === "wrong phase") f.scopes.set(2, "campaign:2:town");
+    assert.equal(check(), false, removal);
+    if (removal === "leave" || removal === "kick") {
+      a.invite(1, 2); a.accept(2, 1); a.enter(2, 1, "town");
+      assert.equal(check(), false);
+      assert.equal(a.captureGuestPickup(2, 1)(), true);
+    }
+  }
+});

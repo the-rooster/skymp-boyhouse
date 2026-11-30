@@ -92,6 +92,7 @@ struct WorldState::Impl
   std::function<void(MpActor&)> beforeCampaignVisibility;
   std::function<void(MpActor&, bool)> afterCampaignVisibility;
   bool campaignVisibilityCommitting = false;
+  std::shared_ptr<GuestPickupCapture> guestPickup;
   std::optional<std::unordered_set<uint32_t>> campaignEnableLinks;
   std::unordered_set<uint32_t> campaignActivationParents;
   bool invalidActivationParent = false;
@@ -619,16 +620,36 @@ void WorldState::RequestSave(MpObjectReference& ref)
 
 void WorldState::SetCampaignVisibilityCallbacks(
   std::function<void(MpActor&)> beforeCommit,
-  std::function<void(MpActor&, bool)> afterCommit)
+  std::function<void(MpActor&, bool)> afterCommit,
+  GuestPickupCapture guestPickup)
 {
   if (pImpl->campaignVisibilityCommitting)
     throw std::runtime_error(
       "Cannot replace an active campaign visibility barrier");
-  if (bool(beforeCommit) != bool(afterCommit))
+  if (bool(beforeCommit) != bool(afterCommit) ||
+      (guestPickup && !beforeCommit))
     throw std::invalid_argument(
       "Both campaign visibility callbacks are required");
+  auto nextPickup = guestPickup
+    ? std::make_shared<GuestPickupCapture>(std::move(guestPickup))
+    : nullptr;
   pImpl->beforeCampaignVisibility = std::move(beforeCommit);
   pImpl->afterCampaignVisibility = std::move(afterCommit);
+  pImpl->guestPickup = std::move(nextPickup);
+}
+
+WorldState::GuestPickupCheck WorldState::CaptureGuestPickup(
+  MpActor& guest, MpActor& owner) const
+{
+  auto capture = pImpl->guestPickup;
+  if (!capture || pImpl->campaignVisibilityCommitting)
+    return {};
+  auto check = (*capture)(guest, owner);
+  if (!check)
+    return {};
+  return [this, capture, check = std::move(check)] {
+    return check() && pImpl->guestPickup == capture;
+  };
 }
 
 bool WorldState::HasCampaignEnableLinks(uint32_t original)

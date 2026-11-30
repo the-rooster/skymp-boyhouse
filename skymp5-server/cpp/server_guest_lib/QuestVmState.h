@@ -22,6 +22,7 @@ public:
   Json Save();
   std::optional<float> GetGlobal(const std::string& key) const;
   void SetGlobal(const std::string& key, double value);
+  const Json& AliasBindings() const { return state.at("aliases"); }
   std::optional<Json> GetAliasBinding(const std::string& key) const;
   void SetAliasBinding(const std::string& key, Json value);
   // Capture a stack using this campaign's stable object/array identities.

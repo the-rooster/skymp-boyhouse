@@ -29,6 +29,10 @@ public:
   void BeforeCommit(MpActor& owner);
   void AfterCommit(MpActor& owner, bool synchronized) noexcept;
   bool IsActive() const noexcept;
+  using VisitCheck = std::function<bool()>;
+  VisitCheck CaptureGuestPickup(
+    MpActor& guest, MpActor& owner,
+    const std::function<VisitCheck()>& captureVisit);
   bool HoldsGate(Networking::UserId user) const noexcept;
 
 private:

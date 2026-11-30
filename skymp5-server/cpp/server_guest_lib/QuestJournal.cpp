@@ -62,6 +62,7 @@ struct Transaction
   std::shared_ptr<const QuestJobState> jobs;
   std::map<uint32_t, CampaignMarkerRead::Observation> remoteMarkers;
   MpActor* requester = nullptr;
+  std::function<bool()> guestPickupCurrent;
   std::shared_ptr<CampaignMovementPlan> movement;
   bool durable = false, admissionPreparing = false, stagingMovement = false;
   std::optional<uint64_t> jobId;
@@ -1427,6 +1428,8 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
   try {
     execute();
     const auto validateReads = [&] {
+      if (local.guestPickupCurrent && !local.guestPickupCurrent())
+        throw std::runtime_error("Party pickup authority or reach changed");
       validateContext();
       if (owner.GetDynamicFields().GetValueDump(kProperty) != initialJournal)
         throw std::runtime_error(
@@ -1648,26 +1651,45 @@ void QuestJournal::EditFactions(
   staged.factionsEdited = true;
 }
 
-uint32_t QuestJournal::CollectMiscItem(MpActor& actor,
-                                       MpObjectReference& target)
+uint32_t QuestJournal::CollectMiscItem(
+  MpActor& actor, MpObjectReference& target,
+  const std::function<bool()>& guestPickup)
 {
   RequireGameplayWrites();
-  const auto& owner = Owner(actor);
+  auto& owner = Owner(actor);
   const auto [boundOwner, original] =
     CampaignReferenceBinding::Context(target);
-  if (&actor != &owner || boundOwner != &owner)
+  if (boundOwner != &owner || (&actor != &owner) != bool(guestPickup))
     throw std::runtime_error(
-      "Private pickup requires the collecting character's inventory");
+      "Private pickup requires the collecting campaign owner");
   if (actor.GetParent()->HasCampaignActivationChildren(original))
     throw std::runtime_error(
       "Private pickup requires authored child activation delivery");
-  const auto& collector = ReadReference(actor, actor);
-  constexpr auto reach = MpObjectReference::kInventoryInteractionReach;
-  if (collector.isDead || collector.isDisabled ||
-      actor.GetCellOrWorld() != target.GetCellOrWorld() ||
-      !((actor.GetPos() - target.GetPos()).SqrLength() <= reach * reach))
+  const auto inReach = [&actor, &target] {
+    constexpr auto reach = MpObjectReference::kInventoryInteractionReach;
+    return !actor.IsDead() && !actor.IsDisabled() && !actor.IsDeleted() &&
+      actor.GetCellOrWorld() == target.GetCellOrWorld() &&
+      (actor.GetPos() - target.GetPos()).SqrLength() <= reach * reach;
+  };
+  if (!inReach())
     throw std::runtime_error(
       "Private pickup is unavailable or outside the character's reach");
+  if (guestPickup) {
+    transaction->guestPickupCurrent = [guestPickup, inReach, &actor, &owner,
+                                       &target] {
+      if (!guestPickup())
+        return false;
+      const auto& listeners = target.GetActorListeners();
+      return inReach() && !owner.IsDead() && !owner.IsDisabled() &&
+        !owner.IsDeleted() && actor.SharesWorldInstance(owner) &&
+        actor.SharesWorldInstance(target) &&
+        std::find(listeners.begin(), listeners.end(), &actor) !=
+        listeners.end();
+    };
+  } else {
+    ReadReference(actor,
+                  actor); // Keep solo movement pinned until publication.
+  }
   const auto base =
     actor.GetParent()->GetEspm().GetBrowser().LookupById(target.GetBaseId());
   if (!base.rec || base.rec->IsDeleted() || base.rec->GetType() != "MISC")
@@ -1681,7 +1703,7 @@ uint32_t QuestJournal::CollectMiscItem(MpActor& actor,
       "Private pickup count exceeds the Papyrus integer range");
   SetReferenceDisabled(actor, target, true);
   item.isHarvested = true;
-  EditInventory(actor, actor, [&](Inventory& inventory) {
+  EditInventory(actor, owner, [&](Inventory& inventory) {
     if (inventory.GetItemCount(target.GetBaseId()) > UINT32_MAX - count)
       throw std::runtime_error("Private pickup inventory count overflow");
     inventory.AddItem(target.GetBaseId(), count);

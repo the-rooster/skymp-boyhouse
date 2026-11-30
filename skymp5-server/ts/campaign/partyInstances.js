@@ -65,6 +65,19 @@ class PartyInstances {
       this.adapter.isInside(actor, this.areas.get(visit.area));
   }
 
+  captureGuestPickup(guest, owner) {
+    if (guest === owner || !this.canObserveScene(guest, owner) ||
+        !this.adapter.isReady?.(guest)) return;
+    const visit = this.visits.get(guest);
+    const hostVisit = this.visits.get(owner);
+    const party = this.parties.get(this.membership.get(guest));
+    return () => this.visits.get(guest) === visit && this.visits.get(owner) === hostVisit &&
+      this.parties.get(this.membership.get(guest)) === party && this.sameParty(guest, owner) &&
+      this.hostAvailable(owner, visit.area) && this.adapter.exists(guest) &&
+      this.adapter.getInstance(guest) === this.key(owner, visit.area) &&
+      this.adapter.isInside(guest, this.areas.get(visit.area));
+  }
+
   transition(actor, owner, areaId) {
     // Preparation is synchronous and never changes a player's current phase.
     // Do not publish a visit until every destination reference is available.

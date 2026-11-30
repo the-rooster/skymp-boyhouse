@@ -138,9 +138,14 @@ public:
   // invalidate its packet epoch. Every BeforeCommit invocation is paired with
   // AfterCommit. True permits a fresh manifest; false means aborted or failed
   // synchronization, and must retain gates/quarantine (not a commit receipt).
+  using GuestPickupCheck = std::function<bool()>;
+  using GuestPickupCapture =
+    std::function<GuestPickupCheck(MpActor&, MpActor&)>;
+  GuestPickupCheck CaptureGuestPickup(MpActor& guest, MpActor& owner) const;
   void SetCampaignVisibilityCallbacks(
     std::function<void(MpActor&)> beforeCommit,
-    std::function<void(MpActor&, bool synchronized)> afterCommit);
+    std::function<void(MpActor&, bool synchronized)> afterCommit,
+    GuestPickupCapture guestPickup = {});
   // Metadata-only index, cached for the attached immutable plugin set.
   bool HasCampaignEnableLinks(uint32_t original);
   bool HasCampaignActivationChildren(uint32_t original);

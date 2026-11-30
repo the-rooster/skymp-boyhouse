@@ -160,7 +160,8 @@ export class CampaignInstances implements System {
       }
       ctx.svr.setCampaignVisibilityCallbacks(
         (_owner, users) => projection.prepareVisibility(users),
-        (_owner, users, synchronized) => projection.completeVisibility(users, synchronized)
+        (_owner, users, synchronized) => projection.completeVisibility(users, synchronized),
+        (guest, owner) => this.authority?.captureGuestPickup(guest, owner)
       );
     }
     // Spawn emits this before enabling or subscribing a saved character.
