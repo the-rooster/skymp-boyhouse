@@ -4185,7 +4185,8 @@ TEST_CASE("Actor dialogue resolves an exterior occurrence from all three live po
 
   SECTION("Trusted submission rejects a cross-owner copy or split grid before scheduling")
   {
-    server.AttachSaveStorage(std::make_shared<RuntimeIntegrationStorage>());
+    auto storage = std::make_shared<RuntimeIntegrationStorage>();
+    server.AttachSaveStorage(storage);
     auto& live = addOwner(0xff006220, 42);
     auto& liveFirst = addNpc(live, 0x1a66e, 0x13ba3, 0xff006221);
     auto& liveSecond = addNpc(live, 0x1a671, 0x1a670, 0xff006222);
