@@ -3,6 +3,7 @@ param([switch] $Configure)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Profile-Settings.ps1')
+. (Join-Path $PSScriptRoot 'Server-Window.ps1')
 $lock = $null
 try {
     try {
@@ -18,20 +19,14 @@ try {
     $runtime = Join-Path $PSScriptRoot $state.runtime
     $game = Join-Path $runtime 'Game'
     $settings = Join-Path $game 'Data\Platform\Plugins\skymp5-client-settings.txt'
-    if ($Configure -or !$state.serverHost) {
-        Add-Type -AssemblyName Microsoft.VisualBasic
-        $entry = [Microsoft.VisualBasic.Interaction]::InputBox('Enter the server hostname or IP supplied by your host.', 'Boyhouse server', [string]$state.serverHost)
-        if (!$entry) { return }
-        $port = [Microsoft.VisualBasic.Interaction]::InputBox('Enter the UDP game port.', 'Boyhouse server', [string]$state.serverPort)
-        if (!$port) { return }
-        $suggested = if ($entry -eq $state.serverHost -and [int]$port -eq $state.serverPort) { [string]$state.serverHttpUrl } else { '' }
-        $http = [Microsoft.VisualBasic.Interaction]::InputBox('Enter the HTTP manifest address supplied by your host.', 'Boyhouse server', (Get-ManifestAddress $entry ([int]$port) $suggested))
-        if (!$http) { return }
-        Set-ProfileServer $state $entry ([int]$port) $http
-        Write-AtomicText $statePath ($state | ConvertTo-Json)
-    }
+    $window = New-ServerWindow $state -Configure:$Configure
+    [void]$window.ShowDialog()
+    $choice = $window.Tag
+    if (!$choice) { return }
+    Set-ProfileServer $state $choice.serverHost $choice.serverPort $choice.serverHttpUrl
+    Write-AtomicText $statePath ($state | ConvertTo-Json)
     Write-ClientSettings $settings $state
-    if ($Configure) { return }
+    if (!$choice.play) { return }
     $others = @(Get-Process -Name 'ModOrganizer','SkyrimSE','skse64_loader' -ErrorAction SilentlyContinue)
     if ($others.Count) { throw 'Close Skyrim and Mod Organizer before starting the Boyhouse profile.' }
     $mo = Join-Path $runtime 'Organizer\ModOrganizer.exe'

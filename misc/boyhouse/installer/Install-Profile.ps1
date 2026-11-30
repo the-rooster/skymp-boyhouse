@@ -242,7 +242,7 @@ use_splash=false
     }
     if (![IO.File]::Exists((Join-Path $profile 'skyrim.ini'))) { CopyNew (Join-Path $newGame 'Skyrim_Default.ini') (Join-Path $profile 'skyrim.ini') }
     if (![IO.File]::Exists((Join-Path $profile 'skyrimprefs.ini'))) { CopyNew (Join-Path $newGame 'Skyrim/SkyrimPrefs.ini') (Join-Path $profile 'skyrimprefs.ini') }
-    foreach ($file in @('Launch-Profile.ps1','Profile-Settings.ps1')) {
+    foreach ($file in @('Launch-Profile.ps1','Profile-Settings.ps1','Server-Window.ps1')) {
         Write-AtomicText (Join-Path $root $file) ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $file)))
     }
     $cmd = "@echo off`r`n`"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoLogo -NoProfile -STA -ExecutionPolicy Bypass -File `"%~dp0Launch-Profile.ps1`""

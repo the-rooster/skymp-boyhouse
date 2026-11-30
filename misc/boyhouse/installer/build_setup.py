@@ -13,7 +13,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 SETUP_NAME = "Boyhouse-Skyrim-Setup.exe"
 TOOLS = ("Install-Profile.ps1", "Launch-Profile.ps1", "Profile-Settings.ps1", "Stage-Prerequisites.ps1",
-         "Install-DirectX.ps1", "vanilla-files.json")
+         "Install-DirectX.ps1", "Server-Window.ps1", "vanilla-files.json")
 
 
 def build(payload, output, compiler, address_archive):

@@ -31,6 +31,39 @@ function Invoke-Setup([string]$Name, [string]$Target, [string[]]$Extra, [bool]$S
 }
 function Read-State { Get-Content -LiteralPath (Join-Path $profile 'boyhouse-profile.json') -Raw | ConvertFrom-Json }
 function Check([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
+function Test-Launcher($Root, $State) {
+    . (Join-Path $Root 'Profile-Settings.ps1')
+    . (Join-Path $Root 'Server-Window.ps1')
+    $view = New-ServerWindow $State
+    $click = [Windows.Controls.Button]::ClickEvent
+    $hostField = $view.FindName('ServerHost')
+    $portField = $view.FindName('GamePort')
+    $manifest = $view.FindName('ManifestUrl')
+    $play = $view.FindName('PlayButton')
+    Check ($hostField.Text -eq $State.serverHost -and $portField.Text -eq [string]$State.serverPort) 'Stored server was not shown'
+    $hostField.Text = '2001:db8::3'
+    $portField.Text = 'invalid'
+    $play.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+    Check ($null -eq $view.Tag -and $view.FindName('ErrorText').Visibility -eq 'Visible') 'Launcher accepted an invalid port'
+    $portField.Text = '7777'
+    Check ($view.FindName('Hint').Text.Contains('http://[2001:db8::3]:3000')) 'Incorrect automatic manifest preview'
+    $portField.Text = '65535'
+    $play.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+    Check ($null -eq $view.Tag) 'Launcher accepted port 65535 without a manifest'
+    $manifest.Text = 'https://manifest.example.invalid/game'
+    $play.RaiseEvent([Windows.RoutedEventArgs]::new($click))
+    Check ($view.Tag.play -and $view.Tag.serverPort -eq 65535 -and $view.Tag.serverHttpUrl -eq $manifest.Text) 'Save and play did not select the custom endpoint'
+    $config = New-ServerWindow $view.Tag -Configure
+    Check ($config.FindName('PlayButton').Visibility -eq 'Collapsed' -and $config.FindName('ManifestUrl').Text -eq $manifest.Text) 'Settings-only view failed'
+    $config.FindName('GamePort').Text = '17777'
+    $config.FindName('ManifestUrl').Text = ''
+    $config.FindName('SaveButton').RaiseEvent([Windows.RoutedEventArgs]::new($click))
+    Check ($null -ne $config.Tag -and !$config.Tag.play -and $config.Tag.serverHttpUrl -eq '') 'Save did not select automatic settings'
+    $cancel = New-ServerWindow $State
+    $cancel.FindName('ServerHost').Text = 'discard.invalid'
+    $cancel.Close()
+    Check ($null -eq $cancel.Tag -and $State.serverHost -ne 'discard.invalid') 'Closing the launcher committed an edit'
+}
 try {
     Invoke-Setup 'fresh-install' $profile @() $true
     $before = Read-State
@@ -41,6 +74,7 @@ try {
     [IO.File]::WriteAllText($sentinel, $testId)
     Invoke-Setup 'repair-install' $profile @('/SERVER=friend.example.invalid','/PORT=17777') $true
     $after = Read-State
+    Test-Launcher $profile $after
     Check ($after.profileId -eq $before.profileId -and $after.owner -eq $before.owner) 'Repair changed the player identity'
     Check ([IO.File]::ReadAllText($sentinel) -eq $testId) 'Repair changed player data'
     Check ($after.runtime -ne $before.runtime -and -not [IO.Directory]::Exists($oldRuntime)) 'Repair failed to replace the previous managed runtime'
@@ -63,7 +97,7 @@ try {
     Invoke-Setup 'foreign-folder' $foreign @() $false
     Check ([IO.File]::ReadAllText((Join-Path $foreign 'keep.txt')) -eq $testId) 'Unrelated directory was changed'
     [ordered]@{ freshInstall = $true; repair = $true; offlineIdentityPreserved = $true; playerDataPreserved = $true;
-        unrelatedFolderRefused = $true; verifiedAddressLibrary = $true; externalAddressArchiveSupplied = [bool]$AddressArchive; originalFilesCopied = $manifest.files.Count;
+        unrelatedFolderRefused = $true; launcherControlsVerified = $true; verifiedAddressLibrary = $true; externalAddressArchiveSupplied = [bool]$AddressArchive; originalFilesCopied = $manifest.files.Count;
         installerSha256 = (Get-FileHash -LiteralPath $Installer).Hash; launchedSkyrim = $false } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidenceRoot 'result.json') -Encoding UTF8
     Write-Output 'Installer acceptance checks passed.'
