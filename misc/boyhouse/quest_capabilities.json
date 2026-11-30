@@ -46,7 +46,7 @@
     "skymp5-client/src/index.ts": "e185d4048727db2ec03062dba69035c165d6315452f338d1272b688e211f615a",
     "skymp5-client/src/services/events/events.ts": "d4aa64c6b8b5c353fd6df9e3b2a23d2939157e19067399c8b21e5b86b3398c78",
     "skymp5-client/src/services/events/gameLoadEvent.ts": "697528280553f8d3be11ffbe28a99dca653b539c76b41bc872566bde4f1031b7",
-    "skymp5-client/src/services/services/actorFactionsService.ts": "073d0570d40f6e631857af628e01663eaa320f5a830cd3e4678f8d9fbb3a8345",
+    "skymp5-client/src/services/services/actorFactionsService.ts": "0079ca2f3e5ad813d1ded7562c0ce7600b99900f4bf616bc0ca9ce372fc90e7f",
     "skymp5-client/src/services/services/campaignProjectionService.ts": "2ad909b8218757eaac473ac3787c85bb1d5ad19119fbc28948e00d8e3b9dbdd8",
     "skymp5-client/src/services/services/campaignQuestService.ts": "cb03df95eddf55706138f0876e162eec1214b8d3555bd0b80ad444baa64e89cb",
     "skymp5-client/src/services/services/clientListener.ts": "36dcc034f8bd564f9a08c98dd243956c06ed70e7061f62151b95aa35ac879b43",

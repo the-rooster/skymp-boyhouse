@@ -321,6 +321,18 @@ function serviceFixture(storage = {}) {
   return { ...n, service, events, emitter, storage, closed: () => closed,
     update: () => events.emit('update'), tick: () => events.emit('tick') };
 }
+test('fresh platform storage boots the faction service, reuses its state on reload and rejects an unknown version', () => {
+  const sp = {};
+  const proxy = fs.readFileSync(path.resolve(root, '../skyrim-platform/src/platform_se/skyrim_platform/assets/storageProxy.js'), 'utf8');
+  vm.runInNewContext(proxy)(sp);
+  assert.equal(typeof sp.storage.boyhouseActorFactionLeases, 'function');
+  const first = serviceFixture(sp.storage);
+  assert.equal(first.service.leases.state.version, 1);
+  assert.equal(serviceFixture(sp.storage).service.leases.state, first.service.leases.state);
+  sp.storage.boyhouseActorFactionLeases = { version: 2 };
+  assert.throws(() => serviceFixture(sp.storage), /Unsupported actor faction lease state/);
+});
+
 const spawn = entries => ({ idx: 7, isMe: true, customPropsJsonDumps: entries === undefined ? [] : [
   { propName: 'campaignFactions', propValueJsonDump: JSON.stringify(entries) },
 ] });

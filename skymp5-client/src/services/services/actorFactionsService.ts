@@ -25,7 +25,8 @@ export class ActorFactionsService extends ClientListener {
     constructor(private sp: Sp, private controller: CombinedController) {
         super();
         const key = 'boyhouseActorFactionLeases';
-        const stored = sp.storage[key] as ActorFactionLeaseState | undefined;
+        // Skyrim Platform returns a callable placeholder when reading a missing key.
+        const stored = key in sp.storage ? sp.storage[key] as ActorFactionLeaseState : undefined;
         if (stored !== undefined && stored.version !== 1) throw Error('Unsupported actor faction lease state');
         this.leases = new ActorFactionLeases(sp, stored || ActorFactionLeases.createState());
         sp.storage[key] = this.leases.state;
