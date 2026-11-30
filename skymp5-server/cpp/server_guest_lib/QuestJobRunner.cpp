@@ -725,6 +725,17 @@ QuestJobTime QuestJobRunner::Now()
   return time;
 }
 
+uint64_t QuestJobRunner::StoryUtcMilliseconds()
+{
+  const auto sample = Now();
+  if (!storyClockOrigin)
+    storyClockOrigin = sample;
+  const auto elapsed = sample.steadyMs - storyClockOrigin->steadyMs;
+  if (elapsed > 9007199254740991ULL - storyClockOrigin->unixMs)
+    throw std::runtime_error("Story server clock exceeds its UTC range");
+  return storyClockOrigin->unixMs + elapsed;
+}
+
 void QuestJobRunner::SetClock(QuestJobClock replacement)
 {
   if (!replacement || stopped || pumping ||
@@ -739,6 +750,7 @@ void QuestJobRunner::SetClock(QuestJobClock replacement)
     throw std::runtime_error("Cannot replace an armed quest clock");
   clock = std::move(replacement);
   lastSteadyMs.reset();
+  storyClockOrigin.reset();
 }
 
 void QuestJobRunner::SetSchedulerFixtureContent(

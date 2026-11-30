@@ -108,6 +108,8 @@ export interface ScampServer {
   resumeCampaignActor(userId: number, actorId: number, expectedPhase: string,
     area: CampaignResumeArea): CampaignResumeState | null;
   setCampaignSceneFacingCapability(probe: ((owner: number) => boolean) | null): void;
+  captureCampaignActorDialogue(ownerId: number, firstNpc: number, secondNpc: number):
+    () => ReturnType<ScampServer["startCampaignActorDialogue"]> | {status: "clock-initialized"};
   startCampaignActorDialogue(ownerId: number, firstNpc: number, secondNpc: number, gameHours: number, expectedRevision?: number):
     | {status: "submitted"; sequence: number; storyDialogueDelivery?: {
         location: number; actor1Original: number; actor2Original: number;

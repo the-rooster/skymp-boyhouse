@@ -14,6 +14,10 @@ public:
   using FormKey = std::function<std::string(uint32_t)>;
 
   class Proposal;
+  // UTC belongs to the server. An absent anchor identifies an older schedule
+  // whose last explicit game-hour value has no known relationship to UTC.
+  static uint64_t ClockAnchor(const Json& story);
+  static double GameHoursAt(const Json& story, uint64_t observedUtcMs);
   static Json Fresh(const std::string& owner, uint64_t randomSeed);
   static void ValidateSaved(const Json& history, const std::string& owner,
                             double gameHours);

@@ -15,6 +15,12 @@ class StoryEventRouteIndex;
 class QuestStartSceneIndex;
 }
 
+struct CampaignStoryObservation
+{
+  uint64_t utcMs;
+  uint64_t journalRevision;
+};
+
 class QuestScriptRuntime
 {
 public:
@@ -80,11 +86,17 @@ public:
     nlohmann::json result;
     std::shared_ptr<const SaveReceipt> receipt;
   };
+  // Validate the ordered private participants when a trusted event is
+  // observed.
+  static CampaignStoryObservation CaptureActorDialogue(
+    MpActor& owner, const ActorDialogue& dialogue);
   static StoryStart StartActorDialogue(
     MpActor& owner, const ActorDialogue& dialogue,
     const espm::QuestStartSceneIndex& scenes,
-    const std::vector<PexScript::Lazy>& scripts, double gameHours,
-    std::optional<uint64_t> expectedRevision = {}, bool canFace = false);
+    const std::vector<PexScript::Lazy>& scripts,
+    std::optional<double> explicitHours,
+    std::optional<uint64_t> expectedRevision = {},
+    const CampaignStoryObservation* observation = nullptr, bool canFace = false);
   static nlohmann::json StoryHandoff(MpActor& owner);
   static std::shared_ptr<const SaveReceipt> AcknowledgeStoryHandoff(
     MpActor& owner, uint64_t sequence);

@@ -106,6 +106,28 @@ void Validate(const Json& history, const std::string& owner, double now)
 }
 }
 
+uint64_t StoryQuestSchedule::ClockAnchor(const Json& story)
+{
+  return Integer(story.at("clockUtcMs"), maxRevision);
+}
+
+double StoryQuestSchedule::GameHoursAt(const Json& story,
+                                       uint64_t observedUtcMs)
+{
+  const auto anchor = ClockAnchor(story);
+  Require(observedUtcMs <= maxRevision, "Invalid story UTC observation");
+  const auto last = Hour(story.at("schedule").at("gameHours"));
+  const auto elapsed = std::max(anchor, observedUtcMs) - anchor;
+  const auto hours = last + static_cast<double>(elapsed) / 3600000.0;
+  // Extremely large explicit legacy values cannot represent the millisecond
+  // immediately before a cooldown boundary. Refuse to expire them early.
+  Require(std::nextafter(hours, std::numeric_limits<double>::infinity()) -
+              hours <
+            1.0 / 3600000.0,
+          "Story hour exceeds server clock precision");
+  return hours;
+}
+
 StoryQuestSchedule::Json StoryQuestSchedule::Fresh(const std::string& owner,
                                                    uint64_t seed)
 {

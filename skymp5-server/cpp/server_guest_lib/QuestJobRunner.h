@@ -207,6 +207,9 @@ public:
   void Retry(MpActor& actor, const Request& command);
   // Trusted dependency injection. Changing an armed live clock is refused.
   void SetClock(QuestJobClock clock);
+  // Real elapsed milliseconds while this server is up, anchored to UTC for
+  // comparison with story checkpoints written by previous processes.
+  uint64_t StoryUtcMilliseconds();
   void SetSchedulerFixtureContent(const MetadataOverrides& overrides,
                                   const std::vector<PexScript::Lazy>& scripts);
 
@@ -338,6 +341,7 @@ private:
   uint32_t lastPumpedOwner = 0;
   QuestJobClock clock;
   std::optional<uint64_t> lastSteadyMs;
+  std::optional<QuestJobTime> storyClockOrigin;
   std::optional<FixtureContent> schedulerFixture;
   std::map<uint32_t, CampaignWork> scheduled;
   std::map<uint32_t, Barrier> barriers;

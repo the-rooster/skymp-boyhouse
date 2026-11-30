@@ -3,6 +3,7 @@
 #include "CampaignReferenceFactory.h"
 #include "CampaignReferenceScripts.h"
 #include "CampaignVisibilityBarrier.h"
+#include "QuestJobRunner.h"
 #include "QuestJournal.h"
 #include "QuestVmState.h"
 #include "TestUtils.hpp"
@@ -5027,4 +5028,126 @@ TEST_CASE("Original activation-parent restriction survives private allocation",
   REQUIRE_THROWS_WITH(copy.Activate(owner),
                       Catch::Matchers::ContainsSubstring(
                         "Only activation parents can activate this object"));
+}
+
+TEST_CASE("Bannered Mare migrates a legacy story without expiring its "
+          "original cooldown",
+          "[Quest][StoryClock][espm]")
+{
+  struct Storage : RuntimeIntegrationStorage
+  {
+    bool SupportsUpsertResults() const noexcept override { return true; }
+    void UpsertWithResult(std::vector<std::optional<MpChangeForm>>&& forms,
+                          const UpsertResultCallback& complete) override
+    {
+      Upsert(std::move(forms), [&] { complete(nullptr); });
+    }
+  };
+  PartOne server;
+  server.AttachEspm(&GetEspmLoader());
+  server.AttachSaveStorage(std::make_shared<Storage>());
+  auto& world = server.worldState;
+  world.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+    (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa")
+      .string()
+      .c_str()));
+  auto scripts = QuestScriptRuntime::LoadScripts(world);
+  const espm::StoryEventRouteIndex routes(world.GetEspm().GetBrowser());
+  const espm::QuestStartSceneIndex scenes(world.GetEspm().GetBrowser());
+  constexpr uint64_t initialUtc = 1800000000000, day = 24 * 3600000;
+  uint64_t utc = initialUtc;
+  world.GetQuestJobs().SetClock([&] { return QuestJobTime{ utc, 1 }; });
+  constexpr uint32_t id = 0xff009000, quest = 0x17f32;
+  auto& owner = world.GetFormAt<MpActor>(
+    server.CreateActor(id, { 0, 0, 0 }, 0, 0x1605e, 9876));
+  QuestJournal::InitializeNewStory(owner, 7);
+  owner.SetWorldInstance("campaign:" + std::to_string(id) + ":inn");
+  owner.SetPropertyValueDump(
+    QuestJournal::kEnabled,
+    nlohmann::json::array({ "17f32:Skyrim.esm" }).dump(), false, false);
+  CampaignReferenceFactory::Ensure(owner, { 0x1a66e, 0x1a671 }, 1);
+  const QuestScriptRuntime::ActorDialogue event{
+    *CampaignReferenceBinding::Resolve(owner, 0x1a66e).AsActor(),
+    *CampaignReferenceBinding::Resolve(owner, 0x1a671).AsActor(), routes
+  };
+  const auto start = [&](std::optional<double> hours, uint64_t observed,
+                         uint64_t revision) {
+    uint64_t journalRevision;
+    QuestJournal::Story(owner, &journalRevision);
+    CampaignStoryObservation capture{ observed, journalRevision };
+    return QuestScriptRuntime::StartActorDialogue(owner, event, scenes,
+                                                  scripts, hours, revision,
+                                                  hours ? nullptr : &capture);
+  };
+  const auto saved = [&] { return QuestJournal::Story(owner); };
+  REQUIRE(saved().at("clockUtcMs") == utc);
+  REQUIRE(start(100, utc, 0).result.at("status") == "submitted");
+  REQUIRE(QuestScriptRuntime::AcknowledgeStoryHandoff(owner, 1));
+  // Restore the exact pre-clock journal representation. The previous explicit
+  // 100 game hours have no known UTC epoch. Do not grant this month of
+  // downtime.
+  auto old = nlohmann::json::parse(
+    owner.GetDynamicFields().GetValueDump(QuestJournal::kProperty));
+  old.at("story").erase("clockUtcMs");
+  owner.SetPropertyValueDump(QuestJournal::kProperty, old.dump(), false,
+                             false);
+  utc += day * 30;
+  const auto preMigration =
+    QuestScriptRuntime::CaptureActorDialogue(owner, event);
+  const auto initialized = start({}, utc, 1);
+  REQUIRE(initialized.receipt);
+  REQUIRE(initialized.result.at("status") == "clock-initialized");
+  const auto superseded = QuestScriptRuntime::StartActorDialogue(
+    owner, event, scenes, scripts, {}, {}, &preMigration);
+  REQUIRE(superseded.result.at("blocker").at("code") == "story.stale-event");
+  const auto anchored = saved();
+  REQUIRE(anchored.at("clockUtcMs") == utc);
+  REQUIRE(anchored.at("schedule") == old.at("story").at("schedule"));
+
+  const auto cannotStart = [&](uint64_t observed) {
+    try {
+      auto attempt = start({}, observed, 1);
+      REQUIRE_FALSE(attempt.receipt);
+      REQUIRE(attempt.result.at("status") == "blocked");
+    } catch (const std::runtime_error& e) {
+      REQUIRE(std::string(e.what()).find("adapter is not enabled") !=
+              std::string::npos);
+    }
+    REQUIRE(saved() == anchored);
+  };
+  const auto observation = utc + day - 1;
+  cannotStart(utc - day); // backward correction
+  utc += day;             // delivery has crossed the 24-hour boundary
+  cannotStart(observation);
+  REQUIRE(start({}, utc, 0).result.at("blocker").at("code") ==
+          "story.stale-event");
+  REQUIRE(saved() == anchored);
+  const auto repeat = start({}, utc, 1);
+  REQUIRE(repeat.receipt);
+  REQUIRE(repeat.result.at("storySelection").at("questId") == quest);
+  REQUIRE(saved().at("schedule").at("gameHours") == 124);
+  REQUIRE(saved().at("clockUtcMs") == utc);
+  REQUIRE(start({}, utc, 1).result.at("blocker").at("code") ==
+          "story.stale-event");
+}
+
+TEST_CASE("Running story time ignores wall corrections and resumes from UTC",
+          "[Quest][StoryClock]")
+{
+  constexpr uint64_t day = 86400000, base = 1800000000000;
+  QuestJobTime sample{ base, 1000 };
+  PartOne first;
+  auto& clock = first.worldState.GetQuestJobs();
+  clock.SetClock([&] { return sample; });
+  REQUIRE(clock.StoryUtcMilliseconds() == base);
+  sample.unixMs -= day;
+  sample.steadyMs += 60000;
+  REQUIRE(clock.StoryUtcMilliseconds() == base + 60000);
+  sample.unixMs += 3 * day;
+  sample.steadyMs += 60000;
+  REQUIRE(clock.StoryUtcMilliseconds() == base + 120000);
+  PartOne second;
+  auto& restored = second.worldState.GetQuestJobs();
+  restored.SetClock([&] { return sample; });
+  REQUIRE(restored.StoryUtcMilliseconds() == base + 2 * day);
 }

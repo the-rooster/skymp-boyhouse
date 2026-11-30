@@ -211,3 +211,40 @@ TEST_CASE("Priority story entries keep their order through cooldown and cycle re
   }
   REQUIRE(history.at("nodes").at(Key(node.id)).at("cycle") == 1);
 }
+
+TEST_CASE(
+  "Server story hours preserve the captured 24-hour boundary on recovery",
+  "[StoryQuestSchedule][StoryClock]")
+{
+  const uint64_t anchor = 1800000000000, day = 24 * 3600000;
+  auto node = RandomNode();
+  node.quests.resize(1);
+  node.quests[0].resetHours = 576; // Bannered Mare authored 24 game hours
+  auto schedule = Schedule::Fresh(owner, 7);
+  REQUIRE(Inspect(schedule, node, 100).Prepare().Stage(schedule));
+  Schedule::Json story = { { "schedule", schedule },
+                           { "clockUtcMs", anchor } };
+  const auto restored = Schedule::Json::parse(story.dump());
+  const auto due = [&](uint64_t observed) {
+    return Inspect(restored.at("schedule"), node,
+                   Schedule::GameHoursAt(restored, observed))
+      .Probe()
+      .check.verdict;
+  };
+  REQUIRE(Schedule::GameHoursAt(restored, anchor - day) == 100);
+  REQUIRE(due(anchor - day) == Verdict::Reject);
+  REQUIRE(due(anchor + day - 1) == Verdict::Reject);
+  REQUIRE(due(anchor + day) == Verdict::Pass);
+  REQUIRE(Schedule::GameHoursAt(restored, anchor + 3 * day) == 172);
+  REQUIRE(story == restored);
+  story.erase("clockUtcMs");
+  REQUIRE_THROWS(Schedule::GameHoursAt(story, anchor));
+  for (auto invalid : { Schedule::Json(-1), Schedule::Json(1.25),
+                        Schedule::Json(9007199254740992ull) }) {
+    story["clockUtcMs"] = invalid;
+    REQUIRE_THROWS(Schedule::GameHoursAt(story, anchor));
+  }
+  story["clockUtcMs"] = anchor;
+  story["schedule"]["gameHours"] = 1e30;
+  REQUIRE_THROWS(Schedule::GameHoursAt(story, anchor + day - 1));
+}

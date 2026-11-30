@@ -525,12 +525,16 @@ void Validate(const Json& ledger, bool validateHeap = true)
     throw std::runtime_error("Quest jobs require private journal schema two");
   if (ledger.contains("story")) {
     const auto& story = ledger.at("story");
-    if (!story.is_object() || story.size() != 2 || !story.contains("pending"))
+    if (!story.is_object() ||
+        story.size() != (story.contains("clockUtcMs") ? 3 : 2) ||
+        !story.contains("pending"))
       throw std::runtime_error("Invalid campaign story state");
     const auto& schedule = story.at("schedule");
     StoryQuestSchedule::ValidateSaved(schedule,
                                       schedule.at("owner").get<std::string>(),
                                       schedule.at("gameHours").get<double>());
+    if (story.contains("clockUtcMs"))
+      StoryQuestSchedule::ClockAnchor(story);
     const auto& handoff = story.at("pending");
     if (!handoff.is_null()) {
       const bool hasEndFlag = handoff.contains("stopQuestOnEnd");
@@ -803,10 +807,13 @@ void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed,
       owner.GetDynamicFields().GetValueDump(kProperty) != "null")
     throw std::runtime_error("New story requires a freshly created player");
   auto journal = ReadDump("null");
-  journal["story"] = { { "schedule",
-                         StoryQuestSchedule::Fresh(
-                           owner.GetChangeForm().formDesc.ToString(), seed) },
-                       { "pending", nullptr } };
+  journal["story"] = {
+    { "schedule",
+      StoryQuestSchedule::Fresh(owner.GetChangeForm().formDesc.ToString(),
+                                seed) },
+    { "pending", nullptr },
+    { "clockUtcMs", owner.GetParent()->GetQuestJobs().StoryUtcMilliseconds() }
+  };
   // The new actor has no prior journal and no assignment. Publish its entire
   // birth state in one change-form field before login or storage can observe
   // it.
@@ -837,7 +844,7 @@ void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed,
   owner.SetPropertyValueDump(kProperty, journal.dump(), false, false);
 }
 
-nlohmann::json QuestJournal::Story(MpActor& owner)
+nlohmann::json QuestJournal::Story(MpActor& owner, uint64_t* journalRevision)
 {
   if (&Owner(owner) != &owner)
     throw std::runtime_error(
@@ -850,6 +857,8 @@ nlohmann::json QuestJournal::Story(MpActor& owner)
       owner.GetChangeForm().formDesc.ToString())
     throw std::runtime_error(
       "Story history belongs to another campaign owner");
+  if (journalRevision)
+    *journalRevision = journal.at("revision").get<uint64_t>();
   return story;
 }
 
