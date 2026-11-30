@@ -62,7 +62,8 @@ export class ActivationService extends ClientListener {
         this.controller.emitter.emit("sendMessage", {
             message: {
                 t: MsgType.Activate,
-                data: { caster, target, isSecondActivation: false }
+                data: { caster, target, isSecondActivation: false,
+                    ...(caster === 0x14 && this.sp.Actor.from(e.target)?.isDead() ? {corpseLootVersion: 1} : {}) }
             },
             reliability: "reliable"
         });

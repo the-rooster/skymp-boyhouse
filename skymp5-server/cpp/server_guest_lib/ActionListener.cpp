@@ -864,6 +864,8 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
       (msg.data.caster != 0x14 || !targetPtr->GetListeners().count(ac)))
     return; // A network request represents the subscribing player's own
             // action.
+  if (targetPtr->IsPrivateCorpse() && !msg.data.isSecondActivation &&
+      (msg.data.caster != 0x14 || msg.data.corpseLootVersion != 1)) return;
   bool activated = false;
   if (msg.data.caster == 0x14) {
     activated =
@@ -875,7 +877,8 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
                         msg.data.isSecondActivation);
   }
   if (activated && !msg.data.isSecondActivation && msg.data.caster == 0x14 &&
-      targetPtr->AsActor() && targetPtr->AsActor()->GetProfileId() < 0) {
+      targetPtr->AsActor() && !targetPtr->AsActor()->IsDead() &&
+      targetPtr->AsActor()->GetProfileId() < 0) {
     for (const auto& listener : partOne.GetListeners()) {
       if (partOne.serverState.ActorByUser(rawMsgData.userId) != ac ||
           ac->GetWorldInstance().empty() ||
@@ -951,7 +954,7 @@ void ActionListener::OnTakeItem(const RawMessageData& rawMsgData,
   static_cast<Inventory::ExtraData&>(entry) =
     static_cast<const Inventory::ExtraData&>(msg);
 
-  ref.TakeItem(*actor, entry);
+  ref.TakeItem(*actor, entry, msg.corpseCountBefore);
 }
 
 void ActionListener::OnDropItem(const RawMessageData& rawMsgData,

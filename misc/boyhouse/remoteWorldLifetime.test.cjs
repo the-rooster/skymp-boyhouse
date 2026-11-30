@@ -38,7 +38,7 @@ for (const inProps of [false, true]) test(`initial corpse state from ${inProps ?
   assert.equal(model.movement.isDead, false); assert.equal(model.isDead, false);
 });
 
-function fixture(storage = {}) {
+function fixture(storage = {}, corpse = false) {
   const events = new EventEmitter(), emitter = new EventEmitter(), calls = [], ragdolls = [], guards = [];
   let connected = true, platformLoad = false, handle = 20, frame = 0, menu = false, now = 10000;
   let valueFailure, onValue = () => {}, actorAvailable = true;
@@ -46,7 +46,7 @@ function fixture(storage = {}) {
   const reference = id => {
     const captured = frame;
     const valid = () => assert.equal(frame, captured, 'Native reference escaped its frame');
-    return { getFormID() { valid(); return id; }, getBaseObject: () => ({ getType: () => 28, getName: () => 'Chest' }),
+    return { getFormID() { valid(); return id; }, isDead: () => corpse, is3DLoaded: () => true, getBaseObject: () => ({ getType: () => corpse ? 43 : 28, getName: () => corpse ? 'Spider' : 'Chest' }),
       activate() { valid(); calls.push(['activate', id]); },
       playAnimation(name) { valid(); calls.push(['animation', id, name]); return false; },
       setDisplayName() {}, getFurnitureReference: () => null,
@@ -64,11 +64,18 @@ function fixture(storage = {}) {
     Cell: { from: value => value }, WorldSpace: { from: value => value },
     Ui: { isMenuOpen: () => menu },
     TESModPlatform: { moveRefrToPosition: (ref, _cell, _world, ...pos) => calls.push(['move', ref.getFormID(), ...pos]) },
-    FormType: { Container: 28, Furniture: 40 },
+    FormType: { Container: 28, Furniture: 40, NPC: 43 },
     interruptCast: () => calls.push(['interrupt']), castSpellImmediate: () => calls.push(['cast']),
     applyAnimationVariablesToActor: () => { calls.push(['anim-vars']); return true; },
   };
+  let corpseWritten = false;
   const dependencies = {
+    '../../sync/inventory': {
+      isInventorySettled: () => corpseWritten,
+      applyInventory: (_actor, _inventory, _protected, _ignoreWorn, resetBase) => {
+        assert.equal(resetBase, false); corpseWritten = true; calls.push(['corpse-inventory']);
+      },
+    },
     skyrimPlatform: sp, '../../messages': { MsgType: { Activate: 12 } },
     '../../extensions/objectReferenceEx': { ObjectReferenceEx: { dealWithRef: () => calls.push(['configure']) } },
     '../../lib/idManager': { IdManager }, '../../lib/nameof': { nameof: name => name },
@@ -490,6 +497,22 @@ test('death recovery retires the view instead of deleting a native actor directl
   f.emitter.on('applyDeathStateEvent', () => { throw new f.RespawnNeededError(); });
   f.event('deathStateContainerMessage', { tIsDead: { idx: 1, propName: 'isDead', data: false } }); f.update();
   assert.deepEqual(f.calls.filter(c => c[0] === 'destroy-view'), [['destroy-view', 0]]);
+});
+
+test('corpse inventory is applied to its copy and partial takes carry the prior count until close', () => {
+  const f = fixture({}, true), target = 0xff000012;
+  f.forms.set(target, true); f.create(create(3, target, false)); f.update();
+  const sent = []; f.emitter.on('sendMessage', event => sent.push(event));
+  f.event('openContainerMessage', {target, corpseInventory: {entries: [{baseId:44, count:3}]}});
+  f.update(100); f.update(10); f.menu(true); f.update(100);
+  assert.deepEqual(f.calls.filter(c => ['corpse-inventory', 'activate'].includes(c[0])),
+    [['corpse-inventory'], ['activate', target]]);
+  assert.equal(f.server.takeCorpseCountBefore(target+1,44,1), undefined);
+  assert.equal(f.server.takeCorpseCountBefore(target,44,1),3);
+  assert.equal(f.server.takeCorpseCountBefore(target,44,1),2);
+  f.menu(false); f.update(100);
+  assert.equal(sent.length, 1); assert.equal(sent[0].message.data.isSecondActivation,true);
+  assert.equal(f.server.takeCorpseCountBefore(target,44,1), undefined);
 });
 
 test('container close sends one activation and a reset cancels its old menu poll', () => {

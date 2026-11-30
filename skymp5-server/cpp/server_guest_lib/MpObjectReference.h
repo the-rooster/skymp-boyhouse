@@ -150,7 +150,9 @@ public:
   void SetHarvested(bool harvested);
   void SetOpen(bool open);
   void PutItem(MpActor& actor, const Inventory::Entry& entry);
-  void TakeItem(MpActor& actor, const Inventory::Entry& entry);
+  bool IsPrivateCorpse();
+  void TakeItem(MpActor& actor, const Inventory::Entry& entry,
+                std::optional<uint32_t> corpseCountBefore = {});
   void SetRelootTime(std::chrono::system_clock::duration newRelootTime);
   void SetChanceNoneOverride(uint8_t chanceNone);
   void SetCellOrWorld(const FormDesc& worldOrCell);
@@ -303,6 +305,7 @@ private:
   uint32_t baseId = 0;
   MpActor* occupant = nullptr;
   uint64_t furnitureOccupantEpoch = 0, furnitureReferenceEpoch = 0;
+  std::function<bool()> corpseLootAccess;
   std::shared_ptr<OccupantDestroyEventSink> occupantDestroySink;
   std::shared_ptr<OccupantDisableEventSink> occupantDisableSink;
   std::optional<std::chrono::system_clock::duration> relootTimeOverride;

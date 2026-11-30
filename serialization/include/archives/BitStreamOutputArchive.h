@@ -20,6 +20,12 @@ public:
   {
   }
 
+  template <class T>
+  void TrailingField(const char* key, std::optional<T>& value)
+  {
+    if (value) Serialize(key, *value);
+  }
+
   template <IntegralConstant T>
   BitStreamOutputArchive& Serialize(const char* key, T& value)
   {

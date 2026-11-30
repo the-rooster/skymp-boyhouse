@@ -1,6 +1,7 @@
 #pragma once
 #include "../server_guest_lib/Inventory.h"
 #include "MessageBase.h"
+#include "TrailingField.h"
 #include "MsgType.h"
 #include <type_traits>
 
@@ -20,9 +21,11 @@ struct TakeItemMessage
       .Serialize("target", target);
 
     ExtraData::Serialize(archive);
+    SerializeTrailingField(archive, "corpseCountBefore", corpseCountBefore);
   }
 
   uint32_t baseId = 0;
   uint32_t count = 0;
   uint32_t target = 0;
+  std::optional<uint32_t> corpseCountBefore;
 };

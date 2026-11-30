@@ -1,5 +1,6 @@
 #pragma once
 #include "Faction.h"
+#include "Inventory.h"
 #include "QuestJobState.h"
 #include "SaveReceipt.h"
 #include <cstdint>
@@ -134,6 +135,9 @@ public:
   static bool HasActiveTransaction() noexcept;
   static const Inventory& ReadInventory(MpActor& actor,
                                         MpObjectReference& target);
+  static void TakePrivateCorpseItem(MpActor& actor, MpActor& corpse,
+                                    const Inventory::Entry& item, uint32_t before,
+                                    const std::function<bool()>& current);
   static void EditInventory(MpActor& actor, MpObjectReference& target,
                             const std::function<void(Inventory&)>& edit);
   // Snapshot physical state without loading a shared original. The owner and

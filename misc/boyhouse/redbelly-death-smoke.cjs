@@ -22,6 +22,15 @@ async function run({server, sleep, players, acknowledge, prepared, command, turn
   const [owner, visitor, outsider] = players;
   const initialGold = players.map(p => gold(server, p.actor));
   const corpses = [];
+  let transfer;
+  const itemCount = (actor, baseId) => server.get(actor, "inventory").entries
+    .filter(item => item.baseId === baseId).reduce((sum, item) => sum + item.count, 0);
+  const send = (player, message) => player.bot.send({t:34, epoch:player.replica.packetEpoch, message});
+  const waitCount = async (actor, baseId, wanted) => {
+    const end = Date.now() + 5000;
+    while (itemCount(actor, baseId) !== wanted && Date.now() < end) await sleep(25);
+    assert.equal(itemCount(actor, baseId), wanted);
+  };
   // Cell crossing and walking between placements use fixture positioning.
   // Original dialogue and ordinary hit messages earn every quest stage.
   async function travel(worldOrCell, pos, area) {
@@ -71,6 +80,26 @@ async function run({server, sleep, players, acknowledge, prepared, command, turn
     assert.equal(ledger(server, owner).revision, revision);
     checkOther(server, visitor);
     checkOther(server, outsider);
+    if (i === 0) {
+      const {baseId} = server.get(target, "inventory").entries.find(e => e.count > 0);
+      const before = itemCount(target, baseId), collectorBefore = itemCount(visitor.actor, baseId);
+      const loot = {t:9, baseId, count:1, target, corpseCountBefore:before};
+      const activate = (p, close = false, eligible = true) => send(p, {t:6, data:{
+        target, caster:0x14, isSecondActivation:close, ...(eligible ? {corpseLootVersion:1} : {}),
+      }});
+      activate(visitor, false, false); send(visitor, loot); await sleep(80);
+      assert.equal(itemCount(target, baseId), before, "Older clients cannot acquire a corpse inventory session");
+      activate(visitor); send(outsider, loot); send(owner, loot); await sleep(80);
+      assert.equal(itemCount(target, baseId), before, "Only the opener can take the item");
+      activate(visitor, true); send(visitor, loot); await sleep(80);
+      assert.equal(itemCount(target, baseId), before, "Closed corpse cannot transfer items");
+      activate(visitor); send(visitor, loot); await waitCount(visitor.actor, baseId, collectorBefore + 1);
+      assert.equal(itemCount(target, baseId), before - 1);
+      send(visitor, loot); await sleep(80);
+      assert.equal(itemCount(visitor.actor, baseId), collectorBefore + 1, "Replayed packet cannot transfer twice");
+      activate(visitor, true);
+      transfer = {baseId, collectorAfter:collectorBefore+1};
+    }
     corpses.push({original, copy:target, hits, stage:saved.quests[key].stage, loot:server.get(target,"inventory")});
   }
   const saved = ledger(server,owner);
@@ -102,7 +131,7 @@ async function run({server, sleep, players, acknowledge, prepared, command, turn
   for (const [i,p] of players.entries())
     assert.equal(gold(server,p.actor), initialGold[i] + (i === 0 ? 500 : 0));
   const finalGold = players.map(p => gold(server,p.actor));
-  const proof = {finalGold, owner:owner.actor, visitor:visitor.actor, outsider:outsider.actor, corpses};
+  const proof = {finalGold, transfer, owner:owner.actor, visitor:visitor.actor, outsider:outsider.actor, corpses};
   const keys = [owner.actor, ...corpses.map(c=>c.copy)].map(id=>server.getDescFromId(id));
   const deadline = Date.now()+15000;
   for (;;) {
@@ -133,11 +162,14 @@ if (require.main === module) {
   for (const [i,id] of [proof.owner,proof.visitor,proof.outsider].entries())
     assert.equal(gold(server,id),proof.finalGold[i]);
   assert.equal(ledger(server,{actor:proof.owner}).completedDialogue["6a6fa:Skyrim.esm"], true);
+  const {baseId, collectorAfter} = proof.transfer;
+  assert.equal(server.get(proof.visitor, "inventory").entries.filter(e => e.baseId === baseId)
+    .reduce((n, e) => n + e.count, 0), collectorAfter);
   for (const corpse of proof.corpses) {
     assert.equal(server.get(corpse.copy,"isDead"),true);
     assert.equal(server.get(corpse.copy,"percentages").health,0);
     assert.deepEqual(server.get(corpse.copy,"inventory"),corpse.loot);
   }
-  fs.writeSync(1, JSON.stringify({restoredCorpses:proof.corpses.length, earnedOwnerStage:200, originalGoldReward:500, visitorStage:10, outsiderStage:10}) + "\n");
+  fs.writeSync(1, JSON.stringify({restoredCorpses:proof.corpses.length, earnedOwnerStage:200, originalGoldReward:500, corpseTransfer:proof.transfer, visitorStage:10, outsiderStage:10}) + "\n");
   process.exit(0);
 }

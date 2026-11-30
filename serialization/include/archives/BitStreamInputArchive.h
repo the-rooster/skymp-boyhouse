@@ -20,6 +20,15 @@ public:
   {
   }
 
+  // Older packet versions end here, possibly with byte-alignment padding.
+  template <class T>
+  void TrailingField(const char* key, std::optional<T>& value)
+  {
+    if (bs.GetNumberOfUnreadBits() < 8) return;
+    value.emplace();
+    Serialize(key, *value);
+  }
+
   template <IntegralConstant T>
   BitStreamInputArchive& Serialize(const char* key, T&)
   {

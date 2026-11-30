@@ -445,10 +445,11 @@ export const applyInventory = (
   refr: ObjectReference,
   newInventory: Inventory,
   enableCrashProtection: boolean,
-  ignoreWorn = false
+  ignoreWorn = false,
+  resetSharedBase = true
 ): boolean => {
   if (refr.getFormID() === 0x14 && preflightPlayerInventory(refr, newInventory)) return true;
-  resetBase(refr);
+  if (resetSharedBase) resetBase(refr);
   const diff = getDiff(newInventory, getInventory(refr), ignoreWorn).entries;
 
   let res = true;

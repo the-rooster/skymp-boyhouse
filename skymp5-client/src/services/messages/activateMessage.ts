@@ -9,4 +9,5 @@ interface ActivateMessageData {
     caster: number;
     target: number;
     isSecondActivation: boolean;
+    corpseLootVersion?: number;
 }

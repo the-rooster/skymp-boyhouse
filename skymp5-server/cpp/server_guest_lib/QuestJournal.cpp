@@ -78,6 +78,7 @@ struct Transaction
   uint32_t birthQuest = 0;
   uint32_t dialogueQuest = 0;
   MpActor* dying = nullptr;
+  MpActor* corpseLooter = nullptr;
   std::set<std::pair<uint32_t, uint16_t>> deathStages;
 };
 thread_local Transaction* transaction = nullptr;
@@ -410,9 +411,10 @@ Transaction::InventoryEdit& InventoryTarget(MpActor& actor,
       throw std::runtime_error(
         "Inventory target is not in the owner's private instance");
     const auto form = target.GetChangeForm();
-    if (target.AsActor() && (form.profileId >= 0 || target.GetBaseId() == 7))
+    if (&target != transaction->corpseLooter && target.AsActor() &&
+        (form.profileId >= 0 || target.GetBaseId() == 7))
       throw std::runtime_error("Quest inventory cannot target another player");
-    if (!form.baseContainerAdded)
+    if (&target != transaction->corpseLooter && !form.baseContainerAdded)
       throw std::runtime_error("Campaign target inventory is not initialized");
   }
   const auto id = target.GetFormId();
@@ -1803,6 +1805,33 @@ void QuestJournal::StagePrivateDeath(MpActor& actor, MpActor& target,
   if (revision >= kMaxRevision)
     throw std::overflow_error("Quest revision exhausted");
   transaction->ledger["revision"] = revision + 1;
+}
+
+void QuestJournal::TakePrivateCorpseItem(MpActor& actor, MpActor& corpse,
+                                         const Inventory::Entry& item,
+                                         uint32_t before,
+                                         const std::function<bool()>& current)
+{
+  if (transaction || !item.count || !before || item.count > before ||
+      !current || !current())
+    throw std::runtime_error("Invalid private corpse transfer");
+  AtomicDurable(actor, [&] {
+    if (CampaignReferenceBinding::Context(corpse).first != &Owner(actor) ||
+        !corpse.IsDead() || corpse.GetProfileId() >= 0)
+      throw std::runtime_error("Expected an owned private corpse");
+    transaction->guestPickupCurrent = current;
+    transaction->corpseLooter = &actor;
+    EditInventory(actor, corpse, [&](Inventory& from) {
+      if (from.GetItemCount(item.baseId) != before)
+        throw std::runtime_error("Corpse inventory changed since selection");
+      from.RemoveItems({item});
+    });
+    EditInventory(actor, actor, [&](Inventory& into) {
+      if (into.GetItemCount(item.baseId) > UINT32_MAX - item.count)
+        throw std::runtime_error("Loot count exceeds inventory capacity");
+      into.AddItems({item});
+    });
+  });
 }
 
 void QuestJournal::EditInventory(MpActor& actor, MpObjectReference& target,

@@ -18,7 +18,7 @@ import { IdManager } from '../../lib/idManager';
 import { nameof } from '../../lib/nameof';
 import { setActorValuePercentage } from '../../sync/actorvalues';
 import { applyAppearanceToPlayer } from '../../sync/appearance';
-import { Inventory } from '../../sync/inventory';
+import { applyInventory, Inventory, isInventorySettled } from '../../sync/inventory';
 import { Movement } from '../../sync/movement';
 import { ModelApplyUtils } from '../../view/modelApplyUtils';
 import { FormModel, WorldModel } from '../../view/model';
@@ -220,6 +220,14 @@ export class RemoteServer extends ClientListener {
     const request = ++this.openRequest;
     const current = () => epoch() && request === this.openRequest;
     const activateAfter = Date.now() + 100; // Let preceding inventory updates apply.
+    this.corpse = undefined;
+    let applying = false;
+    const deadline = Date.now() + 10000;
+    const close = () => this.controller.emitter.emit('sendMessage', {
+      message: { t: messages.MsgType.Activate,
+        data: { caster: 0x14, target: msg.target, isSecondActivation: true } },
+      reliability: 'reliable',
+    });
     const activate = () => {
       if (Date.now() < activateAfter) { this.defer(activate, current); return; }
       const localId = remoteIdToLocalId(msg.target);
@@ -229,8 +237,32 @@ export class RemoteServer extends ClientListener {
       const sameReference = () => current() && remoteIdToLocalId(msg.target) === localId &&
         this.sp.getReferenceHandle(localId) === handle;
       const type = reference.getBaseObject()?.getType();
+      if (msg.corpseInventory) {
+        const actor = Actor.from(reference);
+        if (type !== FormType.NPC || !actor || !actor.isDead() || !actor.is3DLoaded()) {
+          close(); return;
+        }
+        try {
+          if (!isInventorySettled(actor, msg.corpseInventory)) {
+            if (Date.now() >= deadline) { close(); return; }
+            if (!applying) {
+              applying = true;
+              // Mutate only this allocated corpse. Resetting its NPC base would
+              // alter inventory on other references, including personal phases.
+              applyInventory(actor, msg.corpseInventory, false, true, false);
+            }
+            this.defer(activate, sameReference); return;
+          }
+          const counts = new Map<number, number>();
+          for (const e of msg.corpseInventory.entries)
+            counts.set(e.baseId, (counts.get(e.baseId) || 0) + e.count);
+          this.corpse = { target: msg.target, current: sameReference, counts };
+        } catch (error) {
+          close(); logError(this, 'Unable to reconcile corpse inventory', error); return;
+        }
+      }
       reference.activate(Game.getPlayer(), true);
-      if (!current() || (type !== FormType.Container && type !== FormType.Furniture)) return;
+      if (!current() || (!msg.corpseInventory && type !== FormType.Container && type !== FormType.Furniture)) return;
       const started = Date.now();
       let observedOpen = false, nextCheck = 0;
       const poll = () => {
@@ -238,17 +270,18 @@ export class RemoteServer extends ClientListener {
         const now = Date.now();
         if (now >= nextCheck) {
           nextCheck = now + 100;
-          const open = type === FormType.Container ? Ui.isMenuOpen('ContainerMenu') :
+          const open = msg.corpseInventory || type === FormType.Container ? Ui.isMenuOpen('ContainerMenu') :
             Game.getPlayer()?.getFurnitureReference()?.getFormID() === localId;
           if (open) observedOpen = true;
           else if (observedOpen) {
-            this.controller.emitter.emit('sendMessage', {
-              message: { t: messages.MsgType.Activate,
-                data: { caster: 0x14, target: msg.target, isSecondActivation: true } },
-              reliability: 'reliable',
-            });
+            this.corpse = undefined;
+            close();
             return;
-          } else if (now - started > 10000) return;
+          } else if (now - started > 10000) {
+            this.corpse = undefined;
+            if (msg.corpseInventory) close();
+            return;
+          }
         }
         this.defer(poll, current);
       };
@@ -258,6 +291,15 @@ export class RemoteServer extends ClientListener {
   }
 
   private openRequest = 0;
+  private corpse?: {target: number; current: () => boolean; counts: Map<number, number>};
+
+  takeCorpseCountBefore(target: number, baseId: number, count: number): number | undefined {
+    const session = this.corpse;
+    if (!session || session.target !== target || !session.current()) return;
+    const before = session.counts.get(baseId) || 0;
+    if (count > 0 && count <= before) session.counts.set(baseId, before - count);
+    return before;
+  }
 
   private onTeleportMessage(event: ConnectionMessage<TeleportMessage> | ConnectionMessage<TeleportMessage2>): void {
     const msg = event.message;

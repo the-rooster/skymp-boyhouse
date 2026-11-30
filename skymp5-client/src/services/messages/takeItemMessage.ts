@@ -6,4 +6,5 @@ export interface TakeItemMessage extends Extra {
     baseId: number;
     count: number;
     target: number;
+    corpseCountBefore?: number;
 };

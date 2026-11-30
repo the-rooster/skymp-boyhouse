@@ -127,7 +127,8 @@ public:
     }
 
     if (untrustedRefPtr->occupant == &actor) {
-      untrustedRefPtr->SetOpen(false);
+      if (untrustedRefPtr->corpseLootAccess) untrustedRefPtr->corpseLootAccess = {};
+      else untrustedRefPtr->SetOpen(false);
       untrustedRefPtr->occupant = nullptr;
     }
   }
@@ -161,7 +162,8 @@ public:
     }
 
     if (untrustedRefPtr->occupant == &actor) {
-      untrustedRefPtr->SetOpen(false);
+      if (untrustedRefPtr->corpseLootAccess) untrustedRefPtr->corpseLootAccess = {};
+      else untrustedRefPtr->SetOpen(false);
       untrustedRefPtr->occupant = nullptr;
     }
   }
@@ -1298,6 +1300,7 @@ bool MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
     uint32_t targetOriginal = GetFormId(),
              sourceOriginal = activationSource.GetFormId();
     if (privateTarget) {
+      if (IsPrivateCorpse() && !assignedPlayerPacket) return false;
       const auto [owner, original] = CampaignReferenceBinding::Context(*this);
       targetOriginal = original;
       if (IsDisabled() || IsDeleted() || activationSource.IsDisabled() ||
@@ -1607,6 +1610,13 @@ void MpObjectReference::SetOpen(bool open)
   }
 }
 
+bool MpObjectReference::IsPrivateCorpse()
+{
+  auto* actor = AsActor();
+  return actor && actor->IsDead() && actor->GetProfileId() < 0 &&
+    GetDynamicFields().GetValueDump(CampaignReferenceBinding::kProperty) != "null";
+}
+
 void MpObjectReference::PutItem(MpActor& ac, const Inventory::Entry& e)
 {
   CheckInteractionAbility(ac);
@@ -1617,20 +1627,32 @@ void MpObjectReference::PutItem(MpActor& ac, const Inventory::Entry& e)
     throw std::runtime_error(err.str());
   }
 
+  if (IsPrivateCorpse()) {
+    ac.SendInventoryUpdate();
+    return;
+  }
   PutItemEvent putItemEvent(&ac, this, e);
   putItemEvent.Fire(GetParent());
 }
 
-void MpObjectReference::TakeItem(MpActor& ac, const Inventory::Entry& e)
+void MpObjectReference::TakeItem(MpActor& ac, const Inventory::Entry& e,
+                                 std::optional<uint32_t> corpseCountBefore)
 {
-  CheckInteractionAbility(ac);
-  if (this->occupant != &ac) {
-    std::stringstream err;
-    err << std::hex << "Actor 0x" << ac.GetFormId() << " doesn't occupy ref 0x"
-        << GetFormId();
-    throw std::runtime_error(err.str());
+  if (IsPrivateCorpse()) {
+    if (occupant != &ac || !corpseCountBefore || !corpseLootAccess || !corpseLootAccess()) return;
+    const auto check = corpseLootAccess;
+    try {
+      QuestJournal::TakePrivateCorpseItem(ac, *AsActor(), e, *corpseCountBefore,
+        [&] { return occupant == &ac && check(); });
+    } catch (const std::exception& error) {
+      spdlog::debug("Private corpse transfer declined: {}", error.what());
+      ac.SendInventoryUpdate();
+    }
+    return;
   }
-
+  CheckInteractionAbility(ac);
+  if (occupant != &ac)
+    throw std::runtime_error("Player does not occupy this inventory");
   TakeItemEvent takeItemEvent(&ac, this, e);
   takeItemEvent.Fire(GetParent());
 }
@@ -3019,22 +3041,50 @@ void MpObjectReference::ProcessActivateNormal(
     } else {
       SetOpen(!IsOpen());
     }
-  } else if (t == espm::CONT::kType && actorActivator) {
-    EnsureBaseContainerAdded(loader);
+  } else if ((t == espm::CONT::kType || IsPrivateCorpse()) && actorActivator) {
+    const bool corpse = IsPrivateCorpse();
+    std::function<bool()> access;
+    if (corpse) {
+      auto& owner = *CampaignReferenceBinding::Context(*this).first;
+      const auto visit = actorActivator == &owner ? WorldState::GuestPickupCheck{}
+        : GetParent()->CaptureGuestPickup(*actorActivator, owner);
+      if (actorActivator != &owner && !visit) return;
+      const auto epoch = actorActivator->GetWorldInstanceEpoch();
+      const auto ownerEpoch = owner.GetWorldInstanceEpoch();
+      access = [this, actorActivator, &owner, visit, epoch, ownerEpoch] {
+        const auto& watching = GetActorListeners();
+        return (!visit || visit()) && IsPrivateCorpse() && !IsDisabled() && !IsDeleted() &&
+          !actorActivator->IsDisabled() && !actorActivator->IsDead() &&
+          !owner.IsDead() && !owner.IsDisabled() &&
+          actorActivator->GetWorldInstanceEpoch() == epoch && owner.GetWorldInstanceEpoch() == ownerEpoch &&
+          SharesWorldInstance(*actorActivator) && SharesWorldInstance(owner) &&
+          actorActivator->GetCellOrWorld() == GetCellOrWorld() &&
+          (actorActivator->GetPos() - GetPos()).SqrLength() <= kInventoryInteractionReach * kInventoryInteractionReach &&
+          std::find(watching.begin(), watching.end(), actorActivator) != watching.end();
+      };
+      if (!access()) return;
+    } else {
+      EnsureBaseContainerAdded(loader);
+    }
 
-    if (CheckIfObjectCanStartOccupyThis(activationSource,
-                                        kInventoryInteractionReach)) {
+    if ((corpse && occupant && corpseLootAccess && !corpseLootAccess()) ||
+        CheckIfObjectCanStartOccupyThis(activationSource, kInventoryInteractionReach)) {
       if (this->occupant) {
         this->occupant->RemoveEventSink(this->occupantDestroySink);
         this->occupant->RemoveEventSink(this->occupantDisableSink);
       }
-      SetOpen(true);
-      actorActivator->GetActorToSendTo().SendToUser(
-        CreatePropertyMessage_(this, "inventory",
-                               GetInventory().ToJson().dump()),
-        true);
-      activationSource.SendOpenContainer(GetFormId());
-
+      if (corpse) {
+        OpenContainerMessage message;
+        message.target = GetFormId();
+        message.corpseInventory = GetInventory();
+        actorActivator->GetActorToSendTo().SendToUser(message, true);
+        corpseLootAccess = std::move(access);
+      } else {
+        SetOpen(true);
+        actorActivator->GetActorToSendTo().SendToUser(
+          CreatePropertyMessage_(this, "inventory", GetInventory().ToJson().dump()), true);
+        activationSource.SendOpenContainer(GetFormId());
+      }
       this->occupant = actorActivator;
 
       this->occupantDestroySink.reset(
@@ -3095,9 +3145,11 @@ bool MpObjectReference::ProcessActivateSecond(
 
   auto t = base.rec->GetType();
 
-  if (t == espm::CONT::kType && actorActivator) {
+  if ((t == espm::CONT::kType || IsPrivateCorpse()) && actorActivator) {
     if (this->occupant == &activationSource) {
-      SetOpen(false);
+      if (corpseLootAccess) corpseLootAccess = {};
+      else SetOpen(false);
+      this->occupant->RemoveEventSink(this->occupantDisableSink);
       this->occupant->RemoveEventSink(this->occupantDestroySink);
       this->occupant = nullptr;
       return true;

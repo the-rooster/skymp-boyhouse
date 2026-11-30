@@ -1,7 +1,7 @@
 import { Actor, ContainerChangedEvent, printConsole } from "skyrimPlatform";
 import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { MsgType } from "../../messages";
-import { getPcInventory } from "./remoteServer";
+import { getPcInventory, RemoteServer } from "./remoteServer";
 import { getInventory, getDiff, hasExtras, removeSimpleItemsAsManyAsPossible, sumInventories } from "../../sync/inventory";
 import { LastInvService } from "./lastInvService";
 
@@ -63,6 +63,11 @@ export class ContainersService extends ClientListener {
                             msg.count = Math.abs(msg.count);
                             if (this.sp.Game.getFormEx(entry.baseId)?.getName() === msg.name) {
                                 delete msg.name;
+                            }
+                            if (msg.t === MsgType.TakeItem) {
+                                const before = this.controller.lookupListener(RemoteServer)
+                                    .takeCorpseCountBefore(msg.target, msg.baseId, msg.count);
+                                if (before !== undefined) msg.corpseCountBefore = before;
                             }
                             return msg;
                         });
