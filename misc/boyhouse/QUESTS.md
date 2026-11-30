@@ -38,7 +38,7 @@ own flags and parent quest. [TES5Edit SCEN definition](https://github.com/TES5Ed
 
 ### Authored world activations
 
-The owning player can collect a private miscellaneous item by activating its subscribed reference. The server stages the inventory grant, the consumed copy and the original Papyrus effects in one campaign transaction. A rejected handler leaves the item available. A handler that advances a quest requires that campaign to have started it already. Guest transfers between two character inventories require a separate transaction model.
+The owning player can collect a private miscellaneous item by activating its subscribed reference. The server stages the inventory grant, the consumed copy and the original Papyrus effects in one campaign transaction. The physical pickup sends the placed item its container-change event. The player inventory event carries the original reference when the winning placement is persistent. A rejected handler leaves the item available. A handler that advances a quest requires that campaign to have started it already. Guest transfers between two character inventories require a separate transaction model.
 
 The placed High Gate Ruins scroll, `000457AA`, supplies an original interaction for an already-running `dunHighGateRuinsQST`. Its `OnActivate` sets stage 90, completes objective 20 and displays objective 90. The source inventory can be regenerated from the owned masters and script archive.
 

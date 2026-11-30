@@ -23,6 +23,7 @@
 #include "libespm/QuestStartSceneIndex.h"
 #include "libespm/RecordHeaderAccess.h"
 #include "libespm/SceneActionData.h"
+#include "libespm/RecordFlags.h"
 #include "libespm/StoryEventRouteIndex.h"
 #include "libespm/Utils.h"
 #include "papyrus-vm/Reader.h"
@@ -3251,7 +3252,9 @@ bool QuestScriptRuntime::Execute(
     auto eventArguments = [&](const CampaignInventoryApi::Event& event) {
       return std::vector<VarValue>{
         VarValue(resolve(event.item).get()),
-        VarValue(static_cast<int32_t>(event.count)), VarValue::None(),
+        VarValue(static_cast<int32_t>(event.count)),
+        event.itemReference ? VarValue(resolve(event.itemReference).get())
+                            : VarValue::None(),
         event.container ? VarValue(resolve(event.container).get())
                         : VarValue::None()
       };
@@ -3595,12 +3598,20 @@ bool QuestScriptRuntime::Execute(
     } else if (referenceEvent && !job) {
       if (pickup != Pickup::None) {
         const auto count = QuestJournal::CollectMiscItem(actor, *loaded);
-        inventoryEvents.push_back(
-          { 0x14, loaded->GetBaseId(), count, 0, true });
+        const auto placed =
+          world.GetEspm().GetBrowser().LookupById(loadedReference);
+        const bool persistent = placed.rec &&
+          (placed.rec->GetFlags() & espm::RecordFlags::PersistentReference);
+        inventoryEvents.push_back({ 0x14, loaded->GetBaseId(), count, 0, true,
+                                    persistent ? loadedReference : 0 });
       }
       if (pickup != Pickup::DefaultOnly)
         dispatchReferenceEvent(loadedReference, referenceEvent,
                                { VarValue(resolve(eventSource).get()) }, true);
+      if (pickup != Pickup::None)
+        dispatchReferenceEvent(
+          loadedReference, "OnContainerChanged",
+          { VarValue(resolve(0x14).get()), VarValue::None() }, true);
       changed = true;
     } else if (loadedReference && !job) {
       if (!QuestJournal::ReferenceInitialized(actor, loadedReference)) {
@@ -3645,6 +3656,9 @@ bool QuestScriptRuntime::Execute(
       for (size_t index = job->events.size(); index < inventoryEvents.size();
            ++index) {
         const auto& event = inventoryEvents[index];
+        if (event.itemReference)
+          throw std::logic_error(
+            "Physical pickup requires synchronous publication");
         job->events.push_back(
           { FormDesc::FromFormId(event.target, world.espmFiles).ToString(),
             FormDesc::FromFormId(event.item, world.espmFiles).ToString(),
