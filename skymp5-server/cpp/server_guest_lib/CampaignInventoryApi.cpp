@@ -1,5 +1,6 @@
 #include "CampaignInventoryApi.h"
 #include "CampaignReferenceBinding.h"
+#include "EvaluateTemplate.h"
 #include "MpActor.h"
 #include "QuestJournal.h"
 #include "WorldState.h"
@@ -7,6 +8,7 @@
 #include "libespm/Utils.h"
 #include <algorithm>
 #include <climits>
+#include <set>
 
 namespace {
 uint32_t Item(MpActor& actor, uint32_t id)
@@ -47,12 +49,85 @@ uint64_t Total(const Inventory& inventory, uint32_t item)
       count += entry.count;
   return count;
 }
+// A default already worn by this private NPC can be acknowledged without
+// changing its base NPC, other copies, inventory, or equipment. Actual swaps
+// require transactionally replacing and replicating the outfit.
+void RequireWornDefault(MpActor& actor, uint32_t original, uint32_t outfitId)
+{
+  auto& target = CampaignReferenceBinding::Resolve(actor, original);
+  if (original == 0x14 || !target.AsActor())
+    throw std::runtime_error("SetOutfit requires a private NPC");
+  const auto& state = QuestJournal::ReadReference(actor, target);
+  if (state.profileId >= 0 || state.isDead || !state.baseContainerAdded)
+    throw std::runtime_error(
+      "SetOutfit requires initialized living NPC equipment");
+  auto& world = *actor.GetParent();
+  const auto& browser = world.GetEspm().GetBrowser();
+  const auto expected = EvaluateTemplate<espm::NPC_::UseInventory>(
+    &world, state.baseDesc.ToFormId(world.espmFiles), state.templateChain,
+    [](const auto& record, const auto& npc) {
+      return record.ToGlobalId(npc.defaultOutfitId);
+    });
+  const auto record = browser.LookupById(outfitId);
+  const auto* outfit = espm::Convert<espm::OTFT>(record.rec);
+  if (!outfitId || expected != outfitId || !outfit || record.rec->IsDeleted())
+    throw std::runtime_error(
+      "Changing the private NPC's default outfit is unsupported");
+  const auto items = outfit->GetData(world.GetEspmCache());
+  if (!items.count || items.count > 32)
+    throw std::runtime_error("Unsupported default outfit contents");
+  std::set<uint32_t> garments;
+  uint32_t occupied = 0;
+  for (uint32_t i = 0; i < items.count; ++i) {
+    const auto id = record.ToGlobalId(items.formIds[i]);
+    const auto part = browser.LookupById(id);
+    const auto* armor = espm::Convert<espm::ARMO>(part.rec);
+    if (!armor || part.rec->IsDeleted())
+      throw std::runtime_error("SetOutfit requires concrete armor");
+    const auto data = armor->GetData(world.GetEspmCache());
+    const auto mask =
+      data.bod2.present ? data.bod2.bodyPartFlags : data.bodt.bodyPartFlags;
+    if (!mask || (occupied & mask) || !garments.insert(id).second)
+      throw std::runtime_error(
+        "Unsupported overlapping or unidentified outfit slots");
+    occupied |= mask;
+    const Inventory::Entry plain(id, 1);
+    if (Total(state.inv, id) != 1 ||
+        std::find(state.inv.entries.begin(), state.inv.entries.end(), plain) ==
+          state.inv.entries.end())
+      throw std::runtime_error(
+        "SetOutfit requires unmodified original garments in inventory");
+  }
+  for (const auto& entry : state.equipment.inv.entries) {
+    const auto part = browser.LookupById(entry.baseId);
+    if (!part.rec || part.rec->IsDeleted())
+      throw std::runtime_error("SetOutfit requires known equipped items");
+    if (part.rec->GetType() == "WEAP" || part.rec->GetType() == "AMMO")
+      continue;
+    Inventory::Entry worn(entry.baseId, 1);
+    worn.SetWorn(Inventory::Worn::Right);
+    if (entry != worn || !garments.erase(entry.baseId))
+      throw std::runtime_error("SetOutfit would change equipped clothing");
+  }
+  if (!garments.empty())
+    throw std::runtime_error("SetOutfit would equip missing clothing");
+}
 }
 
 void CampaignInventoryApi::Register(VirtualMachine& vm, MpActor& actor,
                                     FormId formId,
                                     std::function<void(Event)> queueEvent)
 {
+  vm.RegisterFunction(
+    "Actor", "SetOutfit", FunctionType::Method,
+    [&, formId](VarValue self, std::vector<VarValue> args) {
+      if (args.size() != 2 || args[1].GetType() != VarValue::kType_Bool ||
+          static_cast<bool>(args[1]))
+        throw std::invalid_argument(
+          "SetOutfit requires a default outfit and false sleep flag");
+      RequireWornDefault(actor, formId(self), formId(args[0]));
+      return VarValue::None();
+    });
   vm.RegisterFunction(
     "ObjectReference", "GetItemCount", FunctionType::Method,
     [&, formId](VarValue self, std::vector<VarValue> args) {
