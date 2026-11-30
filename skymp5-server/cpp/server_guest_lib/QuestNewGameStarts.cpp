@@ -233,17 +233,14 @@ std::string Unsupported(WorldState& world, uint32_t id,
         return "requires a different authored startup stage";
       stage.index = start->index;
     }
-    if (!life.stages.empty() && vmad.scripts.empty())
-      return "requires additional startup script handling";
     for (const auto& script : vmad.scripts) {
       if (script.name.empty() || script.status & 2 ||
           !stage.roots.insert(Lower(script.name)).second)
         return "invalid startup quest script root";
     }
-    if (stage.index && (stage.roots.size() != 1 ||
-                        !stage.roots.begin()->starts_with("qf_") ||
-                        vmad.fragments.empty()))
-      return "requires additional startup script handling";
+    // Original startup fragments are verified against the winning PEX in
+    // StartNewGameStage. Script names and additional attached roots do not
+    // determine whether a particular stage executes code.
     for (const auto& fragment : vmad.fragments) {
       if (!stage.roots.count(Lower(fragment.script)))
         return "requires additional fragment script roots";
@@ -256,13 +253,6 @@ std::string Unsupported(WorldState& world, uint32_t id,
         return "requires a private reference state, reservation, alias "
                "effect, or unsupported original";
     }
-    // The original stage-zero class has no startup fragment. A bound-alias
-    // stage can run an authored fragment only after VM bytecode verification.
-    if (start != life.stages.end() && stage.aliases.empty() &&
-        (start->index ||
-         std::any_of(vmad.fragments.begin(), vmad.fragments.end(),
-                     [&](const auto& f) { return f.stage == start->index; })))
-      return "requires startup fragment execution";
     for (const auto& binding : vmad.aliases) {
       if (record.ToGlobalId(binding.object.formId) != id ||
           !stage.aliases.count(binding.object.alias))
