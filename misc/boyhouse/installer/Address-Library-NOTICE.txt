@@ -1,0 +1,6 @@
+Address Library for SKSE Plugins v13 by meh321
+https://www.nexusmods.com/skyrimspecialedition/mods/32444
+
+The free Boyhouse installer includes meh321's original All in One archive
+and installs the unmodified database for Skyrim 1.7.104. The author permits
+redistribution with credit and prohibits use in mods or files offered for sale.

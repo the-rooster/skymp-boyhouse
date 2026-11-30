@@ -45,6 +45,9 @@ try {
     Check ([IO.File]::ReadAllText($sentinel) -eq $testId) 'Repair changed player data'
     Check ($after.runtime -ne $before.runtime -and -not [IO.Directory]::Exists($oldRuntime)) 'Repair failed to replace the previous managed runtime'
     $game = Join-Path (Join-Path $profile $after.runtime) 'Game'
+    $database = Join-Path $game 'Data/SKSE/Plugins/versionlib-1-7-104-0.bin'
+    Check ((Get-FileHash -LiteralPath $database).Hash -eq '8aab3dd251d135b849bd983f86a4a205c920fa3e81f8e30c0e63ccfef9423842') 'Address Library database did not match v13'
+    Check ([IO.File]::ReadAllText((Join-Path $game 'Data/Platform/Licenses/Address-Library-NOTICE.txt')).Contains('meh321')) 'Missing Address Library author credit'
     $settings = Get-Content -LiteralPath (Join-Path $game 'Data/Platform/Plugins/skymp5-client-settings.txt') -Raw | ConvertFrom-Json
     Check ($settings.'server-ip' -eq 'friend.example.invalid' -and $settings.gameData.profileId -eq $before.profileId -and $settings.'campaign-projection') 'Incorrect multiplayer configuration'
     Check ($settings.'server-http-url' -eq 'http://friend.example.invalid:17778') 'Incorrect companion manifest address'
@@ -60,7 +63,7 @@ try {
     Invoke-Setup 'foreign-folder' $foreign @() $false
     Check ([IO.File]::ReadAllText((Join-Path $foreign 'keep.txt')) -eq $testId) 'Unrelated directory was changed'
     [ordered]@{ freshInstall = $true; repair = $true; offlineIdentityPreserved = $true; playerDataPreserved = $true;
-        unrelatedFolderRefused = $true; originalFilesCopied = $manifest.files.Count;
+        unrelatedFolderRefused = $true; verifiedAddressLibrary = $true; externalAddressArchiveSupplied = [bool]$AddressArchive; originalFilesCopied = $manifest.files.Count;
         installerSha256 = (Get-FileHash -LiteralPath $Installer).Hash; launchedSkyrim = $false } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidenceRoot 'result.json') -Encoding UTF8
     Write-Output 'Installer acceptance checks passed.'

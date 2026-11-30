@@ -32,6 +32,7 @@ try {
     $prereqs = @{ GameDir = $game; ToolsDir = $support; PayloadDir = $payload }
     if ($answers[2]) { $prereqs.SkseArchive = $answers[2] }
     if ($answers[3]) { $prereqs.AddressArchive = $answers[3] }
+    else { $prereqs.AddressArchive = Join-Path $support 'address-library-v13.zip' }
     Write-Output 'STATUS Checking SKSE and Address Library'
     & (Join-Path $support 'Stage-Prerequisites.ps1') @prereqs
     Write-Output 'STATUS Checking the DirectX runtime used by Skyrim'
