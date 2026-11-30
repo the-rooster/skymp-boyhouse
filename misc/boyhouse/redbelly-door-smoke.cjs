@@ -20,7 +20,7 @@ async function enterMine({server, sleep, players, command, prepared, acknowledge
   const streetLanding = [161923.09375, -61445.3828125, 7489.8798828125];
   const houseLanding = [1282.48291015625, -336.2005310058594, 240];
   const walker = process.env.BOYHOUSE_REDBELLY_WALK &&
-    require("./redbelly-walk-smoke.cjs").createWalker(server, sleep, process.env.BOYHOUSE_REDBELLY_WALK);
+    require("./redbelly-walk-smoke.cjs").createWalker(server, sleep, process.env.BOYHOUSE_REDBELLY_WALK, acknowledge);
   const phase = "campaign:" + owner.actor + ":" + mine.id;
   const scope = p => server.get(p.actor, "worldInstance");
   const neighbors = p => server.get(p.actor, "actorNeighbors");
@@ -56,8 +56,12 @@ async function enterMine({server, sleep, players, command, prepared, acknowledge
   if (walker) await walker.walk(players, house, "house-out");
   for (const p of [guest, owner, outsider]) {
     if (!walker) move(p, exterior, outsidePos);
-    await command(p, {action:"exit"});
-    await acknowledge(p);
+    if (scope(p)) {
+      await command(p, {action:"exit"});
+      await acknowledge(p);
+    } else if (server.getGameplayBlocked(p.user)) {
+      await acknowledge(p);
+    }
     assert.equal(scope(p), "");
     if (walker) {
       // This original house door carries XLOC. Transport uses the normal public

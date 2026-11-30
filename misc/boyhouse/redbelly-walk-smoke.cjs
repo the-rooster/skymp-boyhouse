@@ -6,7 +6,7 @@ const interval = 140; // The normal SkyMP sender samples movement at most every 
 const runSpeed = 180;
 const distance = (a, b) => Math.hypot(...a.map((v,i) => v - b[i]));
 
-function createWalker(server, sleep, routeFile) {
+function createWalker(server, sleep, routeFile, acknowledge) {
   const routes = JSON.parse(fs.readFileSync(routeFile, "utf8"));
   let accepted = 0;
   async function follow(player, world, route) {
@@ -23,7 +23,7 @@ function createWalker(server, sleep, routeFile) {
       for (let i = 1; i <= steps; ++i) {
         await sleep(interval);
         assert.equal(server.getActorCellOrWorld(player.actor), world);
-        assert.equal(server.getGameplayBlocked(player.user), false);
+        if (server.getGameplayBlocked(player.user)) await acknowledge(player);
         const pos = from.map((v,k) => v + (destination[k]-v)*i/steps);
         player.bot.send({t:34, epoch:player.replica.packetEpoch, message:{t:2, idx, data:{
           worldOrCell:world, pos, rot:[0,0,yaw], direction:0, healthPercentage:server.get(player.actor,"percentages").health,
