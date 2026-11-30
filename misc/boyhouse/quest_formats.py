@@ -254,28 +254,47 @@ def pex(data, *, stage_sources=False):
                 key, typ = name(), name()
                 types[key] = typ
         result["types"], result["calls"] = types, []
+        direct_topic = parent == "topicinfo" and not state and not result["flags"]
+        quest_register = None
+        owner_stages = []
         for index in range(c.number("H")):
             op = c.number("B")
             if op >= len(ARITY):
                 raise ValueError(f"Unsupported PEX opcode {op}")
             args = [value() for _ in range(abs(ARITY[op]))]
+            if op in (20, 21, 22):  # Branch targets require control-flow analysis.
+                direct_topic = False
+                owner_stages.clear()
             if ARITY[op] < 0:
                 kind, count = args[-1]
                 if kind != 3 or count < 0 or count > 128:
                     raise ValueError("Invalid PEX call argument count")
                 stage_arg = None
-                if (stage_sources and op == 23 and args[0][0] == 1 and
+                if ((stage_sources or direct_topic) and op == 23 and args[0][0] == 1 and
                         args[0][1] in ("setstage", "setcurrentstageid") and count == 1):
                     stage_arg = value()
                 else:
                     for _ in range(count):
                         value()
+            if direct_topic:
+                if (op == 23 and args[0] in ((1, "setstage"), (1, "setcurrentstageid"))
+                        and quest_register is not None and args[1] == quest_register
+                        and stage_arg and stage_arg[0] == 3 and 0 <= stage_arg[1] <= 65535):
+                    owner_stages.append({"instruction": index, "stage": stage_arg[1]})
+                quest_register = None
+                if (op == 23 and args[0] == (1, "getowningquest") and args[1] == (1, "self")
+                        and args[2][0] == 1 and types.get(args[2][1]) == "quest" and count == 0):
+                    quest_register = args[2]
+                if op == 26:  # No later instruction is reachable in straight-line code.
+                    direct_topic = False
             if op in (23, 24, 25, 28, 29):
                 # Only symbolic operands are retained, never arbitrary call arguments.
                 result["calls"].append({"op": op, "instruction": index,
                                         "operands": args[:2]})
-                if op == 23 and stage_arg is not None and stage_arg[0] in (1, 3):
+                if stage_sources and op == 23 and stage_arg is not None and stage_arg[0] in (1, 3):
                     result["calls"][-1]["stageArgument"] = stage_arg
+        if owner_stages:
+            result["ownerStages"] = owner_stages
         return result
 
     result = {}

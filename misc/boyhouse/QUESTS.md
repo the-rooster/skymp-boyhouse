@@ -50,6 +50,12 @@ The inventory identifies direct stage calls in explicitly attached `OnActivate` 
 
 The shipwreck quest's stage-100 fragment completes objective 10. The similarly named jewelry-box PEX requests stage 30 and objective 20 and has no winning attachment in the five masters. The five shipwreck DIALs have no INFO children. Trius's note supplies a BOOK without a quest script. Current evidence provides no ordinary player trigger for that stage.
 
+### Player dialogue stage sources
+
+The dependency catalog lists `dialogueStageSources` for each quest. It follows a winning custom topic to its dialogue branch, owning quest, attached response script and begin or end fragment. The parser recognizes straight-line bytecode that obtains the owning quest and immediately calls SetStage or SetCurrentStageID on that same variable with a literal stage present on the quest. Each entry includes the original INFO, topic and branch IDs.
+
+Across the five installed masters, the scan found 3,241 call sites in 488 quests. Of these, 701 run at the beginning of a response and 2,540 at the end. For FreeformRiften02 it found responses for stages 20, 30 and both stage-200 outcomes. For FreeformShorsStone01 it found stages 20 and 200. These identifiers select fixtures for multiplayer testing. Offering a response in game still depends on dialogue conditions, prior conversation choices and the player?s campaign state.
+
 ### New-game registrations
 
 The five original SEQ members in the owned `Skyrim - Misc.bsa` list plugin-relative FormIDs. The scanner preserves each file's order and resolves each word against its source plugin's TES4 master list, including overrides. It fingerprints the source masters, archive and individual members. Run the registration inventory independently with `python3 misc/boyhouse/quest_start_sequences.py --data-dir /game-data`. The tested installation contains 421 words, of which 414 resolve to a winning live quest with the Start Game Enabled flag. The seven unresolved HearthFires words refer to slot 1, which its installed header assigns to Update.esm. Nine flagged quests have no exact registration, including seven HearthFires records. The report identifies each exception.
