@@ -447,6 +447,24 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
       ScriptStorageFactory::Create(serverSettings));
 
     partOne->AttachEspm(espm);
+    const auto campaign = serverSettings.find("boyhouseInstances");
+    if (campaign != serverSettings.end() && campaign->is_object() &&
+        campaign->value("experimental", false) &&
+        campaign->contains("newGameQuests")) {
+      const auto requested =
+        campaign->at("newGameQuests").get<std::vector<std::string>>();
+      if (!requested.empty()) {
+        newGameStarts = QuestNewGameStarts::Prepare(
+          partOne->worldState, pluginPaths, dataDir,
+          serverSettings.value("archives", std::vector<std::string>{}),
+          requested);
+        for (const auto& [key, reason] : newGameStarts->Skipped())
+          logger->warn("Skipping new-game quest {}: {}", key, reason);
+        logger->info(
+          "Prepared {} original new-game quests for fresh campaigns",
+          newGameStarts->Started().size());
+      }
+    }
     partOne->animationSystem.Init(&partOne->worldState);
 
     if (conditionsEvaluatorSettings.is_object()) {
@@ -601,7 +619,8 @@ Napi::Value ScampServer::CreateActor(const Napi::CallbackInfo& info)
       partOne->CreateActor(formId, pos, angleZ, cellOrWorld, userProfileId);
     if (story)
       QuestJournal::InitializeNewStory(
-        partOne->worldState.GetFormAt<MpActor>(res), seed);
+        partOne->worldState.GetFormAt<MpActor>(res), seed,
+        newGameStarts ? &*newGameStarts : nullptr);
     return Napi::Number::New(info.Env(), res);
   } catch (std::exception& e) {
     throw Napi::Error::New(info.Env(), (std::string)e.what());

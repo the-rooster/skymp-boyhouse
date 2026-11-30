@@ -9,6 +9,7 @@
 #include <vector>
 
 class MpActor;
+class QuestNewGameStarts;
 class MpObjectReference;
 class Inventory;
 class MpChangeFormREFR;
@@ -55,7 +56,8 @@ public:
                                        bool requireCanonical = false);
   static MpActor& Owner(MpActor& actor);
   // Provisioned only by trusted fresh player creation, before its first save.
-  static void InitializeNewStory(MpActor& actor, uint64_t seed);
+  static void InitializeNewStory(MpActor& actor, uint64_t seed,
+                                 const QuestNewGameStarts* newGame = nullptr);
   static nlohmann::json Story(MpActor& owner);
   static void StageStory(MpActor& owner, const nlohmann::json& story);
   static nlohmann::json Snapshot(MpActor& actor);
