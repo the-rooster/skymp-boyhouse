@@ -349,6 +349,18 @@ private:
   std::map<const VarValue*, VarValue> initial;
 };
 
+void RequireEmptyHitHandlers(VirtualMachine& vm,
+                             const std::shared_ptr<IGameObject>& recipient)
+{
+  for (const auto& root : vm.GetEventAttachments(recipient)) {
+    const auto handler = vm.SelectEventHandler(root, "OnHit");
+    if (handler &&
+        (handler->body.IsNative() || !handler->body.code.instructions.empty()))
+      throw std::runtime_error(
+        "Private hit has an original OnHit handler requiring execution");
+  }
+}
+
 void ObserveBornAlias(MpActor& actor, uint32_t quest,
                       const espm::QuestAliasDefinition& def,
                       const espm::QuestScriptData::Alias& binding,
@@ -393,6 +405,11 @@ void ObserveBornAlias(MpActor& actor, uint32_t quest,
     attachments.push_back({ script.name, holder });
   }
   observer.AddObject(receiver, attachments);
+  if (std::string_view(event) == "OnHit") {
+    RequireEmptyHitHandlers(observer, receiver);
+    runtime.RestoreExecutionBudget(observer.GetExecutedInstructions());
+    return;
+  }
   auto stack =
     std::shared_ptr<StackData>(new StackData{ StackIdHolder(observer) });
   std::vector<VarValue> args;
@@ -2327,7 +2344,7 @@ struct PlayerDialogueRecord
   std::optional<espm::DialogueEndFragment> end;
 };
 
-uint32_t PlayerDialogueParticipants(MpActor& actor, MpActor& speaker)
+uint32_t PrivateNpcInReach(MpActor& actor, MpActor& speaker)
 {
   auto& owner = QuestJournal::Owner(actor);
   if (actor.GetWorldInstance().empty() || actor.GetProfileId() < 0 ||
@@ -2337,17 +2354,17 @@ uint32_t PlayerDialogueParticipants(MpActor& actor, MpActor& speaker)
       !(actor.GetCellOrWorld() == speaker.GetCellOrWorld()) ||
       !((actor.GetPos() - speaker.GetPos()).SqrLength() <= 256.f * 256.f))
     throw std::runtime_error(
-      "Player and dialogue speaker must be together in their private cell");
+      "Player and actor must be together in their private cell");
   auto& world = *actor.GetParent();
   auto frame = world.GetEspm().GetBrowser().LookupById(
     actor.GetCellOrWorld().ToFormId(world.espmFiles));
   if (!frame.rec || frame.rec->IsDeleted() || frame.rec->GetType() != "CELL")
-    throw std::runtime_error("Player dialogue requires an interior cell");
+    throw std::runtime_error(
+      "Private actor interaction requires an interior cell");
   const auto [bound, original] = CampaignReferenceBinding::Context(speaker);
   if (bound != &owner || !original ||
       &CampaignReferenceBinding::Resolve(actor, original) != &speaker)
-    throw std::runtime_error(
-      "Dialogue speaker has no matching private identity");
+    throw std::runtime_error("Actor has no matching private identity");
   return original;
 }
 
@@ -2673,7 +2690,7 @@ uint16_t RequireOwningQuestStageFragment(const FunctionInfo& body)
 Json QuestScriptRuntime::PlayerDialogueChoices(
   MpActor& actor, MpActor& speaker, const std::vector<uint32_t>& completed)
 {
-  PlayerDialogueParticipants(actor, speaker);
+  PrivateNpcInReach(actor, speaker);
   auto& browser = actor.GetParent()->GetEspm().GetBrowser();
   Json choices = Json::array();
   QuestJournal::Atomic(actor, [&] {
@@ -2726,12 +2743,12 @@ QuestScriptRuntime::DialogueTurn QuestScriptRuntime::CapturePlayerDialogue(
   const auto who = world.LookupFormByIdNoLoad(actor.GetFormId());
   const auto npc = world.LookupFormByIdNoLoad(speaker.GetFormId());
   const auto epoch = speaker.GetWorldInstanceEpoch();
-  const auto original = PlayerDialogueParticipants(actor, speaker);
+  const auto original = PrivateNpcInReach(actor, speaker);
   auto validate = [who, npc, original, epoch, history] {
     auto& actor = *who->AsActor();
     auto& speaker = *npc->AsActor();
     if (speaker.GetWorldInstanceEpoch() != epoch ||
-        PlayerDialogueParticipants(actor, speaker) != original)
+        PrivateNpcInReach(actor, speaker) != original)
       throw std::runtime_error("Player dialogue binding changed");
     QuestJournal::ReadReference(actor, speaker);
     return PlayerDialoguePath(actor, speaker, history);
@@ -2822,6 +2839,24 @@ void QuestScriptRuntime::CollectMiscItem(
           context.target, "OnActivate", context.source, nullptr, {}, false, {},
           {}, {}, nullptr, nullptr,
           defaultOnly ? Pickup::DefaultOnly : Pickup::Activate, guestPickup);
+}
+
+void QuestScriptRuntime::ValidateNonlethalPlayerHit(MpActor& player,
+                                                    MpActor& target)
+{
+  const auto original = PrivateNpcInReach(player, target);
+  auto& owner = QuestJournal::Owner(player);
+  auto& world = *player.GetParent();
+  const auto visit = &player == &owner
+    ? WorldState::GuestPickupCheck{}
+    : world.CaptureGuestPickup(player, owner);
+  if (&player != &owner && (!visit || !visit()))
+    throw std::runtime_error("Private hit requires a released party visitor");
+  Execute(player, 0, 0, {}, LoadCampaignScripts(world), original, "OnHit",
+          0x14);
+  if ((visit && !visit()) || PrivateNpcInReach(player, target) != original)
+    throw std::runtime_error(
+      "Private combat actor or party changed during hit validation");
 }
 
 void QuestScriptRuntime::ExecuteReferenceEvent(MpObjectReference& target,
@@ -4249,6 +4284,7 @@ bool QuestScriptRuntime::Execute(
               !QuestJournal::HasExplicitAdapter(actor, id) &&
               ((std::string_view(event) == "OnActivate" &&
                 eventSource == 0x14) ||
+               std::string_view(event) == "OnHit" ||
                std::string_view(event) == "OnCellLoad" ||
                std::string_view(event) == "OnLoad")) {
             if (recipients.size() >= QuestJobState::MaxRecipients)
@@ -4283,7 +4319,10 @@ bool QuestScriptRuntime::Execute(
            eventRecipients(targetId, includeAliases, name)) {
         const auto passive = passiveAliases.find(recipient.get());
         if (passive == passiveAliases.end()) {
-          vm.SendEventSynchronous(recipient, name, args, stack);
+          if (std::string_view(name) == "OnHit")
+            RequireEmptyHitHandlers(vm, recipient);
+          else
+            vm.SendEventSynchronous(recipient, name, args, stack);
         } else {
           const auto& [id, binding] = passive->second;
           ObserveBornAlias(actor, id,
@@ -4672,6 +4711,10 @@ bool QuestScriptRuntime::Execute(
           "Original INFO did not reach its authored stage");
       changed = true;
     } else if (referenceEvent && !job) {
+      if (std::string_view(referenceEvent) == "OnHit") {
+        dispatchReferenceEvent(loadedReference, referenceEvent, {}, true);
+        return;
+      }
       if (guestPickup)
         guestQuest = RequireGuestPickupQuest(actor, loadedReference, state);
       if (pickup != Pickup::None) {

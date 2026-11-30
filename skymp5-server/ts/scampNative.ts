@@ -6,6 +6,9 @@ export declare interface Bot {
   // Prime the epoch before sending when inspecting framed replies. Omitting
   // the epoch drains unframed custom packets and ends framed capture.
   pollCustomPackets(epoch?: string): string[];
+  watchActor(idx: number): void;
+  pollActorTrace(): boolean[];
+  pollActorHealthTrace(): { epoch: string; health: number }[];
 }
 
 export type SendChatMessageFn = (

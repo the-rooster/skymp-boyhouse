@@ -861,6 +861,23 @@ Napi::Value ScampServer::CreateBot(const Napi::CallbackInfo& info)
       }
     }));
   jBot.Set(
+    "pollActorHealthTrace",
+    Napi::Function::New(info.Env(), [bot](const Napi::CallbackInfo& call) {
+      try {
+        const auto trace = bot->PollActorHealthTrace();
+        auto result = Napi::Array::New(call.Env(), trace.size());
+        for (uint32_t i = 0; i < trace.size(); ++i) {
+          auto value = Napi::Object::New(call.Env());
+          value.Set("epoch", trace[i].first);
+          value.Set("health", trace[i].second);
+          result.Set(i, value);
+        }
+        return result;
+      } catch (const std::exception& e) {
+        throw Napi::Error::New(call.Env(), e.what());
+      }
+    }));
+  jBot.Set(
     "pollCustomPackets",
     Napi::Function::New(info.Env(), [bot](const Napi::CallbackInfo& info) {
       try {

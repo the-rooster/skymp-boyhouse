@@ -15,6 +15,9 @@ if (doors && (!projection || process.argv.includes("--dialogue") || process.argv
 const inn = doors ? require("./automatic-door-smoke.cjs").inn : undefined;
 const community = process.argv.includes("--community");
 const playerDialogue = process.argv.includes("--player-dialogue");
+const privateCombat = process.argv.includes("--private-combat");
+if (privateCombat && (!projection || playerDialogue || community || doors || changed))
+  throw Error("--private-combat requires a dedicated projection scenario");
 if (playerDialogue && !projection) throw Error("--player-dialogue requires --projection");
 const sharedLod = process.argv.includes("--shared-lod");
 if (sharedLod && (!playerDialogue || process.argv.includes("--shors")))
@@ -39,8 +42,8 @@ if (group && (!dialogue || community)) throw Error("Scene catalog replay require
 if (phases && (group || community || !timingFile))
   throw Error("--scene-phases requires the English timing index and four dedicated test connections");
 const phaseFixture = phases ? require("./sarethi-phase-smoke-gamemode.cjs").selectFixture(storyPhases, bodyPhases) : undefined;
-const start = changed ? rooms[0].outside : playerRoute ? playerRoute.pos : inn ? inn.outsideStart : phaseFixture ? phaseFixture.roles[0].pos : group ? group.center : dialogue ? [0, 0, 0] : [133857, -61130, 14662];
-const cell = playerRoute ? playerRoute.cell : inn ? inn.exterior : phaseFixture ? phaseFixture.cell : group ? group.worldOrCellId : dialogue ? 0x1605e : 60;
+const start = privateCombat ? [440, -815, -305] : changed ? rooms[0].outside : playerRoute ? playerRoute.pos : inn ? inn.outsideStart : phaseFixture ? phaseFixture.roles[0].pos : group ? group.center : dialogue ? [0, 0, 0] : [133857, -61130, 14662];
+const cell = privateCombat ? 0x1382e : playerRoute ? playerRoute.cell : inn ? inn.exterior : phaseFixture ? phaseFixture.cell : group ? group.worldOrCellId : dialogue ? 0x1605e : 60;
 if (community && !projection) throw Error("--community requires --projection");
 const storyParties = process.argv.includes("--story-parties");
 const concurrentParties = storyParties || process.argv.includes("--parties");
@@ -57,9 +60,9 @@ const settings = {
   offlineMode: true, master: "http://127.0.0.1", dataDir: "./data", npcEnabled: false, logLevel: "error",
   databaseDriver: "sqlite", databaseName: path.join(state, "world.sqlite3"),
   loadOrder: ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"].map(name => `/game-data/${name}`),
-  ...(community || dialogue || doors || changed || playerRoute ? { archives: ["/game-data/Skyrim - Misc.bsa"] } : {}),
+  ...(community || dialogue || doors || changed || privateCombat || playerRoute ? { archives: ["/game-data/Skyrim - Misc.bsa"] } : {}),
   startPoints: [{ pos: start, worldOrCell: "0x" + cell.toString(16), angleZ: 72 }],
-  boyhouseInstances: { experimental: true, projection, ...((playerRoute || newGame) ? {newGameQuests:"all-supported"} : {}), dialogueTimingFile: timingFile, areas: inn ? [inn.area] : [{ id: "fixture", worldOrCell: cell, center: start, radius: widerJail ? 512 : playerRoute ? 16 : phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }] }
+  boyhouseInstances: { experimental: true, projection, ...((playerRoute || newGame || privateCombat) ? {newGameQuests:"all-supported"} : {}), dialogueTimingFile: timingFile, areas: inn ? [inn.area] : [{ id: "fixture", worldOrCell: cell, center: start, radius: widerJail ? 512 : (playerRoute || privateCombat) ? 16 : phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }] }
 };
 function run(mode) {
   if (changed) {
@@ -70,10 +73,11 @@ function run(mode) {
   }
   fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify(settings));
   const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
-    cwd: state, stdio: "inherit", timeout: timingFile || group || doors || changed || playerRoute ? 120000 : community ? 90000 : 25000,
+    cwd: state, stdio: "inherit", timeout: timingFile || group || doors || changed || privateCombat || playerRoute ? 120000 : community ? 90000 : 25000,
     env: { ...process.env, BOYHOUSE_CHANGED_INTERIORS: mode, BOYHOUSE_AUTOMATIC_DOORS: doors ? "1" : "0", BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
       BOYHOUSE_BODY_PHASES: bodyPhases ? "1" : "0",
       BOYHOUSE_COMMUNITY_NEW_GAME: newGame ? "1" : "0",
+      BOYHOUSE_PRIVATE_COMBAT: privateCombat ? "1" : "",
       BOYHOUSE_PLAYER_DIALOGUE: playerRoute?.key ?? "",
       BOYHOUSE_WIDE_RIFTEN: widerJail ? "1" : "0",
       BOYHOUSE_SHARED_LOD: sharedLod ? "1" : "0",

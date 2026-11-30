@@ -1,7 +1,8 @@
 #pragma once
 #include "CampaignFrameMessage.h"
-#include "CustomPacketMessage.h"
+#include "ChangeValuesMessage.h"
 #include "CreateActorMessage.h"
+#include "CustomPacketMessage.h"
 #include "DestroyActorMessage.h"
 #include "MessageSerializerFactory.h"
 #include "Networking.h"
@@ -40,9 +41,11 @@ public:
             auto decoded = self.serializer->Deserialize(data, length);
             auto* queue = &self.unframed;
             bool matchesEpoch = true;
+            std::string frameEpoch;
             if (decoded && decoded->msgType == MsgType::CampaignFrame) {
               const auto& frame =
                 static_cast<const CampaignFrameMessage&>(*decoded->message);
+              frameEpoch = frame.epoch;
               matchesEpoch = frame.epoch == self.expectedEpoch;
               if (!matchesEpoch && !self.watchIdx)
                 return;
@@ -51,6 +54,16 @@ public:
               queue = &self.framed;
             }
             if (self.watchIdx && decoded) {
+              if (decoded->msgType == MsgType::ChangeValues) {
+                const auto& change =
+                  static_cast<const ChangeValuesMessage&>(*decoded->message);
+                if (change.idx == self.watchIdx && change.data.health) {
+                  if (self.healthTrace.size() >= 256)
+                    throw std::runtime_error("Actor health trace overflow");
+                  self.healthTrace.emplace_back(frameEpoch,
+                                                *change.data.health);
+                }
+              }
               std::optional<bool> created;
               if (decoded->msgType == MsgType::CreateActor &&
                   static_cast<const CreateActorMessage&>(*decoded->message)
@@ -95,6 +108,14 @@ public:
     Tick();
     watchIdx = idx;
     actorTrace.clear();
+    healthTrace.clear();
+  }
+  std::vector<std::pair<std::string, float>> PollActorHealthTrace()
+  {
+    Tick();
+    if (!watchIdx || captureFailed)
+      throw std::runtime_error("Actor health trace unavailable");
+    return std::exchange(healthTrace, {});
   }
   std::vector<bool> PollActorTrace()
   {
@@ -141,4 +162,5 @@ private:
   bool captureFailed = false;
   std::optional<uint32_t> watchIdx;
   std::vector<bool> actorTrace;
+  std::vector<std::pair<std::string, float>> healthTrace;
 };
