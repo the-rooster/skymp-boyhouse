@@ -85,7 +85,7 @@
     "skymp5-server/cpp/server_guest_lib/CampaignCondition.h": "0aeccfda5fd2bd5581398868598faf7c348bec31c4eeedc241ebea1ff17f2148",
     "skymp5-server/cpp/server_guest_lib/CampaignFactionApi.cpp": "a7fa53c29e24639a745491d96f070ecfd00acb52af324af7d616b9eb136c116e",
     "skymp5-server/cpp/server_guest_lib/CampaignFactionApi.h": "b7ad3fe76c7bdafb934bedd7e59e7074f230271c6fa951bd5aa0faf5119d2ba2",
-    "skymp5-server/cpp/server_guest_lib/CampaignInventoryApi.cpp": "be1d4e88441529c49deb934dc37bffc489b6728d9ebd2bbee04950213853be24",
+    "skymp5-server/cpp/server_guest_lib/CampaignInventoryApi.cpp": "ae753d8530cf4926cbb9eca679a0cecd1b17d44bd61345e1fef6bede01fd12da",
     "skymp5-server/cpp/server_guest_lib/CampaignInventoryApi.h": "107737c7d09501e2f6143bd103f32a2a27cd271f6e6120ed1615ca5a2775a104",
     "skymp5-server/cpp/server_guest_lib/CampaignMarkerRead.h": "2285d813a89e306f09a88ac669726c2bb65f28b130b0e6eb30fbed8872099924",
     "skymp5-server/cpp/server_guest_lib/CampaignMovement.h": "1a9228512ad5a00b9d46b17992b74469d64e8e474797ff39702db5b4f9f5bd9f",

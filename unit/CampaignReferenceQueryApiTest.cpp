@@ -235,6 +235,9 @@ TEST_CASE("Original INFO GetEquipped and Papyrus read the same private actor",
   f.guest->SetEquipment(equipment);
   f.stranger->SetInventory(owned);
   f.stranger->SetEquipment(equipment);
+  f.owner->SetEquipment({});
+  CAPTURE(f.owner->GetEquipment().ToJson(), f.owner->GetInventory().ToJson(),
+          QuestJournal::Owner(*f.guest).GetFormId());
   REQUIRE_THROWS(check()); // Owned but no equipment snapshot yet.
   Equipment empty;
   empty.numChanges = 1;

@@ -110,7 +110,7 @@ bool CampaignInventoryApi::IsEquipped(MpActor& actor, uint32_t original,
     throw std::runtime_error(
       "GetEquipped requires a private actor or PlayerRef");
   const auto& state = QuestJournal::ReadReference(actor, target);
-  if (!state.baseContainerAdded || state.isRaceMenuOpen)
+  if (!state.baseContainerAdded || (original == 0x14 && state.isRaceMenuOpen))
     throw std::runtime_error(
       "GetEquipped requires initialized actor equipment");
   const auto& inventory = QuestJournal::ReadInventory(actor, target);

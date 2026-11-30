@@ -398,6 +398,13 @@ TEST_CASE("Campaign reward transactions reload journals and bound inventories "
                                "[\"4e50d:Skyrim.esm\"]", false, false);
     const auto instance = "campaign:" + std::to_string(ownerId) + ":fixture";
     owner.SetWorldInstance(instance);
+    // Registered player restoration reopens character creation when
+    // appearance is absent. Preserve a completed character for dialogue.
+    Appearance appearance;
+    appearance.raceId = 0x13746;
+    appearance.name = "Equipment test";
+    owner.SetAppearance(&appearance);
+    owner.SetRaceMenuOpen(false);
     constexpr uint32_t amulet = 0xf6911;
     owner.SetInventory(Inventory().AddItem(0xf, 10).AddItem(amulet, 1));
     Inventory::Entry worn(amulet, 1);
