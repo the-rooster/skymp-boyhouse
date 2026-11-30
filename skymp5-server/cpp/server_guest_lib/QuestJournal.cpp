@@ -449,29 +449,34 @@ bool MarkStarted(Json& quest)
   return true;
 }
 
-// The only authorized delta for this birth shape is a fresh running quest,
-// its visited stage zero and one original QF attachment. Check the resulting
-// graph to keep a linked property from enrolling a second script or quest.
+// Verify the exact original stage, logical alias identities and script roots.
+// A linked property cannot enroll another script, actor or quest at birth.
 void ValidateBirthStage(const Json& before, const Json& after,
-                        const std::string& key)
+                        const QuestBirthStage& birth,
+                        const std::vector<std::string>& files)
 {
-  auto expected = before;
+  const auto key = FormDesc::FromFormId(birth.quest, files).ToString();
   if (before.at("quests").contains(key))
     throw std::runtime_error(
       "New-game stage cannot replace an existing quest");
+  auto expected = before;
   auto quest = EmptyQuest();
   MarkStarted(quest);
-  quest["stages"].push_back(0);
+  quest["stage"] = birth.index;
+  quest["stages"].push_back(birth.index);
   expected["quests"][key] = quest;
   auto vm = SavedHeap(before.value("vm", Json::object()));
-  auto& scripts = vm.at("scripts");
+  for (const auto& [alias, original] : birth.aliases)
+    vm["aliases"][key + "/alias:" + std::to_string(alias)] =
+      FormDesc::FromFormId(original, files).ToString();
   const auto& actual = after.at("vm").at("scripts");
-  if (actual.size() != scripts.size() + 1)
-    throw std::runtime_error(
-      "New-game stage requires a single private script root");
-  for (const auto& [root, state] : actual.items())
-    if (root.starts_with(key + "/") && !scripts.contains(root))
-      scripts[root] = state;
+  for (const auto& name : birth.roots) {
+    const auto root = key + "/" + name;
+    if (vm["scripts"].contains(root) || !actual.contains(root))
+      throw std::runtime_error(
+        "New-game stage requires its original quest and alias scripts");
+    vm["scripts"][root] = actual.at(root);
+  }
   expected["vm"] = std::move(vm);
   expected["revision"] = after.at("revision");
   if (expected != after)
@@ -813,18 +818,18 @@ void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed,
     }
     if (!newGame->Started().empty())
       journal["revision"] = 1;
-    for (const auto quest : newGame->WithStartupStage()) {
+    for (const auto& birth : newGame->WithStartupStage()) {
       try {
         AtomicImpl(
           owner,
           [&] {
-            QuestScriptRuntime::StartNewGameStage(owner, quest,
+            QuestScriptRuntime::StartNewGameStage(owner, birth,
                                                   newGame->Scripts());
           },
-          false, {}, nullptr, &journal, quest);
+          false, {}, nullptr, &journal, &birth);
       } catch (const std::exception& error) {
         if (auto logger = owner.GetParent()->logger)
-          logger->warn("Skipped new-game stage for {:x}: {}", quest,
+          logger->warn("Skipped new-game stage for {:x}: {}", birth.quest,
                        error.what());
       }
     }
@@ -1307,7 +1312,7 @@ void QuestJournal::StageMovement(
 std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
   MpActor& actor, const std::function<void()>& execute, bool durable,
   std::optional<uint64_t> jobId, const std::vector<uint64_t>* admissions,
-  Json* birthDraft, uint32_t birthQuest)
+  Json* birthDraft, const QuestBirthStage* birth)
 {
   if (transaction)
     throw std::runtime_error("Nested quest transaction");
@@ -1391,7 +1396,7 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
   Transaction local{ &owner, initial, {}, {} };
   local.jobs = initialJobs;
   local.requester = &actor;
-  local.birthQuest = birthQuest;
+  local.birthQuest = birth ? birth->quest : 0;
   local.durable = durable;
   local.jobId = jobId;
   local.admissionOnly = admissions != nullptr;
@@ -1503,9 +1508,7 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
       // This subtransaction has no public snapshot. A rejected candidate
       // unwinds to its input and the next original starts from the last
       // success.
-      ValidateBirthStage(
-        initial, local.ledger,
-        FormDesc::FromFormId(birthQuest, world.espmFiles).ToString());
+      ValidateBirthStage(initial, local.ledger, *birth, world.espmFiles);
       *birthDraft = std::move(local.ledger);
       transaction = nullptr;
       return {};

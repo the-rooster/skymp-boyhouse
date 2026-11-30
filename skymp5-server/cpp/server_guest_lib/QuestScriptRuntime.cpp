@@ -1,4 +1,5 @@
 #include "QuestScriptRuntime.h"
+#include "QuestNewGameStarts.h"
 #include "ActorDialogueConditions.h"
 #include "CampaignCondition.h"
 #include "CampaignFactionApi.h"
@@ -1406,7 +1407,7 @@ struct QuestScriptRuntime::StartupProbe
   }
 
   bool live = false;
-  bool newGameStage = false;
+  const QuestBirthStage* birth = nullptr;
   void ValidateStartFlags(bool fromSequence = false)
   {
     if (!life.unknownFields.empty())
@@ -1899,22 +1900,23 @@ Json QuestScriptRuntime::ProbeStartup(
 }
 
 void QuestScriptRuntime::StartNewGameStage(
-  MpActor& owner, uint32_t questId,
+  MpActor& owner, const QuestBirthStage& birth,
   const std::vector<PexScript::Lazy>& scripts)
 {
+  const auto questId = birth.quest;
   auto& world = *owner.GetParent();
   const auto record = world.GetEspm().GetBrowser().LookupById(questId);
   auto& cache = world.GetEspmCache();
   StartupProbe startup;
   startup.live = true;
-  startup.newGameStage = true;
+  startup.birth = &birth;
   startup.life = espm::QuestLifecycleData::Read(record.rec, cache);
   startup.aliases = espm::QuestAliasData::Read(record.rec, cache);
   const auto meta = espm::QuestScriptData::Read(record.rec, cache);
   try {
     startup.ValidateStartFlags(true);
-    if (startup.selected != std::vector<uint16_t>{ 0 } ||
-        !startup.aliases.aliases.empty() || !meta.aliases.empty())
+    if (startup.selected != std::vector<uint16_t>{ birth.index } ||
+        startup.aliases.aliases.size() != birth.aliases.size())
       throw std::runtime_error("Changed initial quest stage or aliases");
     Execute(owner, questId, 0, meta, scripts, 0, nullptr, 0, nullptr, {},
             false, {}, {}, {}, nullptr, &startup);
@@ -2621,6 +2623,7 @@ bool QuestScriptRuntime::Execute(
                           });
     }
 
+    std::map<uint32_t, std::shared_ptr<CampaignFormObject>> birthTargets;
     std::set<std::pair<uint32_t, uint32_t>> resolvingAliases;
     std::function<VarValue(CampaignAliasObject&, bool)> readAliasTarget;
     readAliasTarget = [&](CampaignAliasObject& object,
@@ -2637,16 +2640,40 @@ bool QuestScriptRuntime::Execute(
         throw std::runtime_error("Location conditions require a location "
                                  "alias without keyword effects");
       const auto stateKey = questKey(id) + "/alias:" + std::to_string(def.id);
+      if (startup && startup->birth && id == questId) {
+        const auto& bindings = startup->birth->aliases;
+        const auto selected = bindings.find(def.id);
+        if (selected == bindings.end())
+          throw std::runtime_error(
+            "Quest birth alias lacks an original placement");
+        const auto target = selected->second;
+        const auto originalKey = questKey(target);
+        if (const auto saved = state.GetAliasBinding(stateKey);
+            saved && *saved != originalKey)
+          throw std::runtime_error(
+            "New-game alias has a conflicting saved binding");
+        // Assign a private logical identity. An alias fill does not load the
+        // reference's scripts or create a cross-cell physical NPC.
+        state.SetAliasBinding(stateKey, originalKey);
+        auto& ref = birthTargets[target];
+        if (!ref)
+          ref = std::make_shared<CampaignFormObject>(
+            world.GetEspm().GetBrowser().LookupById(target), owner, target);
+        return VarValue(ref.get());
+      }
       const bool registeredFixed = startup && startup->sequenceRegistration &&
         id == questId && (def.Has("ALUA") || def.Has("ALFR"));
-      const auto label = "Alias " + std::to_string(def.id) + " (" + def.name + ")";
+      const auto label =
+        "Alias " + std::to_string(def.id) + " (" + def.name + ")";
       auto validateTarget = [&](uint32_t target, bool filling) {
         if (registeredFixed) {
           const auto source = world.GetEspm().GetBrowser().LookupById(target);
           if (target != 0x14 &&
               (!source.rec || source.rec->IsDeleted() ||
-               (source.rec->GetType() != "ACHR" && source.rec->GetType() != "REFR")))
-            throw StartupBlocked{ "alias.fill.forced-reference", label + " has no winning placed reference" };
+               (source.rec->GetType() != "ACHR" &&
+                source.rec->GetType() != "REFR")))
+            throw StartupBlocked{ "alias.fill.forced-reference",
+                                  label + " has no winning placed reference" };
           auto& copy = CampaignReferenceBinding::Resolve(actor, target);
           const auto& physical = QuestJournal::ReadReference(actor, copy);
           if (physical.isDeleted)
@@ -3182,6 +3209,12 @@ bool QuestScriptRuntime::Execute(
           if (!function.valid || function.IsNative())
             throw std::runtime_error("Missing quest stage fragment: " +
                                      fragment.function);
+          if (startup && startup->birth &&
+              (!function.code.instructions.empty() ||
+               !function.params.empty() ||
+               Lower(function.returnType) != "none"))
+            throw std::runtime_error(
+              "New-game startup fragment contains executable code");
           std::vector<VarValue> args;
           VarValue result;
           try {
@@ -3358,7 +3391,7 @@ bool QuestScriptRuntime::Execute(
       for (const auto& def : startup->aliases.aliases) {
         const auto member =
           CheckStartupAlias(def, record, startup->dialogue != nullptr,
-                            startup->sequenceRegistration != nullptr);
+                            startup->sequenceRegistration != nullptr || startup->birth != nullptr);
         const auto unique =
           DialogueUniqueBase(def, record, startup->dialogue != nullptr);
         if (member || unique) {
@@ -3466,7 +3499,7 @@ bool QuestScriptRuntime::Execute(
         }
       }
       if (!init.empty()) {
-        if (startup->newGameStage)
+        if (startup->birth)
           throw StartupBlocked{ "quest.new-game-on-init",
                                 "Startup has an authored OnInit handler" };
         if (!(startup->life.flags & espm::QuestLifecycleData::RunOnce) ||

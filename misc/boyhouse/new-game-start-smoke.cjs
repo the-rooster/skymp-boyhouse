@@ -12,11 +12,18 @@ const {setTimeout: delay} = require("node:timers/promises");
 const masters = ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"];
 const seeker = "3d47c:Dragonborn.esm", dremora = "10074f:Skyrim.esm", temple = "e38c7:Skyrim.esm";
 const tutorial = "dba41:Skyrim.esm", ship = "43bab:Skyrim.esm";
+const riften = "53306:Skyrim.esm", shors = "e49e7:Skyrim.esm";
+const originals = {
+  [riften]: [0x19dd3, 0x19e03],
+  [shors]: [0x19e09, 0xdb28d],
+};
 const roots = {
+  [riften]: "qf_freeformriften02_00053306",
+  [shors]: "qf_freeformshorsstone01_000e49e7",
   [tutorial]: "qf_dialoguetutorial_000dba41",
   [ship]: "qf_dunshipwreck04qst_00043bab",
 };
-const unsupported = ["18b4b:Skyrim.esm", "3372b:Skyrim.esm"]; // MS01 needs scripted aliases; MQ101 has no registration.
+const unsupported = ["18b4b:Skyrim.esm", "3372b:Skyrim.esm", "108059:Skyrim.esm"]; // MS01, unregistered MQ101, and the Companions quest that writes to placed fragments.
 const journal = "private.boyhouse.questJournal", adapter = "private.boyhouse.questAdapters";
 const first = 0xff001631, second = first + 1, legacy = first + 2, later = first + 3, partial = first + 4, partialRetry = first + 5;
 const accepted = {running:true, started:true, completed:false, active:false, stage:0, stages:[], objectives:{}};
@@ -37,7 +44,7 @@ async function exercise(mode, dir) {
     dataDir:path.join(dir, "data"), databaseDriver:"sqlite", databaseName,
     loadOrder:masters.map(name => path.join(data, name)), archives:[path.join(data, "Skyrim - Misc.bsa")],
     boyhouseInstances:{experimental:true, newGameQuests: mode === "legacy" ? [] :
-      mode === "birth" ? [tutorial, seeker, ...unsupported, ship, dremora, dremora] :
+      mode === "birth" ? [tutorial, seeker, ...unsupported, ship, riften, shors, dremora, dremora] :
       mode === "partial" ? [tutorial, ship, temple] : [temple]},
   }));
   server._setSelf(server);
@@ -57,7 +64,11 @@ async function exercise(mode, dir) {
     assert.deepEqual(Object.keys(ledger.quests).sort(), [...keys].sort());
     for (const key of keys) {
       if (Object.hasOwn(roots, key)) {
-        assert.deepEqual(ledger.quests[key], {...accepted, stages:[0]});
+        const index = originals[key] ? 10 : 0;
+        assert.deepEqual(ledger.quests[key], {...accepted, stage:index, stages:[index]});
+        for (const [alias, original] of (originals[key] || []).entries()) {
+          assert.equal(ledger.vm.aliases[key + "/alias:" + alias], server.getDescFromId(original));
+        }
         const root = ledger.vm?.scripts?.[key + "/" + roots[key]];
         assert.equal(root?.schemaVersion, 1, "original QF attachment missing");
         assert.equal(typeof root.values, "object");
@@ -65,6 +76,14 @@ async function exercise(mode, dir) {
     }
     if (keys.some(key => Object.hasOwn(roots, key))) assert.ok(ledger.revision > 1);
     else assert.equal(ledger.revision, keys.length ? 1 : 0);
+    if (keys.includes(riften)) {
+      const scripts = Object.keys(ledger.vm.scripts).filter(k => k.startsWith(riften + "/alias:") || k.startsWith(shors + "/alias:"));
+      assert.deepEqual(scripts.sort(), [
+        riften + "/alias:0/defaultsetstagealiasscript", riften + "/alias:1/defaultsetstagealiasscript",
+        riften + "/alias:1/ffriften02lynlyscript", shors + "/alias:0/defaultsetstagealiasscript",
+      ].sort());
+      assert.equal(server.get(actor, "private.boyhouse.referenceAllocations") ?? null, null);
+    }
     assert.equal(ledger.story.pending, null);
     assert.equal(ledger.story.schedule.owner, server.getDescFromId(actor));
     assert.equal(server.get(actor, adapter) ?? null, null, "startup granted a general quest adapter");
@@ -76,8 +95,53 @@ async function exercise(mode, dir) {
     assert.equal(login(+id), +id);
     assert.deepEqual(state(+id), expected, "existing profile replayed birth with a different configuration");
   }
+  if (mode === "phase") {
+    const {PartyInstances} = require("../../skymp5-server/ts/campaign/partyInstances.js");
+    const sibbi = originals[riften][0], cell = 0xa8b23;
+    const area = {id:"riftenjail", worldOrCell:cell, center:[426,657,256], radius:16, encounterLevel:1};
+    for (const id of [first, second, legacy])
+      server.set(id, "locationalData", {cellOrWorldDesc:server.getDescFromId(cell),pos:area.center,rot:[0,0,0]});
+    const party = new PartyInstances({
+      exists:id => server.get(id,"type") === "MpActor",
+      getInstance:id => server.get(id,"worldInstance"),
+      setInstance:(id,key) => server.set(id,"worldInstance",key),
+      isInside:(id, room) => server.getActorCellOrWorld(id) === room.worldOrCell &&
+        Math.hypot(...server.get(id,"locationalData").pos.map((v,i) => v - room.center[i])) <= room.radius,
+      prepareInstance:(id,room) => server.set(id,"campaignReferences", {
+        instanceArea:room.id, encounterLevel:room.encounterLevel, area:{worldOrCell:room.worldOrCell,center:room.center,radius:room.radius}}),
+      disable:id => server.setEnabled(id,false),
+    }, [area]);
+    party.enter(first,first,area.id);
+    assert.throws(() => party.enter(legacy,first,area.id));
+    party.enter(second,second,area.id);
+    party.invite(first,legacy); party.accept(legacy,first); party.enter(legacy,first,area.id);
+    const manifest = id => server.get(id, "campaignReferences").references;
+    const own = manifest(first).find(r => r.original === sibbi);
+    const other = manifest(second).find(r => r.original === sibbi);
+    assert.ok(own.copy !== other.copy && own.copy !== sibbi);
+    assert.equal(server.getActorCellOrWorld(own.copy), cell);
+    assert.equal(server.get(own.copy, "worldInstance"), server.get(legacy, "worldInstance"));
+    assert.equal(server.get(other.copy, "worldInstance"), server.get(second, "worldInstance"));
+    assert.notEqual(server.get(other.copy, "worldInstance"), server.get(legacy, "worldInstance"));
+    for (const id of [first, second]) {
+      assert.deepEqual(state(id).vm.aliases, snapshots[id].vm.aliases);
+      assert.ok(!manifest(id).some(r => r.original === originals[riften][1]), "Lynly belongs to another authored cell");
+    }
+    server.set(first, adapter, [riften]);
+    server.set(first, "questExecuteStage", {quest:server.getIdFromDesc(riften),stage:20});
+    assert.deepEqual(state(first).quests[riften].stages,[10,20]);
+    assert.equal(state(first).quests[riften].objectives["10"].displayed,true);
+    assert.deepEqual(server.get(legacy,"questJournal").quests[riften], state(first).quests[riften]);
+    assert.deepEqual(state(second).quests[riften],snapshots[second].quests[riften]);
+    assert.deepEqual(state(legacy).quests,snapshots[legacy].quests);
+    assert.throws(() => party.exit(legacy), /Leave the altered area/);
+    server.set(legacy, "locationalData", {cellOrWorldDesc:server.getDescFromId(cell),pos:[460,657,256],rot:[0,0,0]});
+    party.exit(legacy);
+    assert.equal(server.get(legacy,"questJournal").quests[riften],undefined);
+    return;
+  }
   const fresh = mode === "legacy" ? [legacy] : mode === "birth" ? [first, second] : mode === "partial" ? [partial,partialRetry] : [later];
-  const keys = mode === "legacy" ? [] : mode === "birth" ? [tutorial,seeker,ship,dremora] : mode === "partial" ? [ship,temple] : [temple];
+  const keys = mode === "legacy" ? [] : mode === "birth" ? [tutorial,seeker,ship,riften,shors,dremora] : mode === "partial" ? [ship,temple] : [temple];
   for (const id of fresh) {
     assert.equal(login(id), id);
     check(id, keys);
@@ -137,10 +201,10 @@ if (process.argv[2]) {
 } else {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "new-game-quests-"));
   fs.mkdirSync(path.join(dir, "data", "scripts"), {recursive:true});
-  for (const mode of ["legacy","birth","reconnect","partial"]) {
+  for (const mode of ["legacy","birth","reconnect","partial","phase"]) {
     const child = spawnSync(process.execPath, [__filename, mode, dir], {encoding:"utf8", timeout:90000});
     assert.equal(child.status, 0, `New-game ${mode} failed in ${dir}: ${child.error ?? ""}\n${child.stdout}\n${child.stderr}`);
   }
   fs.rmSync(dir, {recursive:true, force:true});
-  console.log(JSON.stringify({profiles:6, sqliteRestarts:3, objectiveBearingStarts:2, restoredFragment:100, failedBindingRollback:true}));
+  console.log(JSON.stringify({profiles:6, sqliteRestarts:4, objectiveBearingStarts:4, fixedAliasQuests:2, privatePartyPhase:true, restoredFragment:100, failedBindingRollback:true}));
 }
