@@ -77,6 +77,10 @@ A server can opt into all registered quests that pass the native birth checks in
 
 The server checks the winning quest definitions once at boot and applies the eligible set when a character is first created. Existing profiles keep their saved history. An explicit list of FormDesc keys selects a smaller set. The bulk regression compares the resulting personal journal with individual enrollment of every independently identified original registration, then opens the same SQLite database after disabling enrollment.
 
+With the five tested masters, **118 quests initialized on character creation**. The same 118 initialized when the operator named all 414 registered records individually. The SQLite regression checked three profiles across two process restarts, including a fresh character created after enrollment was disabled.
+
+All 32 concurrent headless logins received the same 118 original quest starts in separate personal journals. In an altered area an invited guest then ran the original stage-100 fragment of dunShipwreck04QST through the trusted stage driver. The host and guest saw the quest and objective 10 complete. The other 30 profiles retained stage zero. On leaving and reconnecting, the guest saw their own stage zero and the host retained stage 100. This checks the original fragment, its objectives, party isolation and recovery. The player action inside Skyrim that ordinarily triggers the fragment still needs an in-game playthrough.
+
 ### Actor dialogue across the five masters
 
 The verification suite also reads the winning quest's `ENAM`. For each `ADIA`
