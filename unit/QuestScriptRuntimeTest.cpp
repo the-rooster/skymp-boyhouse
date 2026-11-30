@@ -4676,6 +4676,7 @@ TEST_CASE("An authenticated High Gate scroll pickup runs the original stage "
   server.SetUserActor(0, ownerId);
   auto& owner = world.GetFormAt<MpActor>(ownerId);
   owner.SetWorldInstance("campaign:" + std::to_string(ownerId) + ":startup");
+  owner.RegisterProfileId(42);
   CampaignReferenceFactory::Ensure(owner, { original }, 1);
   auto& copy = CampaignReferenceBinding::Resolve(owner, original);
   REQUIRE(copy.GetCellOrWorld() == owner.GetCellOrWorld());
@@ -4699,6 +4700,7 @@ TEST_CASE("An authenticated High Gate scroll pickup runs the original stage "
   server.SetUserActor(1, otherId);
   auto& other = world.GetFormAt<MpActor>(otherId);
   other.SetWorldInstance("campaign:" + std::to_string(otherId) + ":startup");
+  other.RegisterProfileId(43);
   DoMessage(server, 1,
             nlohmann::json{ { "t", MsgType::Activate },
                             { "data",
