@@ -126,7 +126,7 @@
     "skymp5-server/cpp/server_guest_lib/QuestJournal.h": "aff59c8078d073ea770106b54dfc91f25fa8920bba64332db85830742a360794",
     "skymp5-server/cpp/server_guest_lib/QuestNewGameStarts.cpp": "577b263e40038ff43b69031acb185e8b1cd48bc30aac923ea5ad32c16cc58a84",
     "skymp5-server/cpp/server_guest_lib/QuestNewGameStarts.h": "610df7e297c30c182099e3fbdc5694ce0dfedcb714384e3f02eeef125437c3cb",
-    "skymp5-server/cpp/server_guest_lib/QuestScriptRuntime.cpp": "2bef6ba40f223239543246b2cf37c39598a6fbf73b2d0956677f48e62e468d7c",
+    "skymp5-server/cpp/server_guest_lib/QuestScriptRuntime.cpp": "c19feedc33c6b70d9ad47ffc2251ff02814ac186b48d3190a77162185e261a8e",
     "skymp5-server/cpp/server_guest_lib/QuestScriptRuntime.h": "10783bdcd0b3843a9187ae8119f93e3d1483ed58abf4b00f935482f6cdca0347",
     "skymp5-server/cpp/server_guest_lib/QuestVmState.cpp": "9ba72aa669db968d6be75f63d193738206c54651c5c1adce12da7eb58b5588f9",
     "skymp5-server/cpp/server_guest_lib/QuestVmState.h": "3bc40fdfd4dcdb28a367f84cef2b30ab34aa61787de5e08ec6f1b30319076c04",

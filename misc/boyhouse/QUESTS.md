@@ -1893,3 +1893,9 @@ To run the original Valga and Narri encounter with an owner, a guest, an outside
 ```sh
 BOYHOUSE_DIALOGUE_TIMINGS=/src/build/voice-timing-final.json node misc/boyhouse/protocol-smoke.cjs --projection --story-phases
 ```
+
+### Authored global value properties
+
+The private quest VM attaches the installed GlobalVariable class to a campaign global. Its authored Value getter and setter call the same owner-scoped GetValue and SetValue methods used by direct Papyrus calls. The original FreeformWinterholdCollegeA stage 200 reads GameDaysPassed (one in the fixture) and saves FreeformCollegeAReset as four. A separate SQLite restart recovered the reset day for its owner and left a second profile untouched. The test invokes the original stage through the server.
+
+In the Shor's Stone stage-200 probe, the original fragment now reaches its leveled gold reward. The unresolved reward currently rolls back the full stage, including the global and inventory. The Riften stage-200 probe separately requires a KEYM item. Both failure-stage probes also require nested quest shutdown semantics.

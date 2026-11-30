@@ -62,6 +62,7 @@ public:
   {
     if (!record.rec || record.rec->GetType() != "GLOB" || !owner)
       throw std::invalid_argument("Expected a campaign global");
+    scripts.reserve(1);
     identity = "campaign:" + std::to_string(owner) +
       ":global:" + std::to_string(record.ToGlobalId(record.rec->GetId()));
   }
@@ -74,7 +75,16 @@ public:
       other->record.rec == record.rec;
   }
 
+protected:
+  const std::vector<std::shared_ptr<ActivePexInstance>>&
+  ListActivePexInstances() const override { return scripts; }
+  void AddScript(std::shared_ptr<ActivePexInstance> script) noexcept override
+  {
+    scripts.push_back(std::move(script));
+  }
+
 private:
+  std::vector<std::shared_ptr<ActivePexInstance>> scripts;
   uint32_t ownerId;
   std::string identity;
 };
@@ -2394,6 +2404,14 @@ bool QuestScriptRuntime::Execute(
       if (rec.rec && rec.rec->GetType() == "GLOB") {
         auto global = std::make_shared<CampaignGlobalObject>(rec, owner);
         objects[id] = global;
+        // The game's GlobalVariable.Value accessors call GetValue/SetValue.
+        // Binding the original class lets strict property dispatch reach the
+        // same owner-scoped overlay as a direct Papyrus method call.
+        espm::QuestScript script;
+        script.name = "GlobalVariable";
+        auto holder = std::make_shared<Variables>(
+          script, rec, Json::object(), resolve, resolveAlias, state);
+        vm.AddObject(global, { { script.name, std::move(holder) } });
         return global;
       }
 

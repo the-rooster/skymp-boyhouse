@@ -784,6 +784,33 @@ TEST_CASE("Failed fragments cannot change saved campaign globals",
           before);
 }
 
+
+TEST_CASE("Original Winterhold Value property updates the campaign reset day",
+          "[Quest][QuestVM][QuestGlobals][espm]")
+{
+  Fixture f;
+  f.server.worldState.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+    (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa").string().c_str()));
+  auto& owner = f.Add(0xff006970);
+  auto& stranger = f.Add(0xff006971);
+  constexpr uint32_t quest = 0x5d2e9;
+  owner.SetPropertyValueDump(QuestJournal::kEnabled,
+                             R"(["5d2e9:Skyrim.esm"])", false, false);
+  const auto before = QuestJournal::ScriptState(stranger);
+
+  // FreeformWinterholdCollegeA stage 200 reads GameDaysPassed.Value (= 1)
+  // and writes FreeformCollegeAReset.Value three days later.
+  REQUIRE(QuestScriptRuntime::ExecuteStage(owner, quest, 200));
+  const auto globals = QuestJournal::ScriptState(owner).at("globals");
+  CHECK(globals.at("5d2eb:Skyrim.esm") == 4);
+  CHECK_FALSE(globals.contains("39:Skyrim.esm"));
+  CHECK(QuestJournal::Get(owner, quest).at("completed") == true);
+  CHECK(QuestJournal::ScriptState(stranger) == before);
+  const auto journal = QuestJournal::Snapshot(owner);
+  CHECK_FALSE(QuestScriptRuntime::ExecuteStage(owner, quest, 200));
+  CHECK(QuestJournal::Snapshot(owner) == journal);
+}
+
 TEST_CASE("Global value natives preserve float and integer calling semantics",
           "[Quest][QuestVM][QuestGlobals]")
 {
