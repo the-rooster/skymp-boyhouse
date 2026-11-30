@@ -2279,6 +2279,44 @@ uint16_t OriginalDialogueStage(WorldState& world,
   return RequireOwningQuestStageFragment(*body);
 }
 
+// Any other potentially applicable INFO makes the engine's ordering relevant.
+// A different speaker in an unconditional positive GetIsID conjunction proves
+// that line cannot win. An OR, malformed CTDA or aliased target is
+// inconclusive.
+bool RequiresDifferentSpeaker(const espm::LookupResult& info, uint32_t speaker,
+                              WorldState& world)
+{
+  bool different = false, conjunction = true;
+  espm::RecordHeaderAccess::IterateFields(
+    info.rec,
+    [&](const char* tag, uint32_t size, const char* data) {
+      if (std::memcmp(tag, "CTDA", 4))
+        return;
+      if (size != sizeof(espm::CTDA)) {
+        conjunction = false;
+        return;
+      }
+      espm::CTDA c;
+      std::memcpy(&c, data, size);
+      if (c.operatorFlag & 1)
+        conjunction = false;
+      if (c.operatorFlag || c.functionIndex != 72 ||
+          c.comparisonValue != 1.f ||
+          c.runOnType != espm::CTDA::RunOnTypeFlags::Subject || c.reference)
+        return;
+      const auto params = c.GetDefaultData();
+      if (!params.firstParameter || params.secondParameter)
+        return;
+      const auto expected = info.ToGlobalId(params.firstParameter);
+      const auto rec = world.GetEspm().GetBrowser().LookupById(expected);
+      if (rec.rec && !rec.rec->IsDeleted() && rec.rec->GetType() == "NPC_" &&
+          expected != speaker)
+        different = true;
+    },
+    world.GetEspmCache());
+  return different && conjunction;
+}
+
 PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
                                         uint32_t id)
 {
@@ -2306,7 +2344,7 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
     std::memcpy(&value, bytes, 4);
     return value;
   };
-  // Require the verified single INFO, ordinary custom player topic, top-level
+  // Require the only eligible INFO, ordinary custom player topic, top-level
   // branch and exact source ownership. A condition on another response cannot
   // silently change which original line the player was eligible to choose.
   const auto info = lookup(id, "INFO");
@@ -2317,8 +2355,17 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
     if (group->GetParentDIAL(raw))
       result.topic = info.ToGlobalId(raw);
   }
-  if (browser.SoleTopicInfo(result.topic) != id)
-    throw std::runtime_error("Dialogue topic requires single winning INFO");
+  const auto& siblings = browser.PlayerTopicInfos(result.topic);
+  if (siblings.empty() || siblings.size() > 128 ||
+      std::find(siblings.begin(), siblings.end(), id) == siblings.end())
+    throw std::runtime_error("Invalid original player response membership");
+  for (const auto sibling : siblings) {
+    if (sibling != id &&
+        !RequiresDifferentSpeaker(lookup(sibling, "INFO"), speaker.GetBaseId(),
+                                  world))
+      throw std::runtime_error(
+        "Ambiguous original player responses for this speaker");
+  }
   const auto topic = lookup(result.topic, "DIAL");
   auto words = [&](const espm::LookupResult& rec,
                    const std::set<std::string_view>& numeric,
@@ -2337,7 +2384,7 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
   const auto tv =
     words(topic, { "QNAM", "BNAM", "TIFC", "DATA", "SNAM", "FULL" },
           { "PNAM", "EDID" });
-  if (!tv.at("FULL") || tv.at("DATA") || tv.at("TIFC") != 1 ||
+  if (!tv.at("FULL") || tv.at("DATA") || tv.at("TIFC") != siblings.size() ||
       tv.at("SNAM") != 0x54535543 ||
       topic.ToGlobalId(tv.at("QNAM")) != result.quest)
     throw std::runtime_error("Unsupported original player topic");
@@ -2375,14 +2422,14 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
         throw std::runtime_error("Malformed dialogue condition");
       std::memcpy(&c, data, size);
       const auto params = c.GetDefaultData();
-      if (c.operatorFlag ||
+      if ((c.operatorFlag & 0x1f) ||
           c.runOnType != espm::CTDA::RunOnTypeFlags::Subject || c.reference ||
           params.secondParameter || !params.firstParameter)
         throw std::runtime_error("Unsupported player response condition");
       const auto target = info.ToGlobalId(params.firstParameter);
       if (c.functionIndex == 72) {
         lookup(target, "NPC_");
-        if (matchedSpeaker || c.comparisonValue != 1.f ||
+        if (matchedSpeaker || c.operatorFlag || c.comparisonValue != 1.f ||
             speaker.GetBaseId() != target)
           throw std::runtime_error("Player response has a different speaker");
         matchedSpeaker = true;
@@ -2535,11 +2582,13 @@ Json QuestScriptRuntime::PlayerDialogueChoices(
       if (previous->end || completed.size() >= 12)
         return;
       for (auto topic : previous->links) {
-        const auto info = browser.SoleTopicInfo(topic);
-        if (info &&
-            std::find(completed.begin(), completed.end(), info) ==
+        const auto& infos = browser.PlayerTopicInfos(topic);
+        if (infos.size() > 128) continue;
+        for (const auto info : infos) {
+          if (std::find(completed.begin(), completed.end(), info) ==
               completed.end())
-          candidates.push_back(info);
+            candidates.push_back(info);
+        }
       }
     }
     for (auto id : candidates) {

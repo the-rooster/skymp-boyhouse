@@ -64,6 +64,9 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
   let offer = await expectPacket(guest, 'open', 1);
   assert.equal(offer.speaker, speaker);
   const conversation = offer.conversation;
+  for (const info of [...route.unlocked, ...route.otherSpeaker]) {
+    assert.ok(!offer.choices.some((choice) => choice.info === info));
+  }
   for (const [i, info] of route.infos.entries()) {
     const index = i + 1;
     assert.equal(offer.conversation, conversation);
@@ -83,6 +86,30 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
     if (index < route.infos.length) offer = await expectPacket(guest, 'options', index + 1);
     else await expectPacket(guest, 'close');
   }
+  const deadline = Date.now() + 20000;
+  while (server.getCampaignStoryHandoff(host.actor).status === 'saving') {
+    assert.ok(Date.now() < deadline);
+    await sleep(25);
+  }
+  for (const info of route.unlocked) {
+    await sleep(350);
+    activate(guest);
+    const next = await expectPacket(guest, 'open', 1);
+    assert.notEqual(next.conversation, conversation);
+    const choice = next.choices.find((c) => c.info === info);
+    assert.ok(choice, 'Missing unlocked original INFO ' + info.toString(16));
+    for (const wrong of route.otherSpeaker) {
+      assert.ok(!next.choices.some((c) => c.info === wrong));
+    }
+    const turn = { conversation: next.conversation, index: 1, info };
+    send(guest, { action: 'begin', ...turn });
+    assert.equal((await expectPacket(guest, 'read', 1)).info, info);
+    assert.equal((await expectPacket(host, 'observe', 1)).topic, choice.topic);
+    send(guest, { action: 'end', ...turn });
+    await expectPacket(host, 'observeEnd', 1);
+    await expectPacket(guest, 'close');
+    assert.deepEqual(drain(other), []);
+  }
   assert.equal(server.get(host.actor, journal).quests[route.key].stage, 20);
   assert.equal(server.get(guest.actor, journal).quests[route.key].stage, 10);
   assert.equal(server.get(other.actor, journal).quests[route.key].stage, 10);
@@ -96,7 +123,8 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
       ownerStage: 20,
       visitorStage: 10,
       outsiderStage: 10,
-      observedTurns: 3,
+      unlockedInfosRead: route.unlocked,
+      observedTurns: route.infos.length + route.unlocked.length,
       engineEvents: 'headless reports',
     }) + '\n',
   );

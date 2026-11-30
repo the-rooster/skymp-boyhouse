@@ -125,7 +125,7 @@ std::vector<LookupResult> CombineBrowser::GetDistinctRecordsByType(
 void CombineBrowser::IndexTopicInfos() const
 {
   std::call_once(buildTopicInfos, [&] {
-    std::map<uint32_t, uint32_t> index;
+    std::map<uint32_t, std::vector<uint32_t>> index;
     for (const auto& candidate : GetDistinctRecordsByType("INFO")) {
       if (candidate.rec->IsDeleted())
         continue;
@@ -134,9 +134,7 @@ void CombineBrowser::IndexTopicInfos() const
         if (group->GetParentDIAL(raw)) {
           const auto key = candidate.ToGlobalId(raw);
           const auto id = candidate.ToGlobalId(candidate.rec->GetId());
-          auto [at, inserted] = index.emplace(key, id);
-          if (!inserted)
-            at->second = 0;
+          index[key].push_back(id);
         }
       }
     }
@@ -154,30 +152,33 @@ void CombineBrowser::IndexTopicInfos() const
         },
         GetCache());
       auto at = index.find(root);
-      if (at == index.end() || !at->second || branch.rec->IsDeleted())
+      if (at == index.end() || at->second.size() > 128 ||
+          branch.rec->IsDeleted())
         continue;
-      const auto info = LookupById(at->second);
-      uint32_t npc = 0;
-      bool stage = false;
-      RecordHeaderAccess::IterateFields(
-        info.rec,
-        [&](const char* tag, uint32_t size, const char* bytes) {
-          if (std::memcmp(tag, "CTDA", 4) || size != sizeof(CTDA))
-            return;
-          CTDA c;
-          std::memcpy(&c, bytes, size);
-          if (c.functionIndex == 72 && !c.operatorFlag &&
-              c.comparisonValue == 1.f)
-            npc = info.ToGlobalId(c.GetDefaultData().firstParameter);
-          if (c.functionIndex == 58)
-            stage = true;
-        },
-        GetCache());
-      if (npc && stage)
-        roots[npc].push_back(at->second);
+      for (const auto id : at->second) {
+        const auto info = LookupById(id);
+        uint32_t npc = 0;
+        bool stage = false;
+        RecordHeaderAccess::IterateFields(
+          info.rec,
+          [&](const char* tag, uint32_t size, const char* bytes) {
+            if (std::memcmp(tag, "CTDA", 4) || size != sizeof(CTDA))
+              return;
+            CTDA c;
+            std::memcpy(&c, bytes, size);
+            if (c.functionIndex == 72 && !c.operatorFlag &&
+                c.comparisonValue == 1.f)
+              npc = info.ToGlobalId(c.GetDefaultData().firstParameter);
+            if (c.functionIndex == 58)
+              stage = true;
+          },
+          GetCache());
+        if (npc && stage)
+          roots[npc].push_back(id);
+      }
     }
     dialogueRoots = std::move(roots);
-    soleTopicInfo = std::move(index);
+    playerTopicInfos = std::move(index);
   });
 }
 
@@ -192,9 +193,17 @@ const std::vector<uint32_t>& CombineBrowser::PlayerDialogueRoots(
 
 uint32_t CombineBrowser::SoleTopicInfo(uint32_t topic) const
 {
+  const auto& infos = PlayerTopicInfos(topic);
+  return infos.size() == 1 ? infos.front() : 0;
+}
+
+const std::vector<uint32_t>& CombineBrowser::PlayerTopicInfos(
+  uint32_t topic) const
+{
   IndexTopicInfos();
-  const auto at = soleTopicInfo.find(topic);
-  return at != soleTopicInfo.end() ? at->second : 0;
+  static const std::vector<uint32_t> empty;
+  const auto at = playerTopicInfos.find(topic);
+  return at == playerTopicInfos.end() ? empty : at->second;
 }
 
 LookupResult CombineBrowser::LookupExteriorCell(uint32_t world, int32_t x,

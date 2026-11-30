@@ -18,6 +18,8 @@ const routes = [
     cell: 690979,
     pos: [426, 657, 256],
     infos: [0x5326b, 0x5326a, 0x3c4c9],
+    unlocked: [0x3c494, 0x3c4bf],
+    otherSpeaker: [],
   },
   {
     key: 'e49e7:Skyrim.esm',
@@ -26,6 +28,8 @@ const routes = [
     cell: 79958,
     pos: [1190, -59, 240],
     infos: [0xe49a9, 0xe49e2, 0xe49e6],
+    unlocked: [0x6a701],
+    otherSpeaker: [0x6a702],
   },
 ];
 const journal = 'private.boyhouse.questJournal',
@@ -79,6 +83,8 @@ async function run(mode, dir, index) {
   const speaker = copyFor(owner),
     other = copyFor(outsider);
   assert.notEqual(speaker, other);
+  const roots = () => svr.playerDialogueChoices(visitor, speaker, []).map((choice) => choice.info);
+  for (const info of r.unlocked) assert.ok(!roots().includes(info));
   assert.ok(svr.playerDialogueChoices(visitor, speaker, []).some((c) => c.info === r.infos[0]));
   assert.ok(svr.playerDialogueChoices(owner, speaker, []).some((c) => c.info === r.infos[0]));
   assert.throws(() => svr.capturePlayerDialogue(visitor, other, [r.infos[0]]));
@@ -137,6 +143,16 @@ async function run(mode, dir, index) {
     await delay(10);
   }
   assert.throws(() => competing.finish(), /changed/);
+  const acquired = ledger(owner);
+  for (const info of r.unlocked) {
+    assert.ok(roots().includes(info), 'Missing newly unlocked original INFO ' + info.toString(16));
+    assert.equal(svr.capturePlayerDialogue(visitor, speaker, [info]).finish(), false);
+    assert.deepEqual(ledger(owner), acquired);
+  }
+  for (const info of r.otherSpeaker) {
+    assert.ok(!roots().includes(info));
+    assert.throws(() => svr.capturePlayerDialogue(visitor, speaker, [info]));
+  }
   assert.throws(() => svr.capturePlayerDialogue(owner, speaker, r.infos), /ineligible/);
   assert.equal(svr.get(owner, enabled) ?? null, null);
   // Give the other fresh characters their normal first save as well.
@@ -182,6 +198,6 @@ if (require.main === module && process.argv[2]) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
   console.log(
-    JSON.stringify({ originalResponses: 6, endFragments: 2, stages: [20, 20], sqliteRestarts: 2 }),
+    JSON.stringify({ originalResponses: 9, endFragments: 2, stages: [20, 20], sqliteRestarts: 2 }),
   );
 }
