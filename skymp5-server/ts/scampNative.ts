@@ -118,6 +118,12 @@ export interface ScampServer {
     | {status: "saving"}
     | {status: "ready"; revision: number; handoff: null | {sequence: number; questId: number; sceneId: number; scenePlan: CampaignSceneDialoguePlan | CampaignSceneDialoguePlanV2}};
   acknowledgeCampaignStoryHandoff(ownerId: number, sequence: number): void;
+  /** Original actor references for an authored AI procedure. Read-only metadata. */
+  getQuestDialogueActivationPackages(questId: number): Array<{
+    aliasId: number; packageIndex: number; packageId: number; templateId: number;
+    actorReference: number; targetReference: number; talkFromSelfRadius: number;
+    lookAtTarget: boolean; conditionCount: number; hasPackageVmad: boolean;
+  }>;
   getCampaignSceneDialoguePlan(ownerId: number, questId: number, sceneId: number):
     | { scenePlan: CampaignSceneDialoguePlan; blocker: null }
     | { scenePlan: null; blocker: { code: string; detail: string } };

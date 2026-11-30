@@ -61,6 +61,7 @@ public:
   Napi::Value BeginPacketEpoch(const Napi::CallbackInfo& info);
   Napi::Value GetPacketEpoch(const Napi::CallbackInfo& info);
   Napi::Value ResumeCampaignActor(const Napi::CallbackInfo& info);
+  Napi::Value GetQuestDialogueActivationPackages(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignSceneDialoguePlan(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignSceneDialoguePlanV2(const Napi::CallbackInfo& info);
   Napi::Value SetCampaignSceneFacingCapability(const Napi::CallbackInfo& info);

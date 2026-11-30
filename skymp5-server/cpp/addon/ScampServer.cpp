@@ -20,6 +20,7 @@
 #include "formulas/SweetPieSpellDamageFormula.h"
 #include "formulas/TES5DamageFormula.h"
 #include "gamemode_events/DeathEvent.h"
+#include "libespm/DialogueActivationPackage.h"
 #include "libespm/IterateFields.h"
 #include "papyrus-vm/Utils.h"
 #include "property_bindings/PropertyBindingFactory.h"
@@ -136,6 +137,8 @@ Napi::Object ScampServer::Init(Napi::Env env, Napi::Object exports)
       InstanceMethod("beginPacketEpoch", &ScampServer::BeginPacketEpoch),
       InstanceMethod("getPacketEpoch", &ScampServer::GetPacketEpoch),
       InstanceMethod("resumeCampaignActor", &ScampServer::ResumeCampaignActor),
+      InstanceMethod("getQuestDialogueActivationPackages",
+                     &ScampServer::GetQuestDialogueActivationPackages),
       InstanceMethod("getCampaignSceneDialoguePlan",
                      &ScampServer::GetCampaignSceneDialoguePlan),
       InstanceMethod("getCampaignSceneDialoguePlanV2",
@@ -2043,6 +2046,32 @@ Napi::Value ScampServer::ProbeActorDialogueSelection(
       ProbeDialogue(*partOne, startupRoutes, info[1], info[2]);
     const auto result =
       QuestScriptRuntime::ProbeActorDialogueSelection(owner, dialogue);
+    return NapiHelper::ParseJson(info.Env(), result.dump());
+  } catch (const std::exception& e) {
+    throw Napi::Error::New(info.Env(), e.what());
+  }
+}
+
+Napi::Value ScampServer::GetQuestDialogueActivationPackages(
+  const Napi::CallbackInfo& info)
+{
+  try {
+    if (info.Length() != 1)
+      throw std::invalid_argument("Expected a quest form ID");
+    auto result = nlohmann::json::array();
+    for (const auto& row : espm::ReadQuestDialogueActivationPackages(
+           partOne->GetEspm(), ProbeFormId(info[0]))) {
+      result.push_back({ { "aliasId", row.aliasId },
+                         { "packageIndex", row.packageIndex },
+                         { "packageId", row.packageId },
+                         { "templateId", row.templateId },
+                         { "actorReference", row.actorReference },
+                         { "targetReference", row.targetReference },
+                         { "talkFromSelfRadius", row.talkFromSelfRadius },
+                         { "lookAtTarget", row.lookAtTarget },
+                         { "conditionCount", row.conditionCount },
+                         { "hasPackageVmad", row.hasPackageVmad } });
+    }
     return NapiHelper::ParseJson(info.Env(), result.dump());
   } catch (const std::exception& e) {
     throw Napi::Error::New(info.Env(), e.what());
