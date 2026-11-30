@@ -52,6 +52,19 @@ async function run(mode, dir) {
     const trainers = "e3a7c:Skyrim.esm";
     assert.deepEqual(born.quests[trainers]?.stages, []);
     assert.ok(Object.hasOwn(born.vm.scripts, trainers + "/dialoguetrainersquestscript"));
+    // Both original aliases allow their unique actor to be disabled at birth.
+    for (const [key, alias, ref] of [
+      ["dc53c:Skyrim.esm", 0, "a733c:Skyrim.esm"],
+      ["13768:Dawnguard.esm", 13, "7b88:Dawnguard.esm"],
+    ]) {
+      assert.deepEqual(born.quests[key]?.stages, []);
+      assert.equal(born.vm.aliases[key + "/alias:" + alias], ref);
+    }
+    // The original save binds Bards College quest MS05Start to Viarmo. His
+    // ACHR is temporary, while the winning NPC is unique and has one placement.
+    const bards = "42868:Skyrim.esm";
+    assert.deepEqual(born.quests[bards]?.stages, []);
+    assert.equal(born.vm.aliases[bards + "/alias:0"], "198cb:Skyrim.esm");
     assert.ok(!selected.includes("18b4b:Skyrim.esm"), "MS01 requires unresolved scripted aliases");
     if (mode === "bulk") {
       assert.deepEqual(born.quests, profiles[first].quests, "Bulk and individual registration lists differed");
@@ -88,7 +101,20 @@ if (process.argv[2]) {
     fs.writeFileSync(file(dir, "catalog"), JSON.stringify({quests, archive, masters}));
     for (const mode of ["explicit", "bulk", "restore"])
       execFileSync(process.execPath, [__filename, mode, dir], {timeout:120000, stdio:["ignore", "pipe", "pipe"]});
-    const initialized = Object.keys(read(dir, "saved")[first].quests).length;
-    console.log(JSON.stringify({registered:quests.length, initialized, profiles:3, sqliteRestarts:2}));
+    const fresh = read(dir, "saved")[first].quests;
+    const initialized = Object.keys(fresh).length;
+    const rows = source.entries.filter(row => row.status === "registered").flatMap(row => {
+      const [plugin, hex] = row.id.split(":");
+      const quest = fresh[parseInt(hex, 16).toString(16) + ":" + plugin];
+      return quest ? [{ id:row.id, editorId:row.editorId, status:"started", stages:quest.stages }] : [];
+    });
+    assert.equal(rows.length, initialized);
+    fs.writeFileSync(file(dir, "initial-stages"), JSON.stringify({quests:rows}));
+    execFileSync("python3", [path.join(__dirname, "quest_template_stages.py"),
+      file(dir, "initial-stages"), "--output", file(dir, "comparison")]);
+    assert.deepEqual(read(dir, "comparison").summary, {"same-stages":initialized},
+      "The new character's visited stages differ from the supplied Skyrim save");
+    console.log(JSON.stringify({registered:quests.length, initialized, vanillaStageMatches:initialized,
+      profiles:3, sqliteRestarts:2}));
   } finally { fs.rmSync(dir, {recursive:true, force:true}); }
 }
