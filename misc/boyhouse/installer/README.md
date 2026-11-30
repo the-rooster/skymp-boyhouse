@@ -11,7 +11,7 @@ Setup includes the Boyhouse client, Skyrim Platform, the browser runtime and the
 
 This profile targets the Boyhouse fork's five-master server and its offline player identities. On the Boyhouse home LAN, enter `192.168.1.94` and UDP port `17787`. Leave the manifest base URL blank to use HTTP port `17788`. Players outside that LAN need a separate route to the server.
 
-On **Save and play**, the launcher checks the server's HTTP manifest. Stay at Skyrim's main menu while the multiplayer client connects and loads the server character. Selecting **New** starts a local single-player game.
+On **Save and play**, the launcher checks the server's HTTP manifest. Wait at Skyrim's main menu for the Boyhouse party lobby. You can set a lobby name, invite friends, accept an invitation, or ready up solo. Once every member is ready, the leader can select **Enter shared world**. Returning characters resume at their saved locations. **Start Helgen** shows availability separately. The current playtest supports shared-world entry, and the original wagon sequence is still in development.
 
 ## Repair and removal
 

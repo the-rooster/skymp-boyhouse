@@ -36,7 +36,7 @@ function New-ServerWindow($State, [switch]$Configure) {
     <TextBox x:Name="ManifestUrl"/>
     <TextBlock x:Name="Hint" Foreground="#CBCDC1" TextWrapping="Wrap" Margin="0,7,0,0"/>
     <TextBlock x:Name="ErrorText" Foreground="#FFBCAC" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,10,0,0"/>
-    <TextBlock x:Name="JoinHint" Foreground="#EEEADD" TextWrapping="Wrap" Margin="0,16,0,0" Text="At Skyrim's main menu, wait for multiplayer to connect. New starts the single-player intro."/>
+    <TextBlock x:Name="JoinHint" Foreground="#EEEADD" TextWrapping="Wrap" Margin="0,16,0,0" Text="Wait at Skyrim's main menu for the Boyhouse party lobby. Invite friends or ready up solo."/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,23,0,0">
       <Button x:Name="CancelButton" Content="Cancel" IsCancel="True"/>
       <Button x:Name="SaveButton" Content="Save"/>
