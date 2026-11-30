@@ -10,6 +10,7 @@
 #include "LocationalDataUtils.h"
 #include "MpActor.h"
 #include "QuestJobContent.h"
+#include "QuestJobRunner.h"
 #include "QuestJournal.h"
 #include "QuestNewGameStarts.h"
 #include "QuestVmState.h"
@@ -610,7 +611,7 @@ uint32_t BindActorDialogue(MpActor& owner,
     if (npc->GetParent() != &world ||
         world.LookupFormByIdNoLoad(npc->GetFormId()).get() != npc ||
         npc->GetWorldInstance() != owner.GetWorldInstance() ||
-        npc->GetCellOrWorld() != owner.GetCellOrWorld() || npc->IsDeleted() ||
+        npc->IsDeleted() ||
         npc->IsDisabled() || npc->IsDead() || npc->GetProfileId() >= 0 ||
         npc->IsCreatedAsPlayer() ||
         npc->GetDynamicFields().GetValueDump(QuestJournal::kProperty) != "null")
@@ -620,36 +621,26 @@ uint32_t BindActorDialogue(MpActor& owner,
       if (CampaignReferenceBinding::Context(*npc).first != &owner)
         throw std::invalid_argument(
           "Story participant belongs to another campaign");
-      QuestJournal::ReadReference(owner, *npc);
     }
     const auto base = browser.LookupById(npc->GetBaseId());
     if (!base.rec || base.rec->IsDeleted() || base.rec->GetType() != "NPC_")
       throw std::invalid_argument("Actor dialogue NPC has no live base");
   }
 
-  // A worldspace is insufficient to identify an exterior actor's Location.
-  // This fixture supplies an actual interior CELL with a winning LCTN.
-  const auto cell =
-    browser.LookupById(owner.GetCellOrWorld().ToFormId(world.espmFiles));
-  if (!cell.rec || cell.rec->IsDeleted() || cell.rec->GetType() != "CELL")
-    throw std::invalid_argument("Actor dialogue requires a shared interior cell");
-  std::optional<bool> interior;
-  espm::RecordHeaderAccess::IterateFields(
-    cell.rec, [&](const char* tag, uint32_t size, const char* bytes) {
-      if (!std::memcmp(tag, "DATA", 4)) {
-        if ((size != 1 && size != 2) || interior.has_value())
-          throw std::runtime_error("Invalid dialogue cell flags");
-        interior = (static_cast<uint8_t>(*bytes) & 1) != 0;
-      }
-    }, world.GetEspmCache());
-  if (!interior.value_or(false))
-    throw std::invalid_argument("Actor dialogue cell has no interior Location");
+  const auto current = owner.GetCurrentCell();
+  const auto& cell = current.cell;
+  for (auto* npc : { &event.actor1, &event.actor2 }) {
+    if (npc->GetCurrentCell().cell.rec != cell.rec)
+      throw std::invalid_argument(
+        "Actor dialogue participants require the same interior or exterior grid CELL");
+  }
   const auto location = LocationalDataUtils::GetCurrentLocation(
-    browser, cell.ToGlobalId(cell.rec->GetId()), owner.GetPos(),
+    browser, owner.GetCellOrWorld().ToFormId(world.espmFiles), owner.GetPos(),
     world.GetEspmCache());
   if (!location.rec)
     throw std::invalid_argument(
-      "Actor dialogue cell has no interior Location");
+      current.interior ? "Actor dialogue cell has no interior Location"
+                       : "Actor dialogue exterior grid cell has no assigned Location");
   return location.ToGlobalId(location.rec->GetId());
 }
 
@@ -1326,7 +1317,8 @@ Json BuildSceneDialoguePlan(MpActor& owner, uint32_t questId, uint32_t sceneId,
 // Preserve the original dialogue packet for scenes it can represent. Only a
 // rejected layout or action can need listener choreography. Resolve every
 // required role again when rebuilding a pending handoff after a restart.
-Json BuildStoryScenePlan(MpActor& owner, uint32_t questId, uint32_t sceneId)
+Json BuildStoryScenePlan(MpActor& owner, uint32_t questId, uint32_t sceneId,
+                         bool canFace)
 {
   try {
     return BuildSceneDialoguePlan(owner, questId, sceneId, false);
@@ -1335,6 +1327,8 @@ Json BuildStoryScenePlan(MpActor& owner, uint32_t questId, uint32_t sceneId)
       throw;
   }
   auto plan = BuildSceneDialoguePlan(owner, questId, sceneId, true);
+  if (canFace)
+    return plan;
   for (const auto& line : plan.at("lines"))
     for (const auto& look : line.at("looks"))
       if (look.at("faceTarget").get<bool>())
@@ -1414,7 +1408,7 @@ struct QuestScriptRuntime::StartupProbe
     step = next;
   }
 
-  bool live = false;
+  bool live = false, canFace = false;
   const QuestBirthStage* birth = nullptr;
   void ValidateStartFlags(bool fromSequence = false)
   {
@@ -1527,11 +1521,28 @@ void RequireStoryOwner(MpActor& owner)
 }
 }
 
+CampaignStoryObservation QuestScriptRuntime::CaptureActorDialogue(
+  MpActor& owner, const ActorDialogue& dialogue)
+{
+  RequireStoryOwner(owner);
+  CampaignStoryObservation observation{
+    owner.GetParent()->GetQuestJobs().StoryUtcMilliseconds(), 0
+  };
+  BindActorDialogue(owner, dialogue, true);
+  const auto story = QuestJournal::Story(owner, &observation.journalRevision);
+  if (!story.at("pending").is_null())
+    throw std::runtime_error(
+      "Cannot capture an event during a pending scene handoff");
+  return observation;
+}
+
 QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
   MpActor& owner, const ActorDialogue& dialogue,
   const espm::QuestStartSceneIndex& scenes,
-  const std::vector<PexScript::Lazy>& scripts, double gameHours,
-  std::optional<uint64_t> expectedRevision)
+  const std::vector<PexScript::Lazy>& scripts,
+  std::optional<double> explicitHours,
+  std::optional<uint64_t> expectedRevision,
+  const CampaignStoryObservation* observation, bool canFace)
 {
   RequireStoryOwner(owner);
   auto& world = *owner.GetParent();
@@ -1539,13 +1550,17 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
     return FormDesc::FromFormId(id, world.espmFiles).ToString();
   };
   const auto ownerKey = formKey(owner.GetFormId());
+  const auto utc = observation ? observation->utcMs
+                               : world.GetQuestJobs().StoryUtcMilliseconds();
   Json result;
   try {
     auto receipt = QuestJournal::AtomicDurable(owner, [&] {
       RequireStoryOwner(owner);
-      auto story = QuestJournal::Story(owner);
-      if (expectedRevision &&
-          story.at("schedule").at("revision") != *expectedRevision)
+      uint64_t journalRevision;
+      auto story = QuestJournal::Story(owner, &journalRevision);
+      if ((observation && observation->journalRevision != journalRevision) ||
+          (expectedRevision &&
+           story.at("schedule").at("revision") != *expectedRevision))
         throw StartupBlocked{
           "story.stale-event",
           "Campaign advanced after this event was captured"
@@ -1554,8 +1569,23 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
         throw StartupBlocked{ "scene.pending",
                               "This campaign has a pending scene handoff" };
       auto& history = story.at("schedule");
-      StoryQuestSchedule::ValidateSaved(history, ownerKey, gameHours);
       const auto location = BindActorDialogue(owner, dialogue, true);
+      // The read-only capture checks the live bindings. Hold the individual
+      // reference leases here, in the durable transaction that can use them.
+      QuestJournal::ReadReference(owner, dialogue.actor1);
+      QuestJournal::ReadReference(owner, dialogue.actor2);
+      if (!explicitHours && !story.contains("clockUtcMs")) {
+        // The last run of a legacy explicit-hour schedule could have been
+        // just now. Persist its first UTC anchor even when it is on cooldown.
+        story["clockUtcMs"] = utc;
+        QuestJournal::StageStory(owner, story);
+        result["status"] = "clock-initialized";
+        return;
+      }
+      const auto gameHours = explicitHours
+        ? *explicitHours
+        : StoryQuestSchedule::GameHoursAt(story, utc);
+      StoryQuestSchedule::ValidateSaved(history, ownerKey, gameHours);
       std::optional<StoryQuestSchedule::Proposal> chosen;
       const auto select = [&](const StoryIndex::Node& node,
                               const StoryIndex::CheckQuest& check) {
@@ -1590,6 +1620,7 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
       auto& cache = world.GetEspmCache();
       StartupProbe startup;
       startup.live = true;
+      startup.canFace = canFace;
       startup.dialogue = &dialogue;
       startup.dialogueLocation = location;
       startup.storyEvent = ActorDialogueEventJson(dialogue, location);
@@ -1624,6 +1655,11 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
                              { "scene", formKey(startup.scene) },
                              { "stopQuestOnEnd", stopOnEnd },
                              { "instance", owner.GetWorldInstance() } };
+      // Never move the UTC checkpoint backwards. An automatic run during a
+      // clock correction cannot count the same interval after it recovers.
+      story["clockUtcMs"] = story.contains("clockUtcMs")
+        ? std::max(StoryQuestSchedule::ClockAnchor(story), utc)
+        : utc;
       QuestJournal::StageStory(owner, story);
       if (!startup.storyDialogueDelivery.is_null())
         result["storyDialogueDelivery"] = startup.storyDialogueDelivery;
@@ -1658,7 +1694,7 @@ Json QuestScriptRuntime::StoryHandoff(MpActor& owner)
   try {
     result["handoff"] = {
       { "sequence", pending.at("sequence") }, { "questId", quest },
-      { "sceneId", scene }, { "scenePlan", BuildStoryScenePlan(owner, quest, scene) }
+      { "sceneId", scene }, { "scenePlan", BuildStoryScenePlan(owner, quest, scene, true) }
     };
   } catch (const StartupBlocked& block) {
     throw std::runtime_error("Saved story scene is no longer available: " +
@@ -2630,11 +2666,20 @@ bool QuestScriptRuntime::Execute(
                                         .ToFormId(world.espmFiles),
             event.added });
     }
-    CampaignInventoryApi::Register(vm, actor, formId, [&](auto event) {
-      if (inventoryEvents.size() >= 4096)
-        throw std::runtime_error("Campaign inventory event limit exceeded");
-      inventoryEvents.push_back(event);
-    });
+    CampaignInventoryApi::Register(
+      vm, actor, formId,
+      [&](auto event) {
+        if (inventoryEvents.size() >= 4096)
+          throw std::runtime_error("Campaign inventory event limit exceeded");
+        inventoryEvents.push_back(event);
+      },
+      [&](uint32_t id) {
+        const auto key = FormDesc::FromFormId(id, world.espmFiles).ToString();
+        const auto saved = state.GetGlobal(key);
+        return saved
+          ? *saved
+          : GlobalDefault(world.GetEspm().GetBrowser().LookupById(id), world);
+      });
 
     for (const auto& [cls, type] :
          std::vector<std::pair<std::string, std::string>>{
@@ -3841,7 +3886,7 @@ bool QuestScriptRuntime::Execute(
         "Live story startup requires its durable transaction");
     run();
     if (startup->scene)
-      startup->scenePlan = BuildStoryScenePlan(actor, questId, startup->scene);
+      startup->scenePlan = BuildStoryScenePlan(actor, questId, startup->scene, startup->canFace);
   } else if (startup) {
     QuestJournal::Atomic(actor, [&] {
       run();

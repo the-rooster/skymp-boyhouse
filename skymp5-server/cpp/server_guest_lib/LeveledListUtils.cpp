@@ -180,11 +180,24 @@ private:
     const auto found = parsed.find(record.rec);
     if (found != parsed.end())
       return found->second;
-    return parsed
-      .emplace(record.rec,
-               reinterpret_cast<const espm::LeveledListBase*>(record.rec)
-                 ->GetData(cache))
-      .first->second;
+    auto data = reinterpret_cast<const espm::LeveledListBase*>(record.rec)
+                  ->GetData(cache);
+    if (options && options->inventoryRewards) {
+      constexpr auto supported = espm::LeveledListBase::AllLevels |
+        espm::LeveledListBase::Each | espm::LeveledListBase::UseAll;
+      if (record.rec->GetType() != "LVLI" ||
+          (data.leveledItemFlags & ~supported))
+        throw std::runtime_error("Unsupported campaign inventory reward list");
+      espm::RecordHeaderAccess::IterateFields(
+        record.rec,
+        [](const char* tag, uint32_t, const char*) {
+          if (!std::memcmp(tag, "COED", 4))
+            throw std::runtime_error(
+              "Unsupported campaign reward item ownership");
+        },
+        cache);
+    }
+    return parsed.emplace(record.rec, std::move(data)).first->second;
   }
   const espm::CombineBrowser& browser;
   uint32_t level;

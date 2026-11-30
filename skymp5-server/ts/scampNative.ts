@@ -107,6 +107,9 @@ export interface ScampServer {
   getWorldBaseline(userId: number, packetEpoch: string): WorldBaseline;
   resumeCampaignActor(userId: number, actorId: number, expectedPhase: string,
     area: CampaignResumeArea): CampaignResumeState | null;
+  setCampaignSceneFacingCapability(probe: ((owner: number) => boolean) | null): void;
+  captureCampaignActorDialogue(ownerId: number, firstNpc: number, secondNpc: number):
+    () => ReturnType<ScampServer["startCampaignActorDialogue"]> | {status: "clock-initialized"};
   startCampaignActorDialogue(ownerId: number, firstNpc: number, secondNpc: number, gameHours: number, expectedRevision?: number):
     | {status: "submitted"; sequence: number; storyDialogueDelivery?: {
         location: number; actor1Original: number; actor2Original: number;
@@ -117,6 +120,12 @@ export interface ScampServer {
     | {status: "saving"}
     | {status: "ready"; revision: number; handoff: null | {sequence: number; questId: number; sceneId: number; scenePlan: CampaignSceneDialoguePlan | CampaignSceneDialoguePlanV2}};
   acknowledgeCampaignStoryHandoff(ownerId: number, sequence: number): void;
+  /** Original actor references for an authored AI procedure. Read-only metadata. */
+  getQuestDialogueActivationPackages(questId: number): Array<{
+    aliasId: number; packageIndex: number; packageId: number; templateId: number;
+    actorReference: number; targetReference: number; talkFromSelfRadius: number;
+    lookAtTarget: boolean; conditionCount: number; hasPackageVmad: boolean;
+  }>;
   getCampaignSceneDialoguePlan(ownerId: number, questId: number, sceneId: number):
     | { scenePlan: CampaignSceneDialoguePlan; blocker: null }
     | { scenePlan: null; blocker: { code: string; detail: string } };

@@ -1,5 +1,11 @@
 # Actor dialogue in the Bannered Mare
 
+## NPC body turning in private party scenes
+
+The native planner produced 664 original scene plans from 738 fixtures with named speakers. Across the 270 plans that called for NPC body turns, 156 had all participants in the same original cell and complete single-response English timing. Those 156 ran over four headless connections in all 48 eligible locations. The owner and invited guest each received 633 spoken cues, 573 look instructions and 394 body turns. Each saw 156 scene stops. The outsider and the guest with the older headtracking-only client received zero body-scene packets. The fixtures used running personal journals and private copies of the original actors. The test checked packet contents and party membership. Rendering and audible timing remain unverified on two Skyrim clients.
+
+The winning English response index resolves 6,895 of 8,784 original scene-action topics. All 6,731 previously measured single-response slots kept their original values. Fourteen otherwise eligible body scenes still need timing between successive response clips. The offline measurement report can describe these clips separately. The production clock uses its single-response index.
+
 ## Original encounters across the five masters
 
 The server derived 217 distinct pairs of placed NPCs from 395 original scenes whose two speakers start enabled in the same cell. It tested each speaking order on a fresh personal campaign using the installed Skyrim, Update, Dawnguard, HearthFires and Dragonborn masters. The fixture privately materialized the two original NPC references and enrolled the 900 dialogue quests. It supplied the encounter and game hour. The original actor IDs seeded the campaign's random draw so successive builds saw the same choices.

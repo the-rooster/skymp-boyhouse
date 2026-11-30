@@ -938,3 +938,15 @@ disappearing/reappearing players, stale messages, reconnects, native journal
 projection, and restoration of personal state. World overlays and general quest
 execution remain unfinished. A community release additionally requires the
 16/32-client load and recovery suite and recorded quest/branch playthroughs.
+
+## Experimental scene body facing
+
+Set both `campaign-projection` and `campaign-scene-body-facing` to `true` in the client settings to exercise body-directed scene phases. The client also checks for the native `setSceneActorYaw` export before advertising support. A phase containing a body turn requires that capability on its owner. A party member with an older client receives no part of that run. Headtracking-only runs use the existing phase protocol.
+
+The server computes each heading from the private copies' horizontal positions. During a body-directed phase it samples changes every 200 ms. The client applies the heading only to the current temporary actor handle, using CommonLib's `Actor::SetRotationZ`. At phase end the client restores the latest ordinary heading and retains the actor's current position.
+
+Two rendered clients still need to confirm actor turns, headtracking, ordinary movement and audio together, including a moving target, host transfer and a phase transition. The setting defaults off.
+
+### Campaign objective notifications
+
+After the first journal snapshot, the client shows newly displayed, completed, or failed objectives in the HUD. It compares updates within the same character, campaign, instance, and connection epoch. Joining a party, reconnecting, or returning home establishes a fresh baseline. The native client reads authored objective text from the player's installed plugin. For dynamic alias text or older client DLLs, it shows the quest name and objective number when available. Notifications leave quest execution on the server.

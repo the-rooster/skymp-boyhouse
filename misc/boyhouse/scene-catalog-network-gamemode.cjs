@@ -6,6 +6,7 @@ const { verifyDirectedPlan } = require("./scene-replay-directed.cjs");
 const { sceneCellKey } = require("./scene-replay-location.cjs");
 
 const cueType = "boyhouse.sceneDialogue";
+const { heading } = require("./body-facing-network.cjs");
 const journal = "private.boyhouse.questJournal";
 const framed = player => player.bot.pollCustomPackets(player.replica.packetEpoch)
   .map(dump => JSON.parse(dump)).filter(packet => packet.customPacketType === cueType || packet.customPacketType === "boyhouse.scenePhase");
@@ -27,15 +28,17 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
   assert.equal(new Set(group.scenes.map(s => s.sceneId)).size, group.scenes.length);
   const originals = [...new Set(roles.map(role => role.originalId))];
   const players = [];
-  for (const [i, name] of ["scene-owner", "scene-guest", "other-owner"].entries()) {
-    const player = await login(5100 + i, name, group.directed ? 2 : undefined);
+  const names = ["scene-owner", "scene-guest", "other-owner"];
+  if (group.bodyFacing) names.push("v2-guest");
+  for (const [i, name] of names.entries()) {
+    const player = await login(5100 + i, name, group.directed ? 2 : undefined, group.bodyFacing && i !== 3 ? 1 : undefined);
     await acknowledge(player);
     await finishCreation(player);
     assert.equal(server.getActorCellOrWorld(player.actor), group.worldOrCellId,
       "Configure the smoke spawn inside the original world or cell");
     players.push(player);
   }
-  const [host, guest, outsider] = players;
+  const [host, guest, outsider, legacy] = players;
   async function enter(player, owner) {
     const beforeEpoch = player.replica.packetEpoch;
     player.bot.pollCustomPackets(beforeEpoch);
@@ -67,9 +70,11 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
     server.set(p.actor, "campaignReferences", { instanceArea: "fixture", references: originals, encounterLevel: 5 });
     await enter(p, p);
   }
-  await command(host, { action: "invite", target: guest.actor });
-  await command(guest, { action: "accept", leader: host.actor });
-  await enter(guest, host);
+  for (const visitor of legacy ? [guest, legacy] : [guest]) {
+    await command(host, {action:"invite", target:visitor.actor});
+    await command(visitor, {action:"accept", leader:host.actor});
+    await enter(visitor, host);
+  }
   assert.equal(scope(guest), scope(host));
   assert.notEqual(scope(host), scope(outsider));
 
@@ -88,6 +93,7 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
   }
   const shared = speakers(host, host);
   const visiting = speakers(guest, host);
+  if (legacy) assert.deepEqual(speakers(legacy, host), visiting);
   const privateCopies = speakers(outsider, outsider);
   for (const original of originals) {
     assert.equal(visiting.get(original).copy, shared.get(original).copy);
@@ -123,7 +129,10 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
           assert.ok(Number.isSafeInteger(slotMs) && slotMs >= 1 && slotMs <= 0x7fffffff);
           return { op: "phase", phaseIndex: line.phase, actionIndex: line.index, topicId: line.topicId,
             speaker: line.speakerCopyId, slotMs, looks: line.looks.map(look => {
-              assert.equal(look.faceTarget, false);
+              if (look.faceTarget) {
+                assert.equal(group.bodyFacing, true);
+                return {...heading(server, look.actorCopyId, look.targetCopyId), faceTarget:true};
+              }
               return {actor:look.actorCopyId, target:look.targetCopyId, faceTarget:false};
             }) };
         });
@@ -150,6 +159,7 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
         await sleep(25);
         for (const [i, player] of [host, guest].entries()) received[i].push(...framed(player));
         assert.deepEqual(framed(outsider), [], "Scene packet leaked into the other campaign");
+        if (legacy) assert.deepEqual(framed(legacy), [], "Body scene leaked to a v2 guest");
       }
       const runId = received[0][0]?.runId;
       if (group.directed) {
@@ -158,7 +168,7 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
       }
       for (const [i, observed] of received.entries()) {
         const prefix = group.directed
-          ? {customPacketType:"boyhouse.scenePhase", protocolVersion:2, runId}
+          ? {customPacketType:"boyhouse.scenePhase", protocolVersion:group.bodyFacing ? 3 : 2, runId}
           : {customPacketType:cueType, protocolVersion:1};
         const envelope = { ...prefix, packetEpoch:epochs[i], sceneId:row.sceneId };
         const packets = expected.map((line, j) => ({ ...envelope, sequence:cues + stops + j + 1, ...line }));
@@ -171,6 +181,8 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
         ++stops;
         scene.looks = expected.reduce((sum, line) => sum + line.looks.length, 0);
         looks += scene.looks;
+        if (group.bodyFacing) scene.turns = expected.reduce(
+          (sum, line) => sum + line.looks.filter(look => look.faceTarget).length, 0);
       }
       scenes.push(scene);
     } finally {
@@ -186,6 +198,8 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
     assert.equal(server.getGameplayBlocked(player.user), false);
     assert.deepEqual(framed(player), [], "Unexpected trailing scene cues");
   }
+  const turns = scenes.reduce((sum, scene) => sum + (scene.turns ?? 0), 0);
   fs.writeSync(1, JSON.stringify({ kind: "scene-network-group", scenes, hostCues: cues,
+    ...(legacy ? {hostTurns:turns, guestTurns:turns, v2GuestCues:0} : {}),
     guestCues: cues, outsideCues: 0, ...(group.directed ? {hostStops:stops, guestStops:stops, hostLooks:looks, guestLooks:looks} : {}) }) + "\n");
 };

@@ -2,6 +2,8 @@ import { ClientListener, CombinedController, Sp } from "./clientListener";
 import { SinglePlayerService } from "./singlePlayerService";
 import { FormModel, WorldModel } from "../../view/model";
 import { MsgType } from "../../messages";
+import { OwnedReferenceService } from "./ownedReferenceService";
+import { maskHostedSceneYaw } from "../../campaign/ownedReferenceLifetime";
 import { getMovement } from "../../sync/movementGet";
 
 // TODO: refactor this out
@@ -124,9 +126,19 @@ export class SendInputsService extends ClientListener {
         const now = Date.now();
         const last = this.lastSendMovementMoment.get(refrIdStr);
         if (!last || now - last > sendMovementRateMs) {
+            const movement = getMovement(owner, form);
+            if (_refrId) {
+                const owned = this.controller.lookupListener(OwnedReferenceService).references;
+                const ref = owned.state.references.get(owner.getFormID());
+                if (ref && (!owned.isCurrent(ref) || this.sp.getReferenceHandle(ref.id) !== ref.handle)) return;
+                if (ref?.sceneFacing) {
+                    if (ref.sceneFacing.copy !== _refrId || ref.sceneFacing.model !== form) return;
+                    maskHostedSceneYaw(movement, ref.sceneFacing);
+                }
+            }
             const message: MessageWithRefrId<UpdateMovementMessage> = {
                 t: MsgType.UpdateMovement,
-                data: getMovement(owner, form),
+                data: movement,
                 _refrId
             };
             this.controller.emitter.emit("sendMessageWithRefrId", {

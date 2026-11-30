@@ -55,3 +55,31 @@ test("unavailable campaigns clear visible progress and snapshots cannot mutate t
   assert.equal(replica.snapshot(), undefined);
   assert.equal(replica.error, "Owner context expired");
 });
+
+test("HUD objectives coalesce by update and never cross a phase or reconnect", () => {
+  const replica = new QuestJournalReplica();
+  const quest = "4e50d:Skyrim.esm";
+  const progress = (revision, fields) => {
+    const state = journal(revision);
+    state.quests[quest].objectives = fields;
+    return state;
+  };
+  const objective = (displayed, completed = false, failed = false) => ({displayed, completed, failed});
+  replica.begin("s");
+  replica.accept(packet(1, progress(1, {10:objective(true)})));
+  assert.deepEqual(replica.takeObjectiveChanges(), []);
+  replica.accept(packet(2, progress(2, {10:objective(false, true), 20:objective(true), 30:objective(false, true)})));
+  replica.accept(packet(3, progress(3, {10:objective(false, true), 20:objective(true), 30:objective(false, true)})));
+  assert.deepEqual(replica.takeObjectiveChanges(), [
+    {quest, index:10, status:"completed"}, {quest, index:20, status:"displayed"},
+  ]);
+  assert.deepEqual(replica.takeObjectiveChanges(), []);
+  replica.accept(packet(4, progress(4, {20:objective(true, false, true)})));
+  replica.accept(packet(5, journal(1, 100, "campaign:100:guest")));
+  assert.deepEqual(replica.takeObjectiveChanges(), []);
+  replica.accept(packet(6, {...journal(2, 100, "campaign:100:guest"), quests:progress(2, {10:objective(true,false,true)}).quests}));
+  assert.deepEqual(replica.takeObjectiveChanges(), [{quest, index:10, status:"failed"}]);
+  replica.begin("new");
+  replica.accept(packet(1, journal(9), "new"));
+  assert.deepEqual(replica.takeObjectiveChanges(), []);
+});

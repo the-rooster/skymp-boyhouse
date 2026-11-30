@@ -32,12 +32,14 @@ const baselineMissingTiming = [0xa9576, 0x4019928, 0x401992c, 0x401992e, 0x40199
 const baselineEnglishTiming = "f4435a262b43b0d49a901cf75fddcff86ed7ab6533f99cb3ad41d4370904169e";
 
 const { values } = parseArgs({ options:{ fixtures:{type:"string"}, plans:{type:"string"}, out:{type:"string"},
-  directed:{type:"boolean", default:false}, "timing-index":{type:"string"} } });
+  directed:{type:"boolean", default:false}, "body-facing":{type:"boolean", default:false}, "timing-index":{type:"string"} } });
 assert.ok(values.fixtures && values.plans && values.out, "Expected --fixtures FILE --plans FILE --out FILE");
 const fixturesBytes = fs.readFileSync(values.fixtures);
 const fixtures = JSON.parse(fixturesBytes);
 const plans = JSON.parse(fs.readFileSync(values.plans, "utf8"));
-const directed = values.directed;
+const directed = values.directed, bodyFacing = values["body-facing"];
+assert.ok(!bodyFacing || directed, "--body-facing requires --directed");
+const mode = bodyFacing ? "body-facing" : "headtrack-only";
 const timingFile = values["timing-index"] && path.resolve(values["timing-index"]);
 if (directed) {
   assert.ok(timingFile, "Directed network replay requires --timing-index FILE");
@@ -53,7 +55,7 @@ const groups = new Map();
 let crossCellScenes = 0;
 const missingTiming = [];
 for (const result of plans.rows.filter(r => r.status === "plan-verified")) {
-  if (directed && result.directionMode !== "headtrack-only") continue;
+  if (directed && result.directionMode !== mode) continue;
   const row = originals.get(result.sceneId);
   assert.equal(result.questId, row.questId);
   const voiceCount = directed ? row.lines.filter(action => action.topicId > 0).length : row.lines.length;
@@ -70,14 +72,16 @@ for (const result of plans.rows.filter(r => r.status === "plan-verified")) {
   }
   assert.ok(Array.isArray(first.pos) && first.pos.length === 3 && first.pos.every(Number.isFinite));
   if (!groups.has(key)) groups.set(key, {
-    cellKey:key, cellId:first.cellId, worldOrCellId:first.worldOrCellId, center:first.pos, scenes:[], directed,
+    cellKey:key, cellId:first.cellId, worldOrCellId:first.worldOrCellId, center:first.pos, scenes:[], directed, bodyFacing,
   });
   const looks = directed ? row.lines.filter(action => action.headtrackAliasId >= 0).length : 0;
+  const turns = directed ? row.lines.filter(action => action.flags === 0x8000).length : 0;
   if (directed) {
-    assert.ok(looks > 0 && row.lines.every(action => action.flags === 0));
+    assert.ok(looks > 0 && row.lines.every(action => action.flags === 0 || action.flags === 0x8000));
+    assert.equal(turns > 0, bodyFacing);
     assert.equal(result.looks, looks);
   }
-  groups.get(key).scenes.push({ ...row, voiceCount, looks });
+  groups.get(key).scenes.push({ ...row, voiceCount, looks, turns });
 }
 assert.ok(groups.size, "No verified scenes have all original speakers in one cell");
 
@@ -101,7 +105,7 @@ try {
     assert.ok(line, "Missing network receipt for cell " + group.cellId);
     const packet = JSON.parse(line);
     const expected = group.scenes.map(row => ({sceneId:row.sceneId, questId:row.questId, lines:row.voiceCount,
-      ...(directed ? {looks:row.looks} : {})}));
+      ...(directed ? {looks:row.looks} : {}), ...(bodyFacing ? {turns:row.turns} : {})}));
     assert.deepEqual(packet.scenes, expected);
     const cues = expected.reduce((n, row) => n + row.lines, 0);
     assert.equal(packet.hostCues, cues);
@@ -113,6 +117,11 @@ try {
       assert.equal(packet.hostLooks, expected.reduce((n, row) => n + row.looks, 0));
       assert.equal(packet.guestLooks, packet.hostLooks);
     }
+    if (bodyFacing) {
+      assert.equal(packet.v2GuestCues, 0);
+      assert.equal(packet.hostTurns, expected.reduce((n, row) => n + row.turns, 0));
+      assert.equal(packet.guestTurns, packet.hostTurns);
+    }
     receipts.push({cellKey:group.cellKey, cellId:group.cellId, ...packet});
     console.log(JSON.stringify({cell:group.cellId, scenes:expected.length, cues}));
   }
@@ -121,7 +130,11 @@ try {
     hostCues:total("hostCues"), guestCues:total("guestCues"), outsideCues:total("outsideCues"), crossCellScenes,
     ...(directed ? { hostLooks:total("hostLooks"), guestLooks:total("guestLooks"),
       hostStops:total("hostStops"), guestStops:total("guestStops"), missingTiming } : {}) };
-  const report = { kind:directed ? "scene-phase-network-replay" : "scene-network-replay", schemaVersion:directed ? 2 : 1,
+  if (bodyFacing) Object.assign(summary, {
+    eligibleScenes: [...groups.values()].reduce((n, group) => n + group.scenes.length, 0),
+    hostTurns: total("hostTurns"), guestTurns: total("guestTurns"), v2GuestCues: total("v2GuestCues"),
+  });
+  const report = { kind:bodyFacing ? "scene-body-facing-network-replay" : directed ? "scene-phase-network-replay" : "scene-network-replay", schemaVersion:directed ? 2 : 1,
     ...(directed ? {timingIndexSha256:plans.timingIndexSha256} : {}), fixturesSha256:plans.fixturesSha256,
     addonSha256:plans.addonSha256, summary, groups:receipts, failures };
   fs.writeFileSync(values.out, JSON.stringify(report, null, 2) + "\n");
@@ -132,7 +145,9 @@ try {
       master.sha256 === baselineMasters[i].sha256);
   if (knownMasters) {
     const passed = new Set(receipts.flatMap(group => group.scenes.map(scene => scene.sceneId)));
-    const required = directed ? [...baselineHeadtracking, ...baselineMissingTiming] : baselineScenes;
+    if (bodyFacing && plans.timingIndexSha256 === baselineEnglishTiming)
+      assert.ok(summary.scenes >= 153, "Lost same-cell, timing-complete original body-facing scenes");
+    const required = bodyFacing ? [0x303f5, 0x1728a] : directed ? [...baselineHeadtracking, ...baselineMissingTiming] : baselineScenes;
     for (const sceneId of required) {
       // Other verified English indexes can cover a different subset. A planner
       // regression must still be visible even when its topic timings are absent.

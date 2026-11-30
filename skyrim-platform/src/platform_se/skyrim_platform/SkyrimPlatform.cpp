@@ -18,6 +18,7 @@
 #include "MagicApi.h"
 #include "MpClientPluginApi.h"
 #include "ObjectReferenceApi.h"
+#include "QuestObjectiveApi.h"
 #include "PlayerLoadoutApi.h"
 #include "ActorFactionsApi.h"
 #include "Sp3Api.h"
@@ -283,6 +284,7 @@ private:
       CameraApi::Register(env, e);
       MpClientPluginApi::Register(env, e);
       ObjectReferenceApi::Register(env, e);
+      QuestObjectiveApi::Register(env, e);
       HttpClientApi::Register(env, e);
       ConsoleApi::Register(env, e);
       DevApi::Register(env, e, {}, GetFileDirs());

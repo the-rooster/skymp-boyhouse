@@ -41,7 +41,8 @@ export const applyMovement = (refr: ObjectReference, m: Movement, isMyClone?: bo
   // ac.stopCombat();
   ac.blockActivation(true);
 
-  keepOffsetFromActor(ac, m);
+  keepOffsetFromActor(ac, m, !!owned?.sceneFacing);
+  if (owned?.sceneFacing) owned.sceneFacing.restoreOffset = keepOffsetFromActor;
 
   applySprinting(ac, m.runMode === "Sprinting");
   applyBlocking(ac, m);
@@ -81,8 +82,12 @@ export function applyMovementLook(ac: Actor, point: NiPoint3 | undefined, owned?
   }
 }
 
-const keepOffsetFromActor = (ac: Actor, m: Movement) => {
-  let offsetAngle = m.rot[2] - ac.getAngleZ();
+const keepOffsetFromActor = (ac: Actor, m: Movement, facing: boolean) => {
+  const ordinaryOffset = m.rot[2] - ac.getAngleZ();
+  // The server supplies relative movement direction in the ordinary heading's
+  // frame. Preserve its world-space direction while the scene turns the actor.
+  const direction = (m.direction + (facing ? ordinaryOffset : 0)) * Math.PI / 180;
+  let offsetAngle = facing ? 0 : ordinaryOffset;
   if (Math.abs(offsetAngle) < 5) {
     offsetAngle = 0;
   }
@@ -91,8 +96,8 @@ const keepOffsetFromActor = (ac: Actor, m: Movement) => {
     return ac.keepOffsetFromActor(ac, 0, 0, 0, 0, 0, offsetAngle, 1, 1);
   }
   const offset = [
-    3 * Math.sin((m.direction / 180) * Math.PI),
-    3 * Math.cos((m.direction / 180) * Math.PI),
+    3 * Math.sin(direction),
+    3 * Math.cos(direction),
     getOffsetZ(m.runMode),
   ];
 

@@ -22,6 +22,7 @@ namespace prometheus {
 class Registry;
 }
 class CampaignVisibilityBarrier;
+struct CampaignStoryObservation;
 
 class ScampServer : public Napi::ObjectWrap<ScampServer>
 {
@@ -61,8 +62,11 @@ public:
   Napi::Value BeginPacketEpoch(const Napi::CallbackInfo& info);
   Napi::Value GetPacketEpoch(const Napi::CallbackInfo& info);
   Napi::Value ResumeCampaignActor(const Napi::CallbackInfo& info);
+  Napi::Value GetQuestDialogueActivationPackages(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignSceneDialoguePlan(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignSceneDialoguePlanV2(const Napi::CallbackInfo& info);
+  Napi::Value SetCampaignSceneFacingCapability(const Napi::CallbackInfo& info);
+  Napi::Value CaptureCampaignActorDialogue(const Napi::CallbackInfo& info);
   Napi::Value StartCampaignActorDialogue(const Napi::CallbackInfo& info);
   Napi::Value GetCampaignStoryHandoff(const Napi::CallbackInfo& info);
   Napi::Value AcknowledgeCampaignStoryHandoff(const Napi::CallbackInfo& info);
@@ -124,6 +128,10 @@ public:
     float* outStaminaPercentageBeforeDeath = nullptr) const;
 
 private:
+  Napi::Value SubmitCampaignActorDialogue(
+    Napi::Env env, uint32_t id, uint32_t firstId, uint32_t secondId,
+    std::optional<double> explicitHours, std::optional<uint64_t> revision,
+    const CampaignStoryObservation* observation = nullptr);
   Napi::Value ReadSceneDialoguePlan(const Napi::CallbackInfo& info,
                                     bool directed);
   std::shared_ptr<PartOne> partOne;
@@ -135,6 +143,7 @@ private:
   Napi::ObjectReference emitter;
   Napi::ObjectReference self;
   Napi::FunctionReference emit;
+  Napi::FunctionReference sceneFacingCapability;
   std::shared_ptr<spdlog::logger> logger;
   nlohmann::json serverSettings;
   GamemodeApi::State gamemodeApiState;

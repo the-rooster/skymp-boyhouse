@@ -34,29 +34,60 @@ const deadMansDrink = {
   ],
 };
 
-const selectFixture = story => story ? deadMansDrink : sarethi;
+const sarethiFacing = {
+  ...sarethi, quest: 0x303f3, scene: 0x303f5, nodeId: 0x303f8,
+  phases: [
+    { action: 1, speaker: 2, topic: 0x303cd, looks: [[1, 2, 3, true], [5, 3, 2, true]] },
+    { action: 2, speaker: 3, topic: 0x303cc, looks: [] },
+    { action: 3, speaker: 2, topic: 0x303cb, looks: [] },
+    { action: 4, speaker: 3, topic: 0x303ca, looks: [] },
+  ],
+};
+
+const selectFixture = (story, body) => body ? sarethiFacing : story ? deadMansDrink : sarethi;
 
 async function run({ server, sleep, login, acknowledge, command, finishCreation, scope }) {
   const story = process.env.BOYHOUSE_STORY_PHASES === "1";
-  const fixture = selectFixture(story);
+  const body = process.env.BOYHOUSE_BODY_PHASES === "1";
+  const fixture = selectFixture(story, body);
   const { quest, scene, cell, phases } = fixture;
   const cast = new Map(fixture.roles.map(role => [role.alias, role]));
   const players = [];
   for (const [i, name] of ["scene-owner", "scene-visitor", "scene-outsider", "scene-legacy"].entries()) {
     // The fourth player still has normal projection/party capabilities.
-    const p = await login(6200 + i, name, i === 3 ? undefined : 2);
+    const p = await login(6200 + i, name, body || i !== 3 ? 2 : undefined, body && i !== 3 ? 1 : undefined);
     await acknowledge(p);
     await finishCreation(p);
     assert.equal(server.getActorCellOrWorld(p.actor), cell);
     players.push(p);
   }
   const [host, guest, outsider, legacy] = players;
-  for (const p of [host, outsider]) {
+  const journal = "private.boyhouse.questJournal";
+  const key = server.getDescFromId(quest);
+  // Pin the fresh schedule's random draw. The original node still chooses
+  // between full quest entries and fills the aliases from the original event.
+  function seedDraw(actor) {
+    const initial = server.get(actor, journal);
+    assert.equal(initial.story.schedule.revision, 0);
+    initial.story.schedule.random = [0,2];
+    server.set(actor, journal, initial);
+  }
+  for (const p of story && body ? [host, outsider, legacy] : [host, outsider]) {
     server.set(p.actor, "campaignReferences", { instanceArea: "fixture",
       references: fixture.roles.map(role => role.original), encounterLevel: 5 });
     await command(p, { action: "enter", area: "fixture" });
     await acknowledge(p);
     assert.equal(scope(p), `campaign:${p.actor}:fixture`);
+    if (story && body && p === legacy) {
+      seedDraw(p.actor);
+      server.set(p.actor, "private.boyhouse.questAdapters", [key]);
+      const before = server.get(p.actor, journal);
+      const roles = copies(p, p);
+      const blocked = server.startCampaignActorDialogue(p.actor, roles.get(2), roles.get(3), 100, 0);
+      assert.equal(blocked.storySelection.questId, quest);
+      assert.equal(blocked.blocker.code, "scene.body-facing");
+      assert.deepEqual(server.get(p.actor, journal), before);
+    }
   }
   for (const p of [guest, legacy]) {
     await command(host, { action: "invite", target: p.actor });
@@ -87,8 +118,6 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
   assert.deepEqual(copies(legacy, host), shared);
   for (const id of shared.values()) assert.ok(![...other.values()].includes(id));
 
-  const key = server.getDescFromId(quest);
-  const journal = "private.boyhouse.questJournal";
   server.set(host.actor, "private.boyhouse.questAdapters", [key]);
   async function durableHandoff() {
     for (let i = 0; i < 500; ++i) {
@@ -103,8 +132,9 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
   if (story) {
     const initial = server.getCampaignStoryHandoff(host.actor);
     assert.deepEqual(initial, {status: "ready", revision: 0, handoff: null});
-    const started = server.startCampaignActorDialogue(host.actor, shared.get(3), shared.get(4),
-      100, initial.revision);
+    if (body) seedDraw(host.actor);
+    const [first, second] = fixture.roles.map(role => shared.get(role.alias));
+    const started = server.startCampaignActorDialogue(host.actor, first, second, 100, initial.revision);
     assert.equal(started.status, "submitted", JSON.stringify(started));
     assert.equal(started.storySelection.nodeId, fixture.nodeId);
     assert.equal(started.storySelection.questId, quest);
@@ -131,9 +161,9 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
   assert.deepEqual(native.scenePlan.lines, phases.map((phase, i) => ({
     index: phase.action, phase: i, speakerAliasId: phase.speaker, speakerFormId: cast.get(phase.speaker).original,
     speakerCopyId: shared.get(phase.speaker), topicId: phase.topic,
-    looks: phase.looks.map(([index, src, dst]) => ({ index, actorAliasId: src, actorFormId: cast.get(src).original,
+    looks: phase.looks.map(([index, src, dst, faceTarget = false]) => ({ index, actorAliasId: src, actorFormId: cast.get(src).original,
       actorCopyId: shared.get(src), targetAliasId: dst, targetFormId: cast.get(dst).original,
-      targetCopyId: shared.get(dst), faceTarget: false })),
+      targetCopyId: shared.get(dst), faceTarget })),
   })));
 
   if (story) assert.deepEqual(handoff.scenePlan, native.scenePlan);
@@ -142,6 +172,18 @@ async function run({ server, sleep, login, acknowledge, command, finishCreation,
   assert.equal(timing.language, "en");
   const durations = phases.map(phase => timing.topics[server.getDescFromId(phase.topic)]);
   assert.ok(durations.every(ms => Number.isSafeInteger(ms) && ms > 0));
+  if (body) {
+    const play = () => story ? server.playCampaignStoryHandoff(host.actor, handoff.sequence)
+      : server.playCampaignScenePhases(host.actor, quest, scene);
+    try {
+      await require("./body-facing-network.cjs").exercise({server, sleep, players, shared, phases, scene, durations, play});
+      if (story) assert.equal(await durableHandoff(), null);
+    } finally {
+      if (!story) server.set(host.actor, "questCommand", {quest, op:"stop"});
+      server.set(host.actor, "private.boyhouse.questAdapters", []);
+    }
+    return;
+  }
   const total = durations.reduce((a, b) => a + b);
   const epochs = players.map(p => p.replica.packetEpoch);
   function drain(i) {

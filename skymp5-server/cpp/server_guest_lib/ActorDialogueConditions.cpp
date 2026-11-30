@@ -2,11 +2,10 @@
 #include "ActorDialogueEditorLocation.h"
 #include "CampaignCondition.h"
 #include "CampaignFactionApi.h"
-#include "CampaignReferenceQueryApi.h"
+#include "LocationalDataUtils.h"
 #include "MpActor.h"
 #include "QuestJournal.h"
 #include "WorldState.h"
-#include "libespm/CELL.h"
 #include "libespm/RecordHeaderAccess.h"
 #include <cmath>
 #include <cstring>
@@ -107,11 +106,8 @@ bool Matches(bool value, const espm::CTDA& data)
 bool InCell(MpActor& subject, uint32_t expected)
 {
   auto& world = *subject.GetParent();
-  const auto current = subject.GetCellOrWorld().ToFormId(world.espmFiles);
-  // An exterior WRLD alone cannot identify the actor's parent CELL.
-  RequireRecord(world, current, "CELL");
-  RequireRecord(world, expected, "CELL");
-  return current == expected;
+  const auto cell = subject.GetCurrentCell().cell;
+  return cell.rec == RequireRecord(world, expected, "CELL").rec;
 }
 
 bool EvaluateClause(MpActor& actor1, MpActor& actor2, MpActor* campaignOwner,
@@ -164,23 +160,18 @@ bool EvaluateClause(MpActor& actor1, MpActor& actor2, MpActor* campaignOwner,
     case 72: // GetIsID for an NPC base
       RequireRecord(world, id, "NPC_");
       return Matches(subject.GetBaseId() == id, data);
-    case 300: { // IsInInterior
-      const auto cellId = subject.GetCellOrWorld().ToFormId(world.espmFiles);
-      const auto cell = RequireRecord(world, cellId, "CELL");
-      const bool interior = espm::Convert<espm::CELL>(cell.rec)
-                              ->GetData(world.GetEspmCache())
-                              .flags &
-        espm::CELL::Interior;
-      return Matches(interior, data);
-    }
+    case 300: // IsInInterior uses the same physical CELL as GetInCell.
+      return Matches(subject.GetCurrentCell().interior, data);
     case 310: { // GetInWorldspace on the named event participant
       uint32_t unused;
       std::memcpy(&unused, data.functionData + sizeof(raw), sizeof(unused));
       if (unused || data.reference)
         throw std::runtime_error("unexpected worldspace condition operand");
       RequireRecord(world, id, "WRLD");
-      const auto current =
-        CampaignReferenceQueryApi::GetWorldSpace(subject, subject.GetCellOrWorld());
+      const auto& browser = world.GetEspm().GetBrowser();
+      const auto frame = subject.GetCellOrWorld().ToFormId(world.espmFiles);
+      const auto current = LocationalDataUtils::WorldSpaceId(
+        browser, browser.LookupById(frame), world.GetEspmCache());
       return Matches(current && *current == id, data);
     }
     case 359: // GetInCurrentLoc includes children of the requested location.
@@ -239,7 +230,7 @@ ActorDialogueConditionResult EvaluateActorDialogueConditions(
       const bool match = EvaluateClause(actor1, actor2, campaignOwner,
                                         locationId, record, clause);
       group = group || match;
-    } catch (const std::runtime_error& e) {
+    } catch (const std::exception& e) {
       groupUnknown = true;
       if (firstUnsupported.empty())
         firstUnsupported = "CTDA " +

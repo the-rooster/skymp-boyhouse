@@ -208,6 +208,15 @@ TEST_CASE("Actor dialogue predicates use the named participant and winning "
     REQUIRE(check({ clause(67, cell, 0x3252, 0x20) }) == State::Passed);
     REQUIRE(check({ clause(67, location) }) == State::Unsupported);
     actor2.SetCellOrWorldObsolete(FormDesc::Tamriel());
+    actor2.SetPos({ -32 * 4096 - 1, 4096, 0 });
+    REQUIRE(check({ clause(67, cell, 0x3252) }) == State::Failed);
+    REQUIRE(check({ clause(67, 0x7171, 0x3252) }) == State::Passed);
+    REQUIRE(check({ clause(300, 0, 0x3252) }) == State::Failed);
+    actor2.SetPos({ -32 * 4096, 4096, 0 });
+    REQUIRE(check({ clause(67, 0x7171, 0x3252) }) == State::Failed);
+    REQUIRE(check({ clause(67, 0x95a2, 0x3252) }) == State::Passed);
+    actor2.SetPos({ 250 * 4096, 250 * 4096, 0 });
     REQUIRE(check({ clause(67, cell, 0x3252) }) == State::Unsupported);
+    REQUIRE(check({ clause(300, 0, 0x3252) }) == State::Unsupported);
   }
 }

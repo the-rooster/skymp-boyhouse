@@ -44,6 +44,7 @@ if [[ -n "${BOYHOUSE_DIALOGUE_TIMINGS:-}" ]]; then
   replay_timing=(--timing-index "$BOYHOUSE_DIALOGUE_TIMINGS")
   node misc/boyhouse/protocol-smoke.cjs --projection --scene-phases
   node misc/boyhouse/protocol-smoke.cjs --projection --story-phases
+  node misc/boyhouse/protocol-smoke.cjs --projection --story-phases --body-phases
   node misc/boyhouse/protocol-smoke.cjs --projection --dialogue --community --story-parties
 fi
 node misc/boyhouse/scene-replay-smoke.cjs --fixtures build/scene-replay-fixtures.json \
@@ -58,4 +59,7 @@ if [[ -n "${BOYHOUSE_DIALOGUE_TIMINGS:-}" ]]; then
   node misc/boyhouse/scene-network-replay.cjs --directed --fixtures build/scene-directed-fixtures.json \
     --plans build/scene-directed-plans.json --timing-index "$BOYHOUSE_DIALOGUE_TIMINGS" \
     --out build/scene-directed-network.json
+  node misc/boyhouse/scene-network-replay.cjs --directed --body-facing --fixtures build/scene-directed-fixtures.json \
+    --plans build/scene-directed-plans.json --timing-index "$BOYHOUSE_DIALOGUE_TIMINGS" \
+    --out build/scene-body-facing-network.json
 fi

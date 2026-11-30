@@ -5,6 +5,7 @@ import { NetworkingService } from './networkingService';
 
 export class CampaignQuestService extends ClientListener {
     readonly replica = new QuestJournalReplica();
+    private hudScheduled = false;
 
     constructor(private sp: Sp, private controller: CombinedController) {
         super();
@@ -19,9 +20,34 @@ export class CampaignQuestService extends ClientListener {
         for (const event of ["connectionDisconnect", "connectionDenied", "connectionFailed"] as const)
             controller.emitter.on(event, () => this.replica.clear());
         controller.emitter.on("customPacketMessage", event => {
-            try { this.replica.accept(JSON.parse(event.message.contentJsonDump)); }
+            try {
+                if (this.replica.accept(JSON.parse(event.message.contentJsonDump)) &&
+                    this.replica.hasPendingObjectives && !this.hudScheduled) {
+                    this.hudScheduled = true;
+                    this.controller.once("update", () => this.notifyObjectives());
+                }
+            }
             catch { /* Ignore invalid JSON; do not replace the current projection. */ }
         });
+    }
+
+    private notifyObjectives(): void {
+        this.hudScheduled = false;
+        for (const change of this.replica.takeObjectiveChanges()) {
+            const match = /^([0-9a-f]{1,6}):([^:/\\]+)$/i.exec(change.quest);
+            if (!match) continue;
+            const form = this.sp.Game.getFormFromFile(parseInt(match[1], 16), match[2]);
+            if (!form) continue;
+            const raw = this.sp.getQuestObjectiveText?.(form.getFormID(), change.index);
+            // Alias markup belongs to the visited campaign. Do not expand
+            // it against the local single-player save.
+            const name = form.getName();
+            const text = raw && !/[<>]/.test(raw) ? raw :
+                name ? `${name} (objective ${change.index})` : undefined;
+            if (!text) continue;
+            const label = change.status === "failed" ? "Failed" : change.status === "completed" ? "Completed" : "New objective";
+            this.sp.Debug.notification(`${label} — ${text}`);
+        }
     }
 
     private subscribe(): void {

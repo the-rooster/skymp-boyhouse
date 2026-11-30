@@ -7,7 +7,6 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <optional>
 #include <stdexcept>
 
 const NiPoint3& LocationalDataUtils::GetPos(
@@ -35,32 +34,98 @@ uint32_t LocationalDataUtils::GetWorldOrCell(
 }
 
 namespace {
-espm::LookupResult GridCell(const espm::CombineBrowser& browser,
-                            uint32_t world, const NiPoint3& pos)
+espm::LookupResult ExteriorCellAt(const espm::CombineBrowser& browser,
+                                  uint32_t worldId, float posX, float posY)
 {
-  const double x = std::floor(pos.x / 4096.0);
-  const double y = std::floor(pos.y / 4096.0);
+  const auto x = std::floor(posX / 4096.0);
+  const auto y = std::floor(posY / 4096.0);
   constexpr auto min = std::numeric_limits<int32_t>::min();
   constexpr auto max = std::numeric_limits<int32_t>::max();
   if (!(x >= min && x <= max && y >= min && y <= max))
     return {};
-  return browser.LookupExteriorCell(world, static_cast<int32_t>(x),
+  return browser.LookupExteriorCell(worldId, static_cast<int32_t>(x),
                                     static_cast<int32_t>(y));
 }
+
+bool IsInterior(const espm::LookupResult& cell,
+                espm::CompressedFieldsCache& cache)
+{
+  std::optional<uint16_t> flags;
+  espm::RecordHeaderAccess::IterateFields(
+    cell.rec,
+    [&](const char* tag, uint32_t size, const char* data) {
+      if (std::memcmp(tag, "DATA", 4))
+        return;
+      // Skyrim CELL DATA occurs as both one and two bytes. Do not read past
+      // the one-byte form or silently accept malformed/duplicate metadata.
+      if (flags || (size != 1 && size != 2))
+        throw std::runtime_error("Invalid campaign cell flags");
+      uint16_t value = static_cast<uint8_t>(data[0]);
+      if (size == 2)
+        value |= uint16_t(static_cast<uint8_t>(data[1])) << 8;
+      flags = value;
+    },
+    cache);
+  if (!flags)
+    throw std::runtime_error("Campaign cell has no flags");
+  return (*flags & 1) != 0;
+}
+}
+
+std::optional<uint32_t> LocationalDataUtils::WorldSpaceId(
+  const espm::CombineBrowser& browser, const espm::LookupResult& record,
+  espm::CompressedFieldsCache& cache)
+{
+  if (!record.rec || record.rec->IsDeleted() ||
+      (record.rec->GetType() != "CELL" && record.rec->GetType() != "WRLD"))
+    throw std::invalid_argument(
+      "Reference requires a winning live CELL or WRLD");
+  if (record.rec->GetType() == "WRLD")
+    return record.ToGlobalId(record.rec->GetId());
+  if (IsInterior(record, cache))
+    return std::nullopt;
+  const auto* group = espm::GetExteriorWorldGroup(browser, record.rec);
+  uint32_t raw = 0;
+  if (!group || !group->GetParentWRLD(raw) || !raw)
+    throw std::runtime_error("Exterior cell has no parent worldspace");
+  const auto id = record.ToGlobalId(raw);
+  const auto parent = browser.LookupById(id);
+  if (!parent.rec || parent.rec->IsDeleted() ||
+      parent.rec->GetType() != "WRLD")
+    throw std::runtime_error("Exterior cell parent is not a worldspace");
+  return id;
+}
+
+LocationalDataUtils::CellAtPosition LocationalDataUtils::GetCellAt(
+  const espm::CombineBrowser& browser, uint32_t frame, const NiPoint3& pos,
+  espm::CompressedFieldsCache& cache)
+{
+  const auto space = browser.LookupById(frame);
+  const auto worldId = WorldSpaceId(browser, space, cache);
+  if (!worldId)
+    return { space, true };
+
+  const auto grid = ExteriorCellAt(browser, *worldId, pos.x, pos.y);
+  if (!grid.rec || grid.rec->GetType() != "CELL" || grid.rec->IsDeleted() ||
+      IsInterior(grid, cache))
+    throw std::invalid_argument(
+      "Reference has no unique live exterior grid CELL");
+  if (space.rec->GetType() == "CELL" && space.rec != grid.rec) {
+    // A persistent storage cell can contain references across a world. An
+    // actual exterior grid CELL and the actor's live position must agree.
+    for (const auto* group : browser.GetParentGroupsEnsured(space.rec))
+      if (group->GetGroupType() == espm::GroupType::EXTERIOR_CELL_SUBBLOCK)
+        throw std::invalid_argument(
+          "Reference position disagrees with exterior CELL");
+  }
+  return { grid, false };
 }
 
 espm::LookupResult LocationalDataUtils::GetCurrentLocation(
   const espm::CombineBrowser& browser, uint32_t frame, const NiPoint3& pos,
   espm::CompressedFieldsCache& cache)
 {
-  const auto space = browser.LookupById(frame);
-  if (!space.rec || space.rec->IsDeleted())
-    throw std::runtime_error("Invalid frame for current location");
-  const auto cell =
-    space.rec->GetType() == "WRLD" ? GridCell(browser, frame, pos) : space;
-  if (!cell.rec || cell.rec->IsDeleted() || cell.rec->GetType() != "CELL")
-    throw std::runtime_error(
-      "Current location requires a winning occupied cell");
+  const auto cell = GetCellAt(browser, frame, pos, cache).cell;
   std::optional<uint32_t> id;
   espm::RecordHeaderAccess::IterateFields(
     cell.rec,
@@ -107,8 +172,8 @@ espm::LookupResult LocationalDataUtils::GetEditorLocation(
       reinterpret_cast<const espm::REFR*>(placed.rec)->GetData(cache).loc;
     if (!exterior->GetParentWRLD(rawWorld) || !rawWorld || !pos)
       return {};
-    const auto grid =
-      GridCell(browser, placed.ToGlobalId(rawWorld), GetPos(pos));
+    const auto grid = ExteriorCellAt(browser, placed.ToGlobalId(rawWorld),
+                                     pos->pos[0], pos->pos[1]);
     if (!grid.rec)
       return {};
     cellId = grid.ToGlobalId(grid.rec->GetId());

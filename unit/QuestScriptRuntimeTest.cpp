@@ -3,6 +3,7 @@
 #include "CampaignReferenceFactory.h"
 #include "CampaignReferenceScripts.h"
 #include "CampaignVisibilityBarrier.h"
+#include "QuestJobRunner.h"
 #include "QuestJournal.h"
 #include "QuestVmState.h"
 #include "TestUtils.hpp"
@@ -72,9 +73,9 @@ struct Fixture
     base.NameIndex = "Quest";
     quest->objectTable.push_back(base);
   }
-  MpActor& Add(uint32_t id)
+  MpActor& Add(uint32_t id, int32_t profile = -1)
   {
-    server.CreateActor(id, { 1, 2, 3 }, 0, 0x3c);
+    server.CreateActor(id, { 1, 2, 3 }, 0, 0x3c, profile);
     auto& actor = server.worldState.GetFormAt<MpActor>(id);
     actor.SetPropertyValueDump(QuestJournal::kEnabled,
                                "[\"4e50d:Skyrim.esm\"]", false, false);
@@ -2526,6 +2527,69 @@ TEST_CASE("Campaign inventory natives stage rewards with the host journal",
   REQUIRE(QuestJournal::ScriptState(owner) == before);
 }
 
+TEST_CASE("Original leveled gold rewards use the visited owner's saved level",
+          "[Quest][CampaignInventory]")
+{
+  Fixture f;
+  InventoryFragment(f, 0x14, 0x4a41b);
+  auto& instructions = f.Fragment().code.instructions;
+  instructions.erase(instructions.end() - 2); // GetItemCount expects a base.
+  auto& owner = f.Add(0xff002001, 41);
+  auto& guest = f.Add(0xff002002, 42);
+  QuestJournal::InitializeNewStory(owner, 73);
+  QuestJournal::InitializeNewStory(guest, 91);
+  const auto saved = [](MpActor& actor) {
+    return nlohmann::json::parse(
+      actor.GetDynamicFields().GetValueDump(QuestJournal::kProperty));
+  };
+  const auto fresh = saved(owner);
+  REQUIRE(fresh.at("rewardContext").at("creationBase") == "7:Skyrim.esm");
+  REQUIRE(fresh.at("rewardContext").at("level") == 1);
+  const auto level = GENERATE(0u, 1u, 9u, 10u, 19u, 20u, 30u, 40u);
+  auto restored = fresh;
+  if (level)
+    restored["rewardContext"]["level"] = level;
+  else
+    restored.erase("rewardContext"); // Save from before player levels existed.
+  owner.SetPropertyValueDump(QuestJournal::kProperty, restored.dump(), false,
+                             false);
+  const auto instance =
+    "campaign:" + std::to_string(owner.GetFormId()) + ":fixture";
+  owner.SetWorldInstance(instance);
+  guest.SetWorldInstance(instance);
+  const auto guestBefore = saved(guest);
+  const auto before = owner.GetInventory();
+  if (!level) {
+    REQUIRE_THROWS_WITH(
+      f.Run(guest),
+      Catch::Matchers::ContainsSubstring("saved campaign player level"));
+    REQUIRE(saved(owner) == restored);
+    REQUIRE(owner.GetInventory() == before);
+    return;
+  }
+  instructions.insert(instructions.end() - 1,
+                      { FunctionCode::kOp_CallMethod,
+                        { VarValue("MissingAfterReward"), Id("self"),
+                          Id("temp"), VarValue(0) } });
+  REQUIRE_THROWS(f.Run(guest));
+  REQUIRE(saved(owner) == restored);
+  REQUIRE(owner.GetInventory() == before);
+  instructions.erase(instructions.end() - 2);
+  REQUIRE(f.Run(guest));
+  const auto each = level < 10 ? 500
+    : level < 20               ? 750
+    : level < 30               ? 1000
+    : level < 40               ? 1250
+                               : 1500;
+  REQUIRE(owner.GetInventory().GetItemCount(0xf) ==
+          before.GetItemCount(0xf) + 5 * each);
+  REQUIRE(owner.GetInventory().GetItemCount(0x4a41b) == 0);
+  REQUIRE(saved(owner).at("rewardContext").at("roll") == 1);
+  REQUIRE(saved(guest) == guestBefore);
+  REQUIRE_FALSE(f.Run(guest));
+  REQUIRE(saved(owner).at("rewardContext").at("roll") == 1);
+}
+
 TEST_CASE("NPC inventory events update the bound campaign alias atomically",
           "[Quest][CampaignInventory]")
 {
@@ -2621,7 +2685,7 @@ TEST_CASE(
   code.push_back(
     { FunctionCode::kOp_CallMethod,
       { VarValue("RemoveItem"), Id("target"), Id("temp"), VarValue(4),
-        Id("gold"), VarValue(20), VarValue(true), Id("destination") } });
+        Id("item"), VarValue(20), VarValue(true), Id("destination") } });
   code.push_back({ FunctionCode::kOp_Return, { VarValue::None() } });
   REQUIRE(f.Run(owner));
   REQUIRE(owner.GetInventory().IsEmpty());
@@ -3261,6 +3325,16 @@ struct RuntimeIntegrationStorage
   {
     static const std::string name = "quest-runtime-integration";
     return name;
+  }
+};
+
+struct RuntimeReceiptStorage : RuntimeIntegrationStorage
+{
+  bool SupportsUpsertResults() const noexcept override { return true; }
+  void UpsertWithResult(std::vector<std::optional<MpChangeForm>>&& forms,
+                        const UpsertResultCallback& complete) override
+  {
+    Upsert(std::move(forms), [&] { complete(nullptr); });
   }
 };
 
@@ -4421,6 +4495,114 @@ TEST_CASE("Explicit actor dialogue binds two NPCs and checks its winning route",
             "null");
 }
 
+TEST_CASE("Actor dialogue resolves an exterior occurrence from all three live positions",
+          "[Quest][QuestStartupProbe][ActorDialogue][ExteriorDialogue][espm]")
+{
+  PartOne server;
+  server.AttachEspm(&GetEspmLoader());
+  auto& world = server.worldState;
+  const espm::StoryEventRouteIndex routes(world.GetEspm().GetBrowser());
+  constexpr uint32_t tamriel = 0x3c, west = 0x7171, east = 0x95a2;
+  // These adjacent Tamriel grids (-33,1) and (-32,1) both have XLCN
+  // 01925f. Comparing LCTN alone would admit dialogue across the boundary.
+  constexpr float boundary = -32 * 4096;
+  const NiPoint3 westPos{ boundary - 1, 4096, 250 };
+  const NiPoint3 eastPos{ boundary, 4096, 300 };
+  auto addOwner = [&](uint32_t id, int profile = -1) -> MpActor& {
+    server.CreateActor(id, westPos, 0, tamriel, profile);
+    auto& owner = world.GetFormAt<MpActor>(id);
+    if (profile >= 0)
+      QuestJournal::InitializeNewStory(owner, 0);
+    owner.SetWorldInstance("campaign:" + std::to_string(id) + ":startup");
+    return owner;
+  };
+  auto addNpc = [&](MpActor& owner, uint32_t original, uint32_t base,
+                    uint32_t id) -> MpActor& {
+    world.AddForm(std::make_unique<MpActor>(
+                    LocationalData{ westPos, {}, FormDesc::Tamriel() },
+                    FormCallbacks::DoNothing(), base), id);
+    auto& actor = world.GetFormAt<MpActor>(id);
+    actor.SetWorldInstance(owner.GetWorldInstance());
+    CampaignReferenceBinding::Bind(owner, original, actor);
+    return actor;
+  };
+  auto& owner = addOwner(0xff006200);
+  auto& other = addOwner(0xff006210);
+  auto& first = addNpc(owner, 0x1a66e, 0x13ba3, 0xff006201);
+  auto& second = addNpc(owner, 0x1a671, 0x1a670, 0xff006202);
+  auto& otherFirst = addNpc(other, 0x1a66e, 0x13ba3, 0xff006211);
+  auto& otherSecond = addNpc(other, 0x1a671, 0x1a670, 0xff006212);
+  const auto event = [&](MpActor& campaign, MpActor& a, MpActor& b) {
+    const auto result = QuestScriptRuntime::ProbeActorDialogueSelection(
+      campaign, { a, b, routes });
+    return result.at("storyEvent");
+  };
+  REQUIRE(event(owner, first, second).at("location") == 0x1925f);
+  REQUIRE(event(other, otherFirst, otherSecond).at("actor1") ==
+          otherFirst.GetFormId());
+  REQUIRE_THROWS_AS(event(owner, first, otherSecond), std::invalid_argument);
+  REQUIRE(first.GetPos() == westPos);
+  REQUIRE(second.GetPos() == westPos);
+  REQUIRE(owner.GetPos() == westPos);
+
+  SECTION("Trusted submission rejects a cross-owner copy or split grid before scheduling")
+  {
+    server.AttachSaveStorage(std::make_shared<RuntimeReceiptStorage>());
+    auto& live = addOwner(0xff006220, 42);
+    auto& liveFirst = addNpc(live, 0x1a66e, 0x13ba3, 0xff006221);
+    auto& liveSecond = addNpc(live, 0x1a671, 0x1a670, 0xff006222);
+    const espm::QuestStartSceneIndex scenes(world.GetEspm().GetBrowser());
+    const auto submit = [&](MpActor& b) {
+      return QuestScriptRuntime::StartActorDialogue(
+        live, { liveFirst, b, routes }, scenes, {}, 1.0, {});
+    };
+    const auto before = QuestJournal::Snapshot(live);
+    REQUIRE_THROWS_AS(submit(otherSecond), std::invalid_argument);
+    liveFirst.SetPos(eastPos);
+    REQUIRE_THROWS_WITH(submit(liveSecond),
+      Catch::Matchers::ContainsSubstring("same interior or exterior grid CELL"));
+    REQUIRE(QuestJournal::Snapshot(live) == before);
+    REQUIRE(liveFirst.GetPos() == eastPos);
+    REQUIRE(liveSecond.GetPos() == westPos);
+  }
+  SECTION("All representations of the same physical grid agree")
+  {
+    first.SetCellOrWorldObsolete(FormDesc::FromFormId(west, world.espmFiles));
+    REQUIRE(event(owner, first, second).at("location") == 0x1925f);
+    first.SetCellOrWorldObsolete(FormDesc::FromFormId(east, world.espmFiles));
+    REQUIRE_THROWS_AS(event(owner, first, second), std::invalid_argument);
+  }
+  SECTION("An exact negative-coordinate boundary separates NPCs and owner")
+  {
+    first.SetPos(eastPos);
+    REQUIRE_THROWS_AS(event(owner, first, second), std::invalid_argument);
+    second.SetPos(eastPos);
+    REQUIRE_THROWS_AS(event(owner, first, second), std::invalid_argument);
+    owner.SetPos(eastPos);
+    REQUIRE(event(owner, first, second).at("location") == 0x1925f);
+    REQUIRE(event(other, otherFirst, otherSecond).at("location") == 0x1925f);
+  }
+  SECTION("Unassigned or missing grid cells do not inherit the world location")
+  {
+    for (const auto missing : { NiPoint3{ -34 * 4096, 4096, 0 },
+                                NiPoint3{ 250 * 4096, 250 * 4096, 0 } }) {
+      for (auto* participant : { &owner, &first, &second })
+        participant->SetPos(missing);
+      REQUIRE_THROWS_AS(event(owner, first, second), std::invalid_argument);
+    }
+  }
+  SECTION("Distinct worldspaces and interior frames cannot share an event")
+  {
+    first.SetCellOrWorldObsolete(FormDesc::FromFormId(0x1691d, world.espmFiles));
+    REQUIRE_THROWS_AS(event(owner, first, second), std::invalid_argument);
+    first.SetCellOrWorldObsolete(FormDesc::FromFormId(0x1605e, world.espmFiles));
+    REQUIRE_THROWS_AS(event(owner, first, second), std::invalid_argument);
+    owner.SetCellOrWorldObsolete(first.GetCellOrWorld());
+    second.SetCellOrWorldObsolete(first.GetCellOrWorld());
+    REQUIRE(event(owner, first, second).at("location") == 0x1f86d);
+  }
+}
+
 TEST_CASE(
   "Scene dialogue resolves restored roles in the running private campaign",
   "[Quest][QuestStartupProbe][CampaignSceneDialogue][espm]")
@@ -4745,18 +4927,9 @@ TEST_CASE(
   "The Dragonsreach ADIA start dispatches its original inherited Quest event",
   "[Quest][StoryDialogueDispatch][espm]")
 {
-  struct Storage : RuntimeIntegrationStorage
-  {
-    bool SupportsUpsertResults() const noexcept override { return true; }
-    void UpsertWithResult(std::vector<std::optional<MpChangeForm>>&& forms,
-                          const UpsertResultCallback& complete) override
-    {
-      Upsert(std::move(forms), [&] { complete(nullptr); });
-    }
-  };
   PartOne server;
   server.AttachEspm(&GetEspmLoader());
-  server.AttachSaveStorage(std::make_shared<Storage>());
+  server.AttachSaveStorage(std::make_shared<RuntimeReceiptStorage>());
   auto& world = server.worldState;
   world.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
     (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa")
@@ -5058,4 +5231,126 @@ TEST_CASE("Original activation-parent restriction survives private allocation",
   REQUIRE_THROWS_WITH(copy.Activate(owner),
                       Catch::Matchers::ContainsSubstring(
                         "Only activation parents can activate this object"));
+}
+
+TEST_CASE("Bannered Mare migrates a legacy story without expiring its "
+          "original cooldown",
+          "[Quest][StoryClock][espm]")
+{
+  struct Storage : RuntimeIntegrationStorage
+  {
+    bool SupportsUpsertResults() const noexcept override { return true; }
+    void UpsertWithResult(std::vector<std::optional<MpChangeForm>>&& forms,
+                          const UpsertResultCallback& complete) override
+    {
+      Upsert(std::move(forms), [&] { complete(nullptr); });
+    }
+  };
+  PartOne server;
+  server.AttachEspm(&GetEspmLoader());
+  server.AttachSaveStorage(std::make_shared<Storage>());
+  auto& world = server.worldState;
+  world.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+    (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa")
+      .string()
+      .c_str()));
+  auto scripts = QuestScriptRuntime::LoadScripts(world);
+  const espm::StoryEventRouteIndex routes(world.GetEspm().GetBrowser());
+  const espm::QuestStartSceneIndex scenes(world.GetEspm().GetBrowser());
+  constexpr uint64_t initialUtc = 1800000000000, day = 24 * 3600000;
+  uint64_t utc = initialUtc;
+  world.GetQuestJobs().SetClock([&] { return QuestJobTime{ utc, 1 }; });
+  constexpr uint32_t id = 0xff009000, quest = 0x17f32;
+  auto& owner = world.GetFormAt<MpActor>(
+    server.CreateActor(id, { 0, 0, 0 }, 0, 0x1605e, 9876));
+  QuestJournal::InitializeNewStory(owner, 7);
+  owner.SetWorldInstance("campaign:" + std::to_string(id) + ":inn");
+  owner.SetPropertyValueDump(
+    QuestJournal::kEnabled,
+    nlohmann::json::array({ "17f32:Skyrim.esm" }).dump(), false, false);
+  CampaignReferenceFactory::Ensure(owner, { 0x1a66e, 0x1a671 }, 1);
+  const QuestScriptRuntime::ActorDialogue event{
+    *CampaignReferenceBinding::Resolve(owner, 0x1a66e).AsActor(),
+    *CampaignReferenceBinding::Resolve(owner, 0x1a671).AsActor(), routes
+  };
+  const auto start = [&](std::optional<double> hours, uint64_t observed,
+                         uint64_t revision) {
+    uint64_t journalRevision;
+    QuestJournal::Story(owner, &journalRevision);
+    CampaignStoryObservation capture{ observed, journalRevision };
+    return QuestScriptRuntime::StartActorDialogue(owner, event, scenes,
+                                                  scripts, hours, revision,
+                                                  hours ? nullptr : &capture);
+  };
+  const auto saved = [&] { return QuestJournal::Story(owner); };
+  REQUIRE(saved().at("clockUtcMs") == utc);
+  REQUIRE(start(100, utc, 0).result.at("status") == "submitted");
+  REQUIRE(QuestScriptRuntime::AcknowledgeStoryHandoff(owner, 1));
+  // Restore the exact pre-clock journal representation. The previous explicit
+  // 100 game hours have no known UTC epoch. Do not grant this month of
+  // downtime.
+  auto old = nlohmann::json::parse(
+    owner.GetDynamicFields().GetValueDump(QuestJournal::kProperty));
+  old.at("story").erase("clockUtcMs");
+  owner.SetPropertyValueDump(QuestJournal::kProperty, old.dump(), false,
+                             false);
+  utc += day * 30;
+  const auto preMigration =
+    QuestScriptRuntime::CaptureActorDialogue(owner, event);
+  const auto initialized = start({}, utc, 1);
+  REQUIRE(initialized.receipt);
+  REQUIRE(initialized.result.at("status") == "clock-initialized");
+  const auto superseded = QuestScriptRuntime::StartActorDialogue(
+    owner, event, scenes, scripts, {}, {}, &preMigration);
+  REQUIRE(superseded.result.at("blocker").at("code") == "story.stale-event");
+  const auto anchored = saved();
+  REQUIRE(anchored.at("clockUtcMs") == utc);
+  REQUIRE(anchored.at("schedule") == old.at("story").at("schedule"));
+
+  const auto cannotStart = [&](uint64_t observed) {
+    try {
+      auto attempt = start({}, observed, 1);
+      REQUIRE_FALSE(attempt.receipt);
+      REQUIRE(attempt.result.at("status") == "blocked");
+    } catch (const std::runtime_error& e) {
+      REQUIRE(std::string(e.what()).find("adapter is not enabled") !=
+              std::string::npos);
+    }
+    REQUIRE(saved() == anchored);
+  };
+  const auto observation = utc + day - 1;
+  cannotStart(utc - day); // backward correction
+  utc += day;             // delivery has crossed the 24-hour boundary
+  cannotStart(observation);
+  REQUIRE(start({}, utc, 0).result.at("blocker").at("code") ==
+          "story.stale-event");
+  REQUIRE(saved() == anchored);
+  const auto repeat = start({}, utc, 1);
+  REQUIRE(repeat.receipt);
+  REQUIRE(repeat.result.at("storySelection").at("questId") == quest);
+  REQUIRE(saved().at("schedule").at("gameHours") == 124);
+  REQUIRE(saved().at("clockUtcMs") == utc);
+  REQUIRE(start({}, utc, 1).result.at("blocker").at("code") ==
+          "story.stale-event");
+}
+
+TEST_CASE("Running story time ignores wall corrections and resumes from UTC",
+          "[Quest][StoryClock]")
+{
+  constexpr uint64_t day = 86400000, base = 1800000000000;
+  QuestJobTime sample{ base, 1000 };
+  PartOne first;
+  auto& clock = first.worldState.GetQuestJobs();
+  clock.SetClock([&] { return sample; });
+  REQUIRE(clock.StoryUtcMilliseconds() == base);
+  sample.unixMs -= day;
+  sample.steadyMs += 60000;
+  REQUIRE(clock.StoryUtcMilliseconds() == base + 60000);
+  sample.unixMs += 3 * day;
+  sample.steadyMs += 60000;
+  REQUIRE(clock.StoryUtcMilliseconds() == base + 120000);
+  PartOne second;
+  auto& restored = second.worldState.GetQuestJobs();
+  restored.SetClock([&] { return sample; });
+  REQUIRE(restored.StoryUtcMilliseconds() == base + 2 * day);
 }

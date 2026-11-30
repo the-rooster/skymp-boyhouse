@@ -109,11 +109,15 @@ function playTimedScene(cursor, timingIndex, descFromId, clock = realtime) {
         ++generation;
         timer = undefined;
         try {
-          cursor.assertCurrent();
           const remaining = durations[next - 1] - (time() - began);
           if (remaining > 0) {
+            if (cursor.tracksFacing) cursor.refreshFacing();
+            else cursor.assertCurrent();
             schedule(remaining);
-          } else if (next === ids.length) {
+            return;
+          }
+          cursor.assertCurrent();
+          if (next === ids.length) {
             if (cursor.nextActionIndex !== null || cursor.nextTopicId !== null)
               throw Error("Unexpected pending dialogue action");
             finish("completed");
@@ -123,7 +127,7 @@ function playTimedScene(cursor, timingIndex, descFromId, clock = realtime) {
         } catch (error) {
           finish(undefined, error);
         }
-      }, Math.min(maxTimeout, Math.ceil(delay)));
+      }, Math.min(cursor.tracksFacing ? 200 : maxTimeout, Math.ceil(delay)));
     }
     function dispatch() {
       if (!Number.isSafeInteger(expected) || expected < 0 ||

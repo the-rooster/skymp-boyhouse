@@ -8,6 +8,7 @@
 #include "Inventory.h"
 #include "InventoryDefaults.h"
 #include "LeveledListUtils.h"
+#include "LocationalDataUtils.h"
 #include "MathUtils.h"
 #include "MessageBase.h"
 #include "MpActor.h"
@@ -1032,6 +1033,14 @@ const NiPoint3& MpObjectReference::GetAngle() const
 const FormDesc& MpObjectReference::GetCellOrWorld() const
 {
   return ChangeForm().worldOrCellDesc;
+}
+
+LocationalDataUtils::CellAtPosition MpObjectReference::GetCurrentCell() const
+{
+  auto& world = *GetParent();
+  return LocationalDataUtils::GetCellAt(
+    world.GetEspm().GetBrowser(), GetCellOrWorld().ToFormId(world.espmFiles),
+    GetPos(), world.GetEspmCache());
 }
 
 const uint32_t& MpObjectReference::GetBaseId() const

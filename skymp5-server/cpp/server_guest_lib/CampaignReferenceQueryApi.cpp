@@ -6,13 +6,9 @@
 #include "MpActor.h"
 #include "QuestJournal.h"
 #include "WorldState.h"
-#include "libespm/GroupUtils.h"
 #include "libespm/LinkedReference.h"
-#include "libespm/RecordHeaderAccess.h"
 #include <cmath>
-#include <cstring>
 #include <limits>
-#include <optional>
 
 namespace {
 void NoArguments(const std::vector<VarValue>& arguments)
@@ -35,10 +31,10 @@ const MpChangeFormREFR& Read(MpActor& actor, uint32_t original)
   return QuestJournal::ReadReference(actor, target);
 }
 
-espm::LookupResult Space(MpActor& actor, const FormDesc& frame)
+espm::LookupResult Space(MpActor& actor, const MpChangeFormREFR& state)
 {
   auto& world = *actor.GetParent();
-  const auto id = frame.ToFormId(world.espmFiles);
+  const auto id = state.worldOrCellDesc.ToFormId(world.espmFiles);
   const auto record = world.GetEspm().GetBrowser().LookupById(id);
   if (!record.rec || record.rec->IsDeleted() ||
       (record.rec->GetType() != "CELL" && record.rec->GetType() != "WRLD"))
@@ -46,64 +42,16 @@ espm::LookupResult Space(MpActor& actor, const FormDesc& frame)
   return record;
 }
 
-bool IsInterior(const espm::LookupResult& cell, WorldState& world)
-{
-  std::optional<uint16_t> flags;
-  espm::RecordHeaderAccess::IterateFields(
-    cell.rec,
-    [&](const char* tag, uint32_t size, const char* data) {
-      if (std::memcmp(tag, "DATA", 4))
-        return;
-      // Skyrim CELL DATA occurs as both one and two bytes. Do not read past
-      // the one-byte form or silently accept malformed/duplicate metadata.
-      if (flags || (size != 1 && size != 2))
-        throw std::runtime_error("Invalid campaign cell flags");
-      uint16_t value = static_cast<uint8_t>(data[0]);
-      if (size == 2)
-        value |= uint16_t(static_cast<uint8_t>(data[1])) << 8;
-      flags = value;
-    },
-    world.GetEspmCache());
-  if (!flags)
-    throw std::runtime_error("Campaign cell has no flags");
-  return (*flags & 1) != 0;
-}
-
-std::optional<uint32_t> WorldSpaceId(MpActor& actor,
-                                     const espm::LookupResult& record)
-{
-  if (record.rec->GetType() == "WRLD")
-    return record.ToGlobalId(record.rec->GetId());
-  auto& world = *actor.GetParent();
-  if (IsInterior(record, world))
-    return std::nullopt;
-  const auto& browser = world.GetEspm().GetBrowser();
-  const auto* group = espm::GetExteriorWorldGroup(browser, record.rec);
-  uint32_t raw = 0;
-  if (!group || !group->GetParentWRLD(raw) || !raw)
-    throw std::runtime_error("Exterior cell has no parent worldspace");
-  const auto id = record.ToGlobalId(raw);
-  const auto parent = browser.LookupById(id);
-  if (!parent.rec || parent.rec->IsDeleted() ||
-      parent.rec->GetType() != "WRLD")
-    throw std::runtime_error("Exterior cell parent is not a worldspace");
-  return id;
-}
-
 std::pair<bool, uint32_t> CoordinateFrame(MpActor& actor,
                                          const MpChangeFormREFR& state)
 {
-  const auto space = Space(actor, state.worldOrCellDesc);
-  if (const auto world = WorldSpaceId(actor, space))
-    return { false, *world };
+  const auto space = Space(actor, state);
+  auto& world = *actor.GetParent();
+  if (const auto id = LocationalDataUtils::WorldSpaceId(
+        world.GetEspm().GetBrowser(), space, world.GetEspmCache()))
+    return { false, *id };
   return { true, space.ToGlobalId(space.rec->GetId()) };
 }
-}
-
-std::optional<uint32_t> CampaignReferenceQueryApi::GetWorldSpace(
-  MpActor& actor, const FormDesc& frame)
-{
-  return WorldSpaceId(actor, Space(actor, frame));
 }
 
 void CampaignReferenceQueryApi::Register(VirtualMachine& vm, MpActor& actor,
@@ -225,7 +173,7 @@ void CampaignReferenceQueryApi::Register(VirtualMachine& vm, MpActor& actor,
     "ObjectReference", "GetParentCell", FunctionType::Method,
     [&, formId, resolve](VarValue self, std::vector<VarValue> args) {
       NoArguments(args);
-      const auto record = Space(actor, Read(actor, formId(self)).worldOrCellDesc);
+      const auto record = Space(actor, Read(actor, formId(self)));
       if (record.rec->GetType() != "CELL")
         throw std::runtime_error(
           "Exterior GetParentCell requires a campaign cell index");
@@ -237,7 +185,10 @@ void CampaignReferenceQueryApi::Register(VirtualMachine& vm, MpActor& actor,
     [&, formId, resolve](VarValue self, std::vector<VarValue> args) {
       NoArguments(args);
       const auto& state = Read(actor, formId(self));
-      const auto id = GetWorldSpace(actor, state.worldOrCellDesc);
+      const auto record = Space(actor, state);
+      auto& world = *actor.GetParent();
+      const auto id = LocationalDataUtils::WorldSpaceId(
+        world.GetEspm().GetBrowser(), record, world.GetEspmCache());
       return id ? VarValue(resolve(*id)) : VarValue::None();
     });
 }

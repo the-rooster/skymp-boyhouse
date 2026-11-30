@@ -25,6 +25,10 @@ test("dialogue timing metadata must match the actual winning plugin load order a
   assert.throws(() => { loaded.sources[0].file = "Other.esm"; }, TypeError);
   fs.writeFileSync(file, JSON.stringify({ ...index, topics: { ...index.topics, "bad": 9 } }));
   await assert.rejects(loadSceneTimingIndex(file, settings, names), /Invalid scene topic duration/);
+  const report = { schemaVersion: 1, language: "en", sources: index.sources,
+    kind: "english-encoded-response-sequences", sequences: {} };
+  fs.writeFileSync(file, JSON.stringify(report));
+  await assert.rejects(loadSceneTimingIndex(file, settings, names), /Invalid English scene timing index/);
   fs.writeFileSync(file, JSON.stringify(index));
   await assert.rejects(loadSceneTimingIndex(file, settings, [...names].reverse()), /load order/);
   fs.writeFileSync(path.join(dir, names[1]), "different winning data");

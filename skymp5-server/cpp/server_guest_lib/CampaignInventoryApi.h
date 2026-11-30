@@ -17,5 +17,6 @@ public:
   static uint32_t RequireBaseItem(MpActor& actor, uint32_t id);
   using FormId = std::function<uint32_t(const VarValue&)>;
   static void Register(VirtualMachine& vm, MpActor& actor, FormId formId,
-                       std::function<void(Event)> queueEvent);
+                       std::function<void(Event)> queueEvent,
+                       std::function<float(uint32_t)> readGlobal);
 };

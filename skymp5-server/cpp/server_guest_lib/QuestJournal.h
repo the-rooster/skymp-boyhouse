@@ -59,7 +59,8 @@ public:
   // Provisioned only by trusted fresh player creation, before its first save.
   static void InitializeNewStory(MpActor& actor, uint64_t seed,
                                  const QuestNewGameStarts* newGame = nullptr);
-  static nlohmann::json Story(MpActor& owner);
+  static nlohmann::json Story(MpActor& owner,
+                              uint64_t* journalRevision = nullptr);
   static void StageStory(MpActor& owner, const nlohmann::json& story);
   static nlohmann::json Snapshot(MpActor& actor);
   static nlohmann::json Get(MpActor& actor, uint32_t questId);

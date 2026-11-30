@@ -24,6 +24,10 @@
 #include "CreateActorMessage.h"
 #include "UpdatePropertyMessage.h"
 
+namespace LocationalDataUtils {
+struct CellAtPosition;
+}
+
 struct GridPosInfo
 {
   uint32_t worldOrCell = 0;
@@ -100,6 +104,7 @@ public:
   const NiPoint3& GetPos() const;
   const NiPoint3& GetAngle() const;
   const FormDesc& GetCellOrWorld() const;
+  LocationalDataUtils::CellAtPosition GetCurrentCell() const;
   const std::string& GetWorldInstance() const;
   uint64_t GetWorldInstanceEpoch() const { return worldInstanceEpoch; }
   bool SharesWorldInstance(const MpObjectReference& other) const;

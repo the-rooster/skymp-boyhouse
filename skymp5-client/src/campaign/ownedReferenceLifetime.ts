@@ -1,3 +1,34 @@
+import type { Movement } from '../sync/movement';
+import type { FormModel } from '../view/model';
+
+export interface SceneFacing {
+    copy: number;
+    target: number;
+    yaw: number;
+    ordinaryYaw: number;
+    model: FormModel;
+    // Set by the ordinary motion writer only when it updates a remote offset.
+    restoreOffset?: (actor: import("skyrimPlatform").Actor, movement: Movement, facing: boolean) => void;
+    movement?: FormModel['movement'];
+}
+
+export function ordinarySceneYaw(facing: SceneFacing): number {
+    const movement = facing.model.movement;
+    if (movement && movement !== facing.movement && Number.isFinite(movement.rot[2])) {
+        facing.ordinaryYaw = ((movement.rot[2] % 360) + 360) % 360;
+        facing.movement = movement;
+    }
+    return facing.ordinaryYaw;
+}
+
+export function maskHostedSceneYaw(movement: Movement, facing: SceneFacing): void {
+    const yaw = ordinarySceneYaw(facing);
+    // Direction is relative to rendered heading. Preserve world-space travel.
+    if (movement.runMode !== 'Standing')
+        movement.direction = ((movement.direction + movement.rot[2] - yaw) % 360 + 360) % 360;
+    movement.rot[2] = yaw;
+}
+
 interface ReferenceWork {
     run(): void | Promise<void>;
     complete?(): void;
@@ -16,6 +47,7 @@ export interface OwnedReference {
     readonly generation: number;
     retired: boolean;
     sceneLook?: boolean;
+    sceneFacing?: SceneFacing;
     // Most recent ordinary movement intent for this specific native lifetime.
     movementLook?: { id: number; handle: number } | null;
     work: ReferenceWork[];

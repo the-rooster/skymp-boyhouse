@@ -28,6 +28,7 @@ function equipmentHarness() {
   const dependencies = {
     './clientListener': { ClientListener: class {} },
     './singlePlayerService': {}, './playerLoadoutService': {},
+    './ownedReferenceService': {}, '../../campaign/ownedReferenceLifetime': require('../../skymp5-client/src/campaign/ownedReferenceLifetime.ts'),
     '../../messages': { MsgType: { UpdateEquipment: 5, UpdateAppearance: 4, OnEquip: 29 } },
     '../../sync/movementGet': {}, '../../view/worldViewMisc': {}, '../../sync/animation': {},
     skyrimPlatform: { FormType: { Book: 27, Potion: 46, Ingredient: 30 } },
@@ -47,7 +48,7 @@ function equipmentHarness() {
     lookupListener: () => ({ blocksEquipmentInput: blocked, pendingAppearance: pending }),
   });
   const changed = () => events.emit('equip', { actor: player, baseObj: { getType: () => 26, getFormID: () => 0x12e46 } });
-  return { service, emitter, changed, setCount(value) { count = value; },
+  return { service, dependencies, emitter, changed, setCount(value) { count = value; },
     setBlocked(value) { blocked = value; }, setMenuOpen(value) { menuOpen = value; },
     setPending(value) { pending = value; },
     send: () => service.sendEquipment(), appearance: () => service.sendAppearance() };
@@ -145,4 +146,65 @@ for (const direct of [true, false]) test(`manifest uses ${direct ? 'explicit ser
     base: direct ? 'http://127.0.0.1:17778' : 'http://master.test',
     route: direct ? '/manifest.json' : '/api/servers/test-realm/manifest.json',
   }]);
+});
+
+test('hosted movement sends ordinary yaw and refuses a stale private actor or model', () => {
+  const {service, dependencies, emitter} = equipmentHarness();
+  const copy=0xff001000, local=0xff002000, model={refrId:copy};
+  const ref={id:local,handle:7,sceneFacing:{copy,model,ordinaryYaw:25,yaw:90}};
+  const owned={state:{references:new Map([[local,ref]])},isCurrent: r=>!r.retired};
+  service.controller.lookupListener=()=>({references:owned});
+  service.sp.getReferenceHandle=()=>7;
+  service.getInputOwner=()=>({getFormID:()=>local});
+  dependencies['../../sync/movementGet'].getMovement=()=>({
+    rot:[1,2,90],direction:15,runMode:'Walking',pos:[16,25,45]
+  });
+  const sent=[];
+  emitter.on('sendMessageWithRefrId', e=>sent.push(e.message.data));
+  const send=(id,form)=>{ service.lastSendMovementMoment.clear(); service.sendMovement(id,form); };
+  send(copy,model);
+  assert.deepEqual(sent,[{rot:[1,2,25],direction:80,runMode:'Walking',pos:[16,25,45]}]);
+  send(copy+1,model); send(copy,undefined); send(copy,{...model});
+  service.sp.getReferenceHandle=()=>8; send(copy,model);
+  service.sp.getReferenceHandle=()=>7; ref.retired=true; send(copy,model);
+  assert.equal(sent.length,1);
+});
+
+test("campaign journal HUD uses local objective text and drops a stale party update", () => {
+  const { CampaignQuestService } = load('campaignQuestService.ts', {
+    '../../campaign/questJournalReplica': require('../../skymp5-client/src/campaign/questJournalReplica.ts'),
+    '../../messages': {MsgType:{CustomPacket:1}}, './networkingService': {},
+    './clientListener': {ClientListener:class {}},
+  });
+  const emitter = new EventEmitter(), frame = new EventEmitter(), notices = [];
+  const sp = {
+    Game:{getFormFromFile:(id, plugin) => {
+      assert.equal(id, 0x53306); assert.equal(plugin, 'Skyrim.esm');
+      return {getFormID:()=>id, getName:()=>'Test quest'};
+    }},
+    getQuestObjectiveText:(_, index)=>index === 10 ? 'Speak to the witness' : 'Return to <Alias=Contact>',
+    Debug:{notification:text=>notices.push(text)},
+  };
+  new CampaignQuestService(sp, {emitter, once:frame.once.bind(frame)});
+  let subscriptionId;
+  emitter.on('sendMessage', e=>{subscriptionId=JSON.parse(e.message.contentJsonDump).subscriptionId;});
+  emitter.emit('campaignProjectionReady');
+  function deliver(revision, objectives) {
+    const journal = {schemaVersion:1, revision, actor:2, campaignOwner:1, instance:'campaign:1:inn',
+      contextEpoch:'4:2', quests:{'53306:Skyrim.esm':{
+        stage:10, stages:[10], running:true, started:true, completed:false, active:true, objectives,
+      }}};
+    emitter.emit('customPacketMessage', {message:{contentJsonDump:JSON.stringify({
+      customPacketType:'boyhouse.questJournal', subscriptionId, sequence:revision, ok:true, journal,
+    })}});
+  }
+  const visible = {displayed:true, completed:false, failed:false};
+  deliver(1, {}); frame.emit('update');
+  assert.deepEqual(notices, []);
+  deliver(2, {10:visible}); frame.emit('update');
+  deliver(3, {10:{...visible, completed:true},20:visible}); frame.emit('update');
+  assert.deepEqual(notices, ['New objective \u2014 Speak to the witness',
+    'Completed \u2014 Speak to the witness', 'New objective \u2014 Test quest (objective 20)']);
+  deliver(4, {20:{...visible,failed:true}}); emitter.emit('campaignProjectionPending'); frame.emit('update');
+  assert.equal(notices.length, 3);
 });
