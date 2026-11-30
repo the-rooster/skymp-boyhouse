@@ -70,6 +70,14 @@ async function run(mode, dir) {
     const bards = "42868:Skyrim.esm";
     assert.deepEqual(born.quests[bards]?.stages, []);
     assert.equal(born.vm.aliases[bards + "/alias:0"], "198cb:Skyrim.esm");
+    // These original starts share no script naming convention or stage number.
+    for (const [key, stages] of [
+      ["212be:Skyrim.esm", [0]], ["71d2:Dawnguard.esm", [0]],
+      ["9b248:Skyrim.esm", [10]], ["c07c1:Skyrim.esm", [0]],
+      ["e316e:Skyrim.esm", []],
+    ]) assert.deepEqual(born.quests[key]?.stages, stages, key);
+    assert.ok(!selected.includes("108059:Skyrim.esm"),
+      "The Companions tracking quest needs a real Setup call at character creation");
     assert.ok(!selected.includes("18b4b:Skyrim.esm"), "MS01 requires unresolved scripted aliases");
     if (mode === "bulk") {
       assert.deepEqual(born.quests, profiles[first].quests, "Bulk and individual registration lists differed");
