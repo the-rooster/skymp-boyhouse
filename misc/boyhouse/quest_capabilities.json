@@ -93,7 +93,7 @@
     "skymp5-server/cpp/server_guest_lib/CampaignVisibilityBarrier.h": "ee6f5a3a582c336af5f8d7f804aead65a116b0cf3fca9a3e003a8aedcd959b6d",
     "skymp5-server/cpp/server_guest_lib/CampaignWorldStateApi.cpp": "2b0ba977796b34e43a76727e2f06f7545a28f5e76d2a50e933e53795b8da0047",
     "skymp5-server/cpp/server_guest_lib/CampaignWorldStateApi.h": "ba1b140c41cf211cc058ebfb95f1122de9cf93e573ddf813f93c637b6a4667e7",
-    "skymp5-server/cpp/server_guest_lib/ChangeFormGuard.h": "dc5bb82a0d007a3ed17674c38e148866edc363072c0c468a230f86744cabd5e8",
+    "skymp5-server/cpp/server_guest_lib/ChangeFormGuard.h": "7bc1a820ce444bdff7b04950ff3ffc41d8e025b4cb8ce4731558467153207628",
     "skymp5-server/cpp/server_guest_lib/Condition.cpp": "a2dc04ac1e318d064a2b85e3fc847effa8594f367dd04037b97f472185a55e17",
     "skymp5-server/cpp/server_guest_lib/ConditionsEvaluator.cpp": "d03b263dc939e48161796e19839e5ef00555de12d0a1473962bfcb555cca5a7d",
     "skymp5-server/cpp/server_guest_lib/ConditionsEvaluator.h": "fe2e476b0198da7f2289e0d8ec35be648af7d7e4b86b64fa2b89398fbbe6ce19",

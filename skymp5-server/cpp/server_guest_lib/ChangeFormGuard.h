@@ -47,6 +47,7 @@ public:
     changeForm.factions.swap(prepared.factions);
     changeForm.baseContainerAdded = prepared.baseContainerAdded;
     changeForm.isDisabled = prepared.isDisabled;
+    changeForm.isHarvested = prepared.isHarvested;
     lastSaveRequest = std::chrono::system_clock::now();
   }
 
