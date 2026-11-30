@@ -13,6 +13,24 @@ CMRC_DECLARE(skyrim_plugin_resources);
 
 constexpr auto g_saveFilePrefix = "TESMODPLATFORM-";
 
+// The engine resolves Load(name) under sLocalSavePath. MO2 points this at
+// its profile-specific virtual directory instead of the vanilla Saves folder.
+static fs::path GetActiveSaveDirectory()
+{
+  auto setting = RE::GetINISetting("sLocalSavePath:General");
+  const char* value = setting ? setting->GetString() : nullptr;
+  const fs::path relative = value && *value ? value : "Saves";
+  if (relative.has_root_path() ||
+      std::find(relative.begin(), relative.end(), "..") != relative.end()) {
+    throw std::runtime_error("Unexpected sLocalSavePath in Skyrim settings");
+  }
+  auto documents = LoadGame::GetPathToMyDocuments();
+  if (documents.empty()) {
+    throw std::runtime_error("Unable to locate Skyrim's Documents folder");
+  }
+  return fs::path(documents) / L"My Games" / L"Skyrim Special Edition" / relative;
+}
+
 class LoadGameEventSink : public RE::BSTEventSink<RE::TESLoadGameEvent>
 {
 public:
@@ -31,7 +49,13 @@ public:
     const RE::TESLoadGameEvent* event,
     RE::BSTEventSource<RE::TESLoadGameEvent>* eventSource) override
   {
-    std::thread([] {
+    fs::path saveDirectory;
+    try {
+      saveDirectory = GetActiveSaveDirectory();
+    } catch (const std::exception& e) {
+      spdlog::warn("Skipping temporary save cleanup: {}", e.what());
+    }
+    std::thread([directory = std::move(saveDirectory)] {
       // A way to wait 5 seconds game time
       for (int i = 0; i < 50; ++i) {
         auto n = TESModPlatform::GetNumPapyrusUpdates();
@@ -45,13 +69,12 @@ public:
       TESModPlatform::BlockMoveRefrToPosition(false);
 
       // Removes our temporary save files
+      if (directory.empty())
+        return;
       try {
-        std::filesystem::path path = LoadGame::GetPathToMyDocuments() +
-          L"\\My Games\\Skyrim Special Edition\\Saves\\";
-
-        for (auto& file : std::filesystem::directory_iterator(path)) {
-          if (file.path().filename().generic_string().find(g_saveFilePrefix) !=
-              std::string::npos)
+        for (auto& file : std::filesystem::directory_iterator(directory)) {
+          if (file.path().filename().generic_string().starts_with(g_saveFilePrefix) &&
+              (file.path().extension() == ".ess" || file.path().extension() == ".skse"))
             try {
               std::filesystem::remove(file);
             } catch (...) {
@@ -124,9 +147,7 @@ void LoadGame::Run(std::shared_ptr<SaveFile_::SaveFile> save,
 
 fs::path LoadGame::GetSaveFullPath(const std::string& name)
 {
-  return GetPathToMyDocuments() +
-    L"\\My Games\\Skyrim Special Edition\\Saves\\" + StringToWstring(name) +
-    L".ess";
+  return GetActiveSaveDirectory() / (StringToWstring(name) + L".ess");
 }
 
 std::wstring LoadGame::GetPathToMyDocuments()
