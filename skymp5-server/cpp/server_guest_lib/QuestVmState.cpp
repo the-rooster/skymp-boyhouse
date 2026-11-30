@@ -520,12 +520,18 @@ void QuestVmState::ReleaseStoryAliases(
   const std::string& quest, const std::vector<uint32_t>& authoredIds)
 {
   const auto prefix = quest + "/";
-  if (!state.at("continuations").empty())
-    throw std::runtime_error("Story shutdown has pending Papyrus work");
   for (const auto& [key, value] : state.at("scripts").items())
     if (key.starts_with(prefix))
       throw std::runtime_error("Story shutdown has saved quest script state");
+  ReleaseQuestAliases(quest, authoredIds);
+}
 
+void QuestVmState::ReleaseQuestAliases(
+  const std::string& quest, const std::vector<uint32_t>& authoredIds)
+{
+  const auto prefix = quest + "/";
+  if (!state.at("continuations").empty())
+    throw std::runtime_error("Quest shutdown has pending Papyrus work");
   std::set<std::string> expected, found;
   for (auto id : authoredIds)
     if (!expected.emplace(prefix + "alias:" + std::to_string(id)).second)
@@ -535,7 +541,7 @@ void QuestVmState::ReleaseStoryAliases(
     if (key.starts_with(prefix))
       found.insert(key);
   if (found != expected)
-    throw std::runtime_error("Story shutdown alias bindings have changed");
+    throw std::runtime_error("Quest shutdown alias bindings have changed");
   for (const auto& key : found)
     bindings.erase(key);
 }
