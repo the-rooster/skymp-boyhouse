@@ -9,7 +9,7 @@
 
 Setup includes the Boyhouse client, Skyrim Platform, the browser runtime and the multiplayer network plugin. It downloads portable Mod Organizer 2, copies game files from your Steam installation and gives multiplayer its own saves, settings and mod list. On a fresh Windows system it also checks for the Microsoft Visual C++ x64 and legacy DirectX runtimes. Windows may ask for administrator approval to install a missing system runtime. [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2) · [Visual C++ runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) · [DirectX runtime](https://www.microsoft.com/en-us/download/details.aspx?id=8109)
 
-This profile targets the Boyhouse fork's five-master server and its offline player identities. A friend needs a reachable game port (default UDP 17777) and HTTP manifest (default TCP 17778) to join. The development server on Boyhouse currently listens on its own loopback interfaces.
+This profile targets the Boyhouse fork's five-master server and its offline player identities. On the Boyhouse home LAN, enter `192.168.1.94` and UDP port `17777`. Leave the manifest base URL blank to use HTTP port `17778`. Players outside that LAN need a separate route to the server.
 
 On **Save and play**, the launcher checks the server's HTTP manifest. Stay at Skyrim's main menu while the multiplayer client connects and loads the server character. Selecting **New** starts a local single-player game.
 
