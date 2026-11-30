@@ -17,6 +17,12 @@ test('pending input is dropped, control survives, and a completed release tags a
   assert.equal(channel.outgoing(move), undefined);
   assert.equal(channel.outgoing(custom('boyhouse.instance')), undefined);
   assert.equal(channel.outgoing(custom('boyhouse.projection')).t, 1);
+  const lobby = custom('boyhouse.lobby'), preWorld = [];
+  assert.deepEqual(channel.outgoing(lobby), lobby);
+  channel.incoming(move, m => preWorld.push(m));
+  channel.incoming(custom('boyhouse.instance'), m => preWorld.push(m));
+  channel.incoming(lobby, m => preWorld.push(m));
+  assert.deepEqual(preWorld, [lobby]);
   assert.equal(channel.outgoing(custom('loginWithSkympIo')).t, 1);
   channel.select(a);
   assert.equal(channel.release(b, () => {}), false);

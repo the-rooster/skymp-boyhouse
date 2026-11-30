@@ -380,6 +380,7 @@ export class CampaignProjectionService extends ClientListener {
         // transition progress without bypassing the coordinator.
         sp.storage['boyhouseProjectionCoordinator'] = this.coordinator;
         if (!this.enabled) return;
+        controller.emitter.on('campaignLobbyChanged', open => this.coordinator.setLobbyOpen(open));
         controller.emitter.on('connectionAccepted', () => this.coordinator.connect(
             `${Date.now()}_${Math.random().toString(36).slice(2)}`));
         for (const event of ['connectionDisconnect', 'connectionDenied', 'connectionFailed'] as const)

@@ -18,7 +18,7 @@ export interface ProjectionTransport {
     release(epoch: string): boolean;
     close(error: string): void;
 }
-type Phase = 'disconnected' | 'receiving' | 'draining' | 'applying' | 'awaiting-ready' | 'releasing' | 'ready' | 'failed';
+type Phase = 'disconnected' | 'lobby' | 'receiving' | 'draining' | 'applying' | 'awaiting-ready' | 'releasing' | 'ready' | 'failed';
 
 // Protocol and engine progress are independent. A received baseline is not an
 // applied baseline, and an applied baseline is not permission to resume input.
@@ -51,6 +51,16 @@ export class WorldProjectionCoordinator {
         } catch (error) { this.fail(error); }
     }
 
+    setLobbyOpen(open: boolean): void {
+        if (open && this.phase === 'receiving' && !this.prepared && !this.replica.packetEpoch) {
+            this.phase = 'lobby';
+            this.deadline = 0;
+        } else if (!open && this.phase === 'lobby') {
+            this.phase = 'receiving';
+            this.deadline = this.now() + 30000;
+        }
+    }
+
     disconnect(): void {
         ++this.generation; this.phase = 'disconnected'; this.prepared = undefined; this.deadline = 0;
         this.replica.begin('');
@@ -58,7 +68,7 @@ export class WorldProjectionCoordinator {
     }
 
     receive(packet: unknown): boolean {
-        if (this.phase === 'disconnected' || this.phase === 'failed' || !this.replica.accept(packet)) return false;
+        if (this.phase === 'disconnected' || this.phase === 'lobby' || this.phase === 'failed' || !this.replica.accept(packet)) return false;
         try {
             const kind = (packet as { kind: string }).kind;
             if (kind === 'pause' || kind === 'begin') {
@@ -77,7 +87,7 @@ export class WorldProjectionCoordinator {
     }
 
     advance(nativeUpdate: boolean): void {
-        if (this.phase === 'disconnected' || this.phase === 'failed' || this.phase === 'ready') return;
+        if (this.phase === 'disconnected' || this.phase === 'lobby' || this.phase === 'failed' || this.phase === 'ready') return;
         const generation = this.generation, version = this.replica.version;
         const current = () => generation === this.generation && version === this.replica.version;
         try {

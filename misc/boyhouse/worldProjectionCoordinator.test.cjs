@@ -110,6 +110,94 @@ test('service bindings subscribe the journal only after real coordinator release
   assert.equal(f.calls.filter(c => c === 'release').length, 2);
 });
 
+test('pre-campaign lobby can wait at the main menu and resumes the ordinary projection timeout on departure', () => {
+  const f = bindingFixture();
+  f.events.emit('tick');
+  f.connect();
+  f.emitter.emit('campaignLobbyChanged', true);
+  f.elapse(120000);
+  f.events.emit('tick');
+  assert.equal(f.projection.coordinator.status.phase, 'lobby');
+  assert.equal(f.channel.outgoing({t:2}), undefined);
+  assert.ok(!f.calls.includes('apply'));
+  f.emitter.emit('campaignLobbyChanged', false);
+  f.release();
+  assert.equal(f.projection.coordinator.status.phase, 'ready');
+
+  const stalled = fixture();
+  stalled.coordinator.setLobbyOpen(true);
+  stalled.advance(120000);
+  stalled.coordinator.advance(false);
+  assert.equal(stalled.coordinator.status.phase, 'lobby');
+  stalled.coordinator.setLobbyOpen(false);
+  stalled.advance(30001);
+  stalled.coordinator.advance(false);
+  assert.equal(stalled.coordinator.status.phase, 'failed');
+});
+
+test('party UI starts at authenticated lobby state and ignores old clicks after disconnect or departure', () => {
+  class NetworkingService {}
+  let now = 1000;
+  const emitter = new EventEmitter(), events = new EventEmitter(), renders = [], open = [], messages = [];
+  const { CampaignLobbyService } = load('services/services/campaignLobbyService.ts', {
+    '../../campaign/lobbyPanel': {lobbyPanelScript: (state, token) => ({state, token})},
+    '../../campaign/lobbyState': require('../../skymp5-client/src/campaign/lobbyState.ts'),
+    '../../messages': {MsgType:{CustomPacket:1}}, './clientListener': {ClientListener:class{}},
+    './networkingService': {NetworkingService},
+  }, {Date:{now:() => now}});
+  new CampaignLobbyService({ browser:{executeJavaScript: value => renders.push(value)} }, {
+    emitter, on:(...args) => events.on(...args),
+    lookupListener: () => ({close:() => emitter.emit('connectionDisconnect', {})}),
+  });
+  emitter.on('campaignLobbyChanged', v => open.push(v));
+  emitter.on('sendMessage', e => messages.push(JSON.parse(e.message.contentJsonDump)));
+  const send = body => emitter.emit('customPacketMessage', {message:{contentJsonDump:JSON.stringify({
+    version:1, customPacketType:'boyhouse.lobby', ...body
+  })}});
+  const state = {op:'state', self:1, inviteFrom:null, openingAvailable:false,
+    players:[{id:1,name:'A',ready:false,leader:null},{id:2,name:'B',ready:false,leader:null}]};
+  const click = (token, action, value) => events.emit('browserMessage', {arguments:['boyhouseCampaignLobby',token,action,value]});
+  send(state);
+  assert.deepEqual(renders, []);
+  emitter.emit('connectionAccepted', {});
+  send(state);
+  const first = renders.at(-1).token;
+  // An early CEF front-loaded notification can precede its native OnLoadEnd.
+  emitter.emit('browserWindowLoaded', {});
+  const dropped = renders.length;
+  now += 1001;
+  events.emit('tick');
+  assert.equal(renders.length, dropped + 1);
+  click(first, 'rendered', 0);
+  now += 1001;
+  events.emit('tick');
+  assert.equal(renders.length, dropped + 1);
+  click(first, 'invite', 2);
+  assert.equal(messages.at(-1).target, 2);
+  send({...state, inviteFrom:2});
+  click(first, 'start', 0);
+  click(renders.at(-1).token, 'accept', 2);
+  assert.deepEqual(messages.map(p => p.action), ['invite','accept']);
+  send({op:'departed'});
+  send(state);
+  assert.equal(renders.at(-1).state, undefined);
+  assert.deepEqual(open, [true,false]);
+  emitter.emit('connectionAccepted', {});
+  send(state);
+  click(renders.at(-1).token, 'disconnect', 0);
+  send(state);
+  assert.deepEqual(open, [true,false,true,false]);
+
+  // A legacy server can spawn immediately. Neither delayed lobby traffic nor
+  // the retry timer from the previous connection may reopen the overlay.
+  emitter.emit('connectionAccepted', {});
+  emitter.emit('createActorMessage', {message:{isMe:true}});
+  send(state);
+  now += 2000;
+  events.emit('tick');
+  assert.equal(renders.at(-1).state, undefined);
+});
+
 const sceneCue = (epoch, sequence) => ({ customPacketType: 'boyhouse.sceneDialogue', protocolVersion: 1,
   packetEpoch: epoch, sequence, sceneId: 0x900, actionIndex: 0, speaker: 0xff001000, topicId: 0x901 });
 

@@ -97,7 +97,7 @@ export class NetworkingService extends ClientListener {
     if (message?.t !== MsgType.CustomPacket || typeof message.contentJsonDump !== 'string') return false;
     try {
       const type = JSON.parse(message.contentJsonDump)?.customPacketType;
-      return type === 'boyhouse.projection' || type === 'loginWithSkympIo';
+      return type === 'boyhouse.projection' || type === 'boyhouse.lobby' || type === 'loginWithSkympIo';
     } catch { return false; }
   }
 

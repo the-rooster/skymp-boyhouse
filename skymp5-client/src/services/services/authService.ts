@@ -118,6 +118,14 @@ export class AuthService extends ClientListener {
     this.controller.emitter.on("browserWindowLoaded", (e) => this.onBrowserWindowLoaded(e));
     this.controller.emitter.on("createActorMessage", (e) => this.onCreateActorMessage(e));
     this.controller.emitter.on("connectionAccepted", () => this.handleConnectionAccepted());
+    this.controller.emitter.on("campaignLobbyChanged", open => {
+      if (open) {
+        // Admission is complete. Waiting for the rest of the party can take minutes.
+        this.clearAuthWidgets();
+        this.loggingStartMoment = 0;
+        this.authAttemptProgressIndicator = false;
+      }
+    });
     this.controller.emitter.on("connectionDenied", (e) => this.handleConnectionDenied(e));
     this.controller.emitter.on("customPacketMessage", (e) => this.onCustomPacketMessage(e));
     this.controller.on("browserMessage", (e) => this.onBrowserMessage(e));
@@ -153,16 +161,14 @@ export class AuthService extends ClientListener {
     }
   }
 
+  private clearAuthWidgets() {
+    if (!this.authDialogOpen) return;
+    this.sp.browser.executeJavaScript('window.skyrimPlatform.widgets.set([]);');
+    this.authDialogOpen = false;
+  }
+
   private onCreateActorMessage(e: ConnectionMessage<CreateActorMessage>) {
-    if (e.message.isMe) {
-      if (this.authDialogOpen) {
-        logTrace(this, `Received createActorMessage for self, resetting widgets`);
-        this.sp.browser.executeJavaScript('window.skyrimPlatform.widgets.set([]);');
-        this.authDialogOpen = false;
-      } else {
-        logTrace(this, `Received createActorMessage for self, but auth dialog was not open so not resetting widgets`);
-      }
-    }
+    if (e.message.isMe) this.clearAuthWidgets();
 
     this.loggingStartMoment = 0;
     this.authAttemptProgressIndicator = false;
@@ -233,10 +239,7 @@ export class AuthService extends ClientListener {
   }
 
   private onBrowserWindowLoadedAndOnlineAuthNeeded() {
-    if (!this.isListenBrowserMessage) {
-      logError(this, `isListenBrowserMessage was false for some reason, aborting auth`);
-      return;
-    }
+    if (!this.isListenBrowserMessage()) return;
 
     logTrace(this, `Showing widgets and starting loop`);
 
@@ -258,10 +261,7 @@ export class AuthService extends ClientListener {
   }
 
   private onBrowserMessage(e: BrowserMessageEvent) {
-    if (!this.isListenBrowserMessage) {
-      logTrace(this, `onBrowserMessage: isListenBrowserMessage was false, ignoring message`, JSON.stringify(e.arguments));
-      return;
-    }
+    if (!this.isListenBrowserMessage()) return;
 
     const settingsService = this.controller.lookupListener(SettingsService);
 
@@ -339,10 +339,7 @@ export class AuthService extends ClientListener {
   }
 
   private checkLoginState() {
-    if (!this.isListenBrowserMessage) {
-      logTrace(this, `checkLoginState: isListenBrowserMessage was false, aborting check`);
-      return;
-    }
+    if (!this.isListenBrowserMessage()) return;
 
     const settingsService = this.controller.lookupListener(SettingsService);
     const timersService = this.controller.lookupListener(TimersService);

@@ -48,7 +48,7 @@ export class CampaignPacketChannel {
         try {
             const content = JSON.parse(message.contentJsonDump);
             return object(content) && (content.customPacketType === "boyhouse.projection" ||
-                content.customPacketType === "loginWithSkympIo");
+                content.customPacketType === "boyhouse.lobby" || content.customPacketType === "loginWithSkympIo");
         } catch { return false; }
     }
 
@@ -70,14 +70,16 @@ export class CampaignPacketChannel {
     incoming(message: any, deliver: (message: any) => void): void {
         if (!object(message)) return;
         if (message.t !== FRAME) {
-            // Login is client-to-server only. Only projection control bypasses
-            // the receive gate after an epoch-aware session begins.
-            let projection = false;
+            // The lobby and projection handshake run before an actor has an epoch.
+            let control = false;
             if (message.t === CUSTOM && typeof message.contentJsonDump === "string") {
-                try { projection = JSON.parse(message.contentJsonDump)?.customPacketType === "boyhouse.projection"; }
+                try {
+                    const type = JSON.parse(message.contentJsonDump)?.customPacketType;
+                    control = type === "boyhouse.projection" || type === "boyhouse.lobby";
+                }
                 catch { /* Invalid custom content is not control traffic. */ }
             }
-            if (!this.active || projection) deliver(message);
+            if (!this.active || control) deliver(message);
             return;
         }
         if (!this.active || !this.epoch || message.epoch !== this.epoch || !validMessage(message.message)) return;

@@ -10,12 +10,19 @@ const unfocusEventString = `window.dispatchEvent(new CustomEvent('skymp5-client:
 const focusEventString = `window.dispatchEvent(new CustomEvent('skymp5-client:browserFocused', {}))`;
 
 export class BrowserService extends ClientListener {
+  private lobbyOpen = false;
+
   constructor(private sp: Sp, private controller: CombinedController) {
     super();
 
     this.sp.browser.setVisible(false);
 
     this.controller.emitter.on("queryKeyCodeBindings", (e) => this.onQueryKeyCodeBindings(e));
+    this.controller.emitter.on("campaignLobbyChanged", open => {
+      this.lobbyOpen = open;
+      this.sp.browser.setVisible(open || this.badMenusOpen.size === 0);
+      this.sp.browser.setFocused(open);
+    });
     this.controller.once("update", () => this.onceUpdate());
     this.controller.on("browserMessage", (e) => this.onBrowserMessage(e));
     this.controller.on("menuOpen", (e) => this.onMenuOpen(e));
@@ -24,6 +31,7 @@ export class BrowserService extends ClientListener {
 
   // TODO: keycodes should be configurable
   private onQueryKeyCodeBindings(e: QueryKeyCodeBindings) {
+    if (this.lobbyOpen) return;
     if (e.isDown([DxScanCode.F1])) {
       FormView.isDisplayingNicknames = !FormView.isDisplayingNicknames;
     }
@@ -65,8 +73,8 @@ export class BrowserService extends ClientListener {
 
   private onMenuOpen(e: MenuOpenEvent) {
     if (this.isBadMenu(e.name)) {
-      this.sp.browser.setVisible(false);
       this.badMenusOpen.add(e.name);
+      if (!this.lobbyOpen) this.sp.browser.setVisible(false);
     } else if (e.name === Menu.HUD) {
       this.sp.browser.setVisible(true);
     }
@@ -79,7 +87,7 @@ export class BrowserService extends ClientListener {
       }
     }
 
-    if (e.name === Menu.HUD) {
+    if (e.name === Menu.HUD && !this.lobbyOpen) {
       this.sp.browser.setVisible(false);
     }
   }

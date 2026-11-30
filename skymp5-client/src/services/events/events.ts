@@ -83,6 +83,7 @@ type EventTypes = {
     'teleportMessage2': [ConnectionMessage<TeleportMessage2>],
     'customPacketMessage': [ConnectionMessage<CustomPacketMessage>]
 
+    'campaignLobbyChanged': [boolean],
     'browserWindowLoaded': [BrowserWindowLoadedEvent],
     'authAttempt': [AuthAttemptEvent],
     'authNeeded': [AuthNeededEvent],
