@@ -65,3 +65,31 @@ test("oversized snapshots fail visibly and a failed send can retry", () => {
   feed.poll();
   assert.equal(attempts, 2);
 });
+
+test("unchanged committed fields skip journal reads while errors, failed sends and new contexts retry", () => {
+  let stamp = "owner/1", stage = 0, reads = 0, failSend = false, unavailable = false;
+  const packets = [];
+  const feed = new QuestJournalFeed({
+    connected: () => true, actor: () => 42,
+    stamp: () => { if (unavailable) throw Error("owner left"); return stamp; },
+    read: () => { reads++; return { stage }; },
+    send: (_, packet) => { if (failSend) throw Error("send failed"); packets.push(packet); },
+  });
+  feed.subscribe(5, { action: "subscribe", subscriptionId: "a" });
+  for (let i = 0; i < 10; i++) feed.poll();
+  assert.equal(reads, 1);
+  stamp = "owner/2"; // Another dynamic field changed but the journal did not.
+  feed.poll(); feed.poll();
+  assert.equal(reads, 2);
+  assert.equal(packets.length, 1);
+  stamp = "owner/3"; stage = 10; failSend = true;
+  feed.poll(); failSend = false; feed.poll(); feed.poll();
+  assert.equal(reads, 4);
+  assert.deepEqual(packets.map(p => p.sequence), [1, 2]);
+  unavailable = true; feed.poll(); feed.poll(); unavailable = false; feed.poll();
+  assert.deepEqual(packets.map(p => p.ok), [true, true, false, true]);
+  assert.equal(reads, 5);
+  feed.subscribe(5, { action: "subscribe", subscriptionId: "b" });
+  assert.equal(reads, 6);
+  assert.equal(packets.at(-1).sequence, 1);
+});

@@ -887,6 +887,17 @@ nlohmann::json QuestJournal::Snapshot(MpActor& actor)
   return result;
 }
 
+std::string QuestJournal::SnapshotStamp(MpActor& actor)
+{
+  auto& owner = Owner(actor);
+  if (transaction)
+    throw std::runtime_error("Cannot poll a journal during a quest transaction");
+  return Json::array({ actor.GetFormId(), owner.GetFormId(),
+                       actor.GetWorldInstance(), actor.GetWorldInstanceEpoch(),
+                       owner.GetWorldInstanceEpoch(),
+                       owner.GetDynamicFields().GetGeneration() }).dump();
+}
+
 nlohmann::json QuestJournal::Get(MpActor& actor, uint32_t questId)
 {
   auto& owner = Owner(actor);

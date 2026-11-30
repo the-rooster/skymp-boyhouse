@@ -62,6 +62,7 @@ public:
   static nlohmann::json Story(MpActor& owner);
   static void StageStory(MpActor& owner, const nlohmann::json& story);
   static nlohmann::json Snapshot(MpActor& actor);
+  static std::string SnapshotStamp(MpActor& actor);
   static nlohmann::json Get(MpActor& actor, uint32_t questId);
   static void RequireAdapter(MpActor& actor, uint32_t questId);
   static bool Apply(MpActor& actor, const nlohmann::json& command);

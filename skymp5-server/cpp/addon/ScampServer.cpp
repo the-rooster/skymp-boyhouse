@@ -11,6 +11,7 @@
 #include "NetworkingCombined.h"
 #include "PacketHistoryWrapper.h"
 #include "PapyrusUtils.h"
+#include "QuestJournal.h"
 #include "QuestScriptRuntime.h"
 #include "ScampServerListener.h"
 #include "condition_functions/ConditionFunctionFactory.h"
@@ -116,6 +117,7 @@ Napi::Object ScampServer::Init(Napi::Env env, Napi::Object exports)
       InstanceMethod("on", &ScampServer::On),
       InstanceMethod("createActor", &ScampServer::CreateActor),
       InstanceMethod("setUserActor", &ScampServer::SetUserActor),
+      InstanceMethod("getQuestJournalStamp", &ScampServer::GetQuestJournalStamp),
       InstanceMethod("getUserActor", &ScampServer::GetUserActor),
       InstanceMethod("getUserGuid", &ScampServer::GetUserGuid),
       InstanceMethod("isConnected", &ScampServer::IsConnected),
@@ -644,6 +646,17 @@ Napi::Value ScampServer::SetUserActor(const Napi::CallbackInfo& info)
     throw Napi::Error::New(info.Env(), (std::string)e.what());
   }
   return info.Env().Undefined();
+}
+
+Napi::Value ScampServer::GetQuestJournalStamp(const Napi::CallbackInfo& info)
+{
+  const auto id = info[0].As<Napi::Number>().Uint32Value();
+  try {
+    auto& actor = partOne->worldState.GetFormAt<MpActor>(id);
+    return Napi::String::New(info.Env(), QuestJournal::SnapshotStamp(actor));
+  } catch (const std::exception& e) {
+    throw Napi::Error::New(info.Env(), e.what());
+  }
 }
 
 Napi::Value ScampServer::GetUserActor(const Napi::CallbackInfo& info)

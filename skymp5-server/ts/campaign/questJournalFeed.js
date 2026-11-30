@@ -31,28 +31,37 @@ class QuestJournalFeed {
     const subscription = this.subscriptions.get(user);
     if (!subscription) return;
     if (!this.api.connected(user)) return this.disconnect(user);
-    let body;
+    let body, stamp, serialized;
     try {
       const actor = this.api.actor(user);
       if (!actor) body = { ok: false, error: "Character is not ready" };
       else {
+        stamp = this.api.stamp?.(actor);
+        if (typeof stamp === "string" && subscription.stamp === stamp) return;
         const journal = this.api.read(actor);
         body = { ok: true, journal };
         // Full snapshots are diagnostic for now. Fail explicitly rather than
         // truncate a large journal and accidentally erase client progress.
-        if (Buffer.byteLength(JSON.stringify(body), "utf8") > 1024 * 1024)
+        serialized = JSON.stringify(body);
+        if (Buffer.byteLength(serialized, "utf8") > 1024 * 1024)
           throw new Error("Journal exceeds diagnostic transport limit");
       }
     } catch {
+      stamp = undefined;
+      serialized = undefined;
       body = { ok: false, error: "Campaign journal is unavailable" };
     }
-    const serialized = JSON.stringify(body);
-    if (serialized === subscription.last) return;
+    serialized ??= JSON.stringify(body);
+    if (serialized === subscription.last) {
+      subscription.stamp = stamp;
+      return;
+    }
     const packet = { customPacketType: "boyhouse.questJournal", subscriptionId: subscription.id,
       sequence: subscription.sequence + 1, ...body };
     this.api.send(user, packet);
     subscription.sequence = packet.sequence;
     subscription.last = serialized;
+    subscription.stamp = stamp;
   }
 }
 
