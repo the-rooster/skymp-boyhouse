@@ -6,6 +6,9 @@ const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "../..");
 const projection = process.argv.includes("--projection");
 const community = process.argv.includes("--community");
+const newGame = process.argv.includes("--new-game");
+if (newGame && (!community || !projection || process.argv.includes("--dialogue")))
+  throw Error("--new-game requires community projection login");
 const storyPhases = process.argv.includes("--story-phases");
 const phases = storyPhases || process.argv.includes("--scene-phases");
 const dialogue = phases || process.argv.includes("--dialogue");
@@ -37,11 +40,12 @@ fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify({
   loadOrder: ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"].map(name => `/game-data/${name}`),
   ...(community || dialogue ? { archives: ["/game-data/Skyrim - Misc.bsa"] } : {}),
   startPoints: [{ pos: start, worldOrCell: "0x" + cell.toString(16), angleZ: 72 }],
-  boyhouseInstances: { experimental: true, projection, dialogueTimingFile: timingFile, areas: [{ id: "fixture", worldOrCell: cell, center: start, radius: phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }] }
+  boyhouseInstances: { experimental: true, projection, ...(newGame ? {newGameQuests:"all-supported"} : {}), dialogueTimingFile: timingFile, areas: [{ id: "fixture", worldOrCell: cell, center: start, radius: phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }] }
 }));
 const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
   cwd: state, stdio: "inherit", timeout: timingFile || group ? 120000 : community ? 90000 : 25000,
   env: { ...process.env, BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
+    BOYHOUSE_COMMUNITY_NEW_GAME: newGame ? "1" : "0",
     BOYHOUSE_STORY_PHASES: storyPhases ? "1" : "0",
     BOYHOUSE_STORY_PARTIES: storyParties ? "1" : "0",
     BOYHOUSE_PROTOCOL_SCENE_PHASES: phases ? "1" : "0", BOYHOUSE_CONCURRENT_PARTIES: concurrentParties ? "1" : "0",
