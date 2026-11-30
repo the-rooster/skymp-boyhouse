@@ -227,7 +227,11 @@ async function run(mode, dir, index) {
     await delay(25);
   }
 }
-module.exports = { routes };
+const sharedRoute = {
+  key: 'd7939:Skyrim.esm', quest: 0xd7939, speaker: 0x3a19f, cell: 0x13a73,
+  pos: [1588, 132, 240], infos: [0x10f592], topic: 0xd7931, provider: 0x730f4,
+};
+module.exports = { routes, sharedRoute };
 if (require.main === module && process.argv[2]) {
   run(process.argv[2], process.argv[3], Number(process.argv[4])).then(
     () => process.exit(0),

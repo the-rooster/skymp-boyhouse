@@ -153,6 +153,12 @@ export class CampaignProjectionService extends ClientListener {
         if (typeof speaker !== 'number' || !Number.isSafeInteger(speaker)) return;
         const form = (n: unknown): n is number =>
             typeof n === 'number' && Number.isInteger(n) && n > 0 && n < 0xff000000;
+        const shared = content.responseInfo === undefined && content.responseCount === undefined ? {} :
+            form(content.responseInfo) && content.responseInfo !== content.info &&
+            typeof content.responseCount === 'number' && Number.isInteger(content.responseCount) &&
+            content.responseCount >= 1 && content.responseCount <= 64 ?
+                { responseInfo: content.responseInfo, responseCount: content.responseCount } : undefined;
+        if (!shared) return;
         try {
             if (typeof content.conversation !== 'string' || !/^[a-f0-9]{32}$/.test(content.conversation))
                 return;
@@ -175,7 +181,7 @@ export class CampaignProjectionService extends ClientListener {
                 const text = engine.playerDialogueText(
                     speaker,
                     epoch,
-                    { topic: content.topic, info: content.info },
+                    { topic: content.topic, info: content.info, ...shared },
                     true
                 );
                 if (text) {
@@ -264,7 +270,7 @@ export class CampaignProjectionService extends ClientListener {
                 const text = engine.playerDialogueText(
                     speaker,
                     epoch,
-                    { topic: content.topic, info: content.info },
+                    { topic: content.topic, info: content.info, ...shared },
                     true
                 );
                 if (!text || !text.lines.length) throw Error('Original dialogue reply unavailable');

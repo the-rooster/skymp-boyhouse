@@ -104,7 +104,7 @@ public:
     MpActor& actor, MpActor& speaker, const std::vector<uint32_t>& completed);
   struct DialogueTurn
   {
-    uint32_t topic;
+    uint32_t topic, responseInfo, responseCount;
     std::function<std::shared_ptr<const SaveReceipt>()> finish;
   };
   static DialogueTurn CapturePlayerDialogue(MpActor& actor, MpActor& speaker,

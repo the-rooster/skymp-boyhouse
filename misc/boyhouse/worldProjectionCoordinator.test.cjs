@@ -801,11 +801,15 @@ test('private dialogue choices present original response text and never activate
   };
   f.engine.playerDialogueCopy = (id, h, e) =>
     id === local && h === handle && e === epoch ? speaker : undefined;
-  f.engine.playerDialogueText = (_s, _e, x, read) => ({
+  const nativeQueries = [];
+  f.engine.playerDialogueText = (_s, _e, x, read) => {
+    nativeQueries.push(x);
+    return {
     name: 'Speaker',
     prompt: 'Ask ' + x.topic,
     lines: read ? ['First original line', 'Second original line'] : [],
-  });
+    };
+  };
   const conversation = 'a'.repeat(32),
     base = { customPacketType: 'boyhouse.playerDialogue', speaker, packetEpoch: epoch, conversation };
   const offer = { ...base, action: 'open', index: 1, choices: [{ info: 11, topic: 91 }] };
@@ -838,7 +842,16 @@ test('private dialogue choices present original response text and never activate
   click('choose', 11);
   click('choose', 11);
   assert.deepEqual(reports(), [['begin', 11, 1]]);
-  emit({ ...base, action: 'read', index: 1, info: 11, topic: 91 });
+  const shared = { responseInfo: 21, responseCount: 2 };
+  const reply = { ...base, action: 'read', index: 1, info: 11, topic: 91 };
+  const queryCount = nativeQueries.length;
+  for (const bad of [{ responseInfo: 21 }, { ...shared, responseInfo: 11 },
+                     { ...shared, responseCount: 0 }, { ...shared, responseCount: 65 }]) {
+    emit({ ...reply, ...bad });
+  }
+  assert.equal(nativeQueries.length, queryCount);
+  emit({ ...reply, ...shared });
+  assert.deepEqual({ ...nativeQueries.at(-1) }, { topic: 91, info: 11, ...shared });
   assert.match(scripts.at(-1), /First original line/);
   assert.match(scripts.at(-1), /Second original line/);
   click('finish', 11);
@@ -864,8 +877,9 @@ test('private dialogue choices present original response text and never activate
 
   let observerInCell = true;
   f.engine.observesPlayerDialogue = () => observerInCell;
-  const observed = { ...base, action:'observe', index:2, topic:91, info:11 };
+  const observed = { ...base, action:'observe', index:2, topic:91, info:11, ...shared };
   emit(observed);
+  assert.deepEqual({ ...nativeQueries.at(-1) }, { topic: 91, info: 11, ...shared });
   assert.match(scripts.at(-1), /Second original line/);
   assert.equal(focused, false);
   const displayed = scripts.length;
@@ -912,6 +926,15 @@ test('original player dialogue reads only the released blocked actor and revalid
   assert.equal(f.engine.playerDialogueText(copy, epoch, choice, false).prompt, 'Original choice');
   assert.equal(calls, 0);
   assert.deepEqual(Array.from(read().lines), ['Original line']);
+  assert.equal(f.engine.supportsSharedDialogue, false);
+  f.sp.getSharedPlayerDialogueResponse = (...args) => {
+    assert.deepEqual(args, [local, 31, choice.topic, choice.info, 0x3c4d0, 2]);
+    return ['Borrowed first line', 'Borrowed second line'];
+  };
+  assert.equal(f.engine.supportsSharedDialogue, true);
+  const borrowed = { ...choice, responseInfo: 0x3c4d0, responseCount: 2 };
+  assert.deepEqual(Array.from(f.engine.playerDialogueText(copy, epoch, borrowed, true).lines),
+    ['Borrowed first line', 'Borrowed second line']);
   speaker.x = 257;
   assert.equal(reachable(), undefined);
   assert.equal(read().name, 'Speaker', 'Same-cell observer can read from outside interaction range');

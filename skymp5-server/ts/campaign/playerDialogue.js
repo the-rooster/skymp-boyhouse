@@ -85,6 +85,12 @@ class PlayerDialogue {
     return view;
   }
 
+  choices(actor, speaker, path, release) {
+    return this.adapter.choices(actor, speaker, path).filter(
+      choice => !choice.sharedResponse || release.sharedDialogueVersion === 1,
+    );
+  }
+
   activate(user, actor, speaker) {
     const now = this.now();
     if ((this.cooldowns.get(user) ?? 0) > now) return;
@@ -102,7 +108,7 @@ class PlayerDialogue {
     if (!view) return;
     const owner = view.manifest.campaignOwner;
     const host = this.view(this.adapter.user(owner), owner, speaker, owner);
-    const choices = host && this.adapter.choices(actor, speaker, []);
+    const choices = host && this.choices(actor, speaker, [], view.release);
     if (!choices?.length) return;
     const conversation = {
       actor,
@@ -165,7 +171,9 @@ class PlayerDialogue {
           throw Error('Unissued dialogue choice');
         const path = [...c.path, packet.info];
         const turn = this.adapter.capture(c.actor, c.speaker, path);
-        c.turn = { info: packet.info, finish: turn.finish };
+        const shared = turn.responseInfo === undefined ? {} :
+          { responseInfo: turn.responseInfo, responseCount: turn.responseCount };
+        c.turn = { info: packet.info, finish: turn.finish, shared };
         c.expires = this.now() + 120000;
         this.adapter.send(user, {
           customPacketType: TYPE,
@@ -176,6 +184,7 @@ class PlayerDialogue {
           speaker: c.speaker,
           topic: turn.topic,
           info: packet.info,
+          ...shared,
         });
         try {
           this.observe(c, turn.topic);
@@ -195,7 +204,7 @@ class PlayerDialogue {
           c.turn = null;
           ++c.index;
           c.expires = this.now() + 120000;
-          c.choices = c.index <= 12 ? this.adapter.choices(c.actor, c.speaker, c.path) : [];
+          c.choices = c.index <= 12 ? this.choices(c.actor, c.speaker, c.path, c.release) : [];
           if (c.choices.length) {
             this.conversations.set(user, c);
             this.adapter.send(user, {
@@ -223,7 +232,8 @@ class PlayerDialogue {
       if (actor === c.actor) continue;
       const user = this.adapter.user(actor);
       const view = this.view(user, actor, c.speaker, c.owner);
-      if (!view || view.manifest.identity !== c.identity) continue;
+      if (!view || view.manifest.identity !== c.identity ||
+          (c.turn.shared.responseInfo && view.release.sharedDialogueVersion !== 1)) continue;
       c.observers.set(user, view.release);
       this.adapter.send(user, {
         customPacketType: TYPE,
@@ -232,6 +242,7 @@ class PlayerDialogue {
         speaker: c.speaker,
         topic,
         info: c.turn.info,
+        ...c.turn.shared,
         conversation: c.id,
         index: c.index,
       });

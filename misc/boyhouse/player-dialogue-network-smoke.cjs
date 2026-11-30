@@ -1,9 +1,10 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { routes } = require('./player-dialogue-smoke.cjs');
+const { routes, sharedRoute } = require('./player-dialogue-smoke.cjs');
 
 module.exports = async ({ server, sleep, login, acknowledge, command, finishCreation }) => {
-  const route = routes.find((r) => r.key === process.env.BOYHOUSE_PLAYER_DIALOGUE);
+  const sharedLod = process.env.BOYHOUSE_SHARED_LOD === '1';
+  const route = sharedLod ? sharedRoute : routes.find((r) => r.key === process.env.BOYHOUSE_PLAYER_DIALOGUE);
   const type = 'boyhouse.playerDialogue',
     journal = 'private.boyhouse.questJournal';
   const players = [];
@@ -79,6 +80,40 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
       await sleep(25);
     }
     assert.fail('Missing ' + action + ' for turn ' + index + '; received ' + JSON.stringify(queued));
+  }
+  if (sharedLod) {
+    // The route is gated on DA03Start stage 15. Run the original stage
+    // fragment as a fixture precondition, then exercise the real socket path.
+    const before = p => server.get(p.actor, journal).quests[route.key];
+    const others = [before(guest), before(other)];
+    if (!before(host)?.running) {
+      server.set(host.actor, 'private.boyhouse.questAdapters', [route.key]);
+      server.set(host.actor, 'questCommand', { quest: route.quest, op: 'start' });
+    }
+    server.set(host.actor, 'questExecuteStage', { quest: route.quest, stage: 15 });
+    assert.equal(before(host).stage, 15);
+    activate(guest);
+    const open = await expectPacket(guest, 'open', 1);
+    const info = route.infos[0];
+    assert.ok(open.choices.some(c => c.topic === route.topic && c.info === info));
+    const turn = {conversation: open.conversation, index: 1, info};
+    send(guest, { action: 'begin', ...turn });
+    const deliveries = [await expectPacket(guest, 'read', 1), await expectPacket(host, 'observe', 1)];
+    for (const packet of deliveries) {
+      assert.equal(packet.info, info);
+      assert.equal(packet.topic, route.topic);
+      assert.equal(packet.responseInfo, route.provider);
+      assert.ok(packet.responseCount >= 1);
+    }
+    assert.equal(deliveries[0].responseCount, deliveries[1].responseCount);
+    send(guest, {action: 'end', ...turn});
+    await expectPacket(host, 'observeEnd', 1);
+    assert.deepEqual(drain(other), []);
+    assert.deepEqual([before(guest), before(other)], others);
+    require('node:fs').writeSync(1, JSON.stringify({ speaker: route.speaker, fixtureStage: 15,
+      owningInfo: info, provider: route.provider, lines: deliveries[0].responseCount,
+      visitorSelected: true, ownerObserved: true, outsiderPackets: 0 }) + '\n');
+    return;
   }
   activate(guest);
   let offer = await expectPacket(guest, 'open', 1);

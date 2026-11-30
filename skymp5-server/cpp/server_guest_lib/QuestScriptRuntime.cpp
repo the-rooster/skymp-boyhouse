@@ -24,9 +24,10 @@
 #include "libespm/QuestAliasData.h"
 #include "libespm/QuestLifecycleData.h"
 #include "libespm/QuestStartSceneIndex.h"
+#include "libespm/RecordFlags.h"
 #include "libespm/RecordHeaderAccess.h"
 #include "libespm/SceneActionData.h"
-#include "libespm/RecordFlags.h"
+#include "libespm/SharedDialogueResponse.h"
 #include "libespm/StoryEventRouteIndex.h"
 #include "libespm/Utils.h"
 #include "papyrus-vm/Reader.h"
@@ -2321,6 +2322,7 @@ namespace {
 struct PlayerDialogueRecord
 {
   uint32_t topic = 0, quest = 0, branch = 0, rootTopic = 0;
+  espm::SharedDialogueResponse shared;
   std::vector<uint32_t> links;
   std::optional<espm::DialogueEndFragment> end;
 };
@@ -2557,6 +2559,9 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
     } else if (tag == "CNAM") {
       if (size != 1 || *data)
         throw std::runtime_error("Unsupported INFO favor level");
+    } else if (tag == "DNAM") {
+      result.shared = espm::SharedDialogueResponse::Read(browser, info,
+                                                         world.GetEspmCache());
     } else if (tag == "TRDT") {
       if (size != 24 || responses != texts || ++responses > 64)
         throw std::runtime_error("Malformed player response list");
@@ -2566,8 +2571,8 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
     } else if (tag != "NAM2" && tag != "NAM3")
       throw std::runtime_error("Unsupported player INFO field");
   });
-  if (!responses || texts != responses || !flags || !matchedSpeaker ||
-      !matchedStage ||
+  if ((!responses && !result.shared.info) || texts != responses || !flags ||
+      !matchedSpeaker || !matchedStage ||
       !CampaignCondition::Evaluate(
         predicates,
         { actor,
@@ -2702,7 +2707,10 @@ Json QuestScriptRuntime::PlayerDialogueChoices(
         continue;
       if (choices.size() >= 64)
         throw std::runtime_error("Too many player dialogue choices");
-      choices.push_back({ { "info", id }, { "topic", item->topic } });
+      Json choice = { { "info", id }, { "topic", item->topic } };
+      if (item->shared.info)
+        choice["sharedResponse"] = true;
+      choices.push_back(std::move(choice));
     }
   });
   return choices;
@@ -2733,7 +2741,7 @@ QuestScriptRuntime::DialogueTurn QuestScriptRuntime::CapturePlayerDialogue(
   const bool scripted = turn.end.has_value();
   snapshot.Validate(actor);
   return {
-    turn.topic,
+    turn.topic, turn.shared.info, turn.shared.lines,
     [snapshot, who, validate, scripted, original, id = history.back(),
      used = false]() mutable -> std::shared_ptr<const SaveReceipt> {
       if (used)

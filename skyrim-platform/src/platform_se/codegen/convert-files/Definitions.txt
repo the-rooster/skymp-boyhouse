@@ -1622,4 +1622,5 @@ export declare function getAnimationVariablesFromActor(actorFormId: number): Act
 export declare function applyAnimationVariablesToActor(actorFormId: number, animationVariables: ActorAnimationVariables): boolean;
 
 export declare function getPlayerDialogueResponse(speaker: number, speakerHandle: number, topic: number, info: number): string[];
+export declare function getSharedPlayerDialogueResponse(speaker: number, speakerHandle: number, topic: number, info: number, responseInfo: number, responseCount: number): string[];
 export declare function setCollision(refrFormId: number, collision: boolean): void;
