@@ -2340,20 +2340,29 @@ void QuestJournal::SetReferenceDisabled(MpActor& actor,
   RequireGameplayWrites();
   if (&target == &Owner(actor))
     throw std::runtime_error("Campaign visibility cannot disable a player");
-  auto& staged = ReferenceTarget(actor, target);
-  if (!disabled && staged.current.isHarvested) {
-    const auto base =
-      actor.GetParent()->GetEspm().GetBrowser().LookupById(target.GetBaseId());
-    if (base.rec && base.rec->GetType() == "MISC")
-      throw std::runtime_error(
-        "Consumed miscellaneous item cannot be enabled");
-  }
   const auto original = CampaignReferenceBinding::Context(target).second;
-  if (actor.GetParent()->HasCampaignEnableLinks(original))
-    throw std::runtime_error(
-      "Campaign visibility requires enable-parent propagation");
-  target.ValidateCampaignVisibilityChange();
-  staged.current.isDisabled = disabled;
+  auto& world = *actor.GetParent();
+  const auto group = world.GetCampaignVisibilityGroup(original, disabled);
+  std::vector<std::pair<MpChangeForm*, bool>> edits;
+  edits.reserve(group.size());
+  for (const auto& [id, next] : group) {
+    auto& copy =
+      id == original ? target : CampaignReferenceBinding::Resolve(actor, id);
+    if (&copy == &Owner(actor))
+      throw std::runtime_error("Campaign visibility cannot change a player");
+    auto& current = ReferenceTarget(actor, copy).current;
+    if (!next && current.isHarvested) {
+      const auto base = world.GetEspm().GetBrowser().LookupById(copy.GetBaseId());
+      if (base.rec && base.rec->GetType() == "MISC")
+        throw std::runtime_error("Consumed miscellaneous item cannot be enabled");
+    }
+    copy.ValidateCampaignVisibilityChange();
+    edits.emplace_back(&current, next);
+  }
+  // A missing private binding, occupied actor or unsupported dependent must
+  // leave even the in-flight transaction unchanged.
+  for (auto [current, next] : edits)
+    current->isDisabled = next;
 }
 
 nlohmann::json QuestJournal::ScriptState(MpActor& actor)

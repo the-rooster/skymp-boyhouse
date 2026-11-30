@@ -695,3 +695,85 @@ TEST_CASE("Projection reads neither create identities nor silently repair "
   REQUIRE_THROWS(CampaignReferenceFactory::Snapshot(*f.owner));
   REQUIRE(MpChangeForm::ToJson(f.owner->GetChangeForm()) == corrupt);
 }
+
+TEST_CASE("Helgen horse visibility propagates to the five private wagon group dependents",
+          "[Quest][CampaignVisibility][HelgenVisibility]")
+{
+  AllocationWorld f;
+  const std::vector<uint32_t> group{ 0xb9df2, 0x654e1, 0xa9de7, 0xb9df3, 0xbb970, 0xbb971 };
+  auto& world = f.server.worldState;
+  const auto root = CampaignReferenceFactory::Ensure(*f.owner, { group.front() }, 5).at(0);
+  auto& horse = world.GetFormAt<MpActor>(root);
+  REQUIRE(horse.IsDisabled());
+  // Catch inside the transaction to prove no partial root change was staged.
+  QuestJournal::Atomic(*f.owner, [&] {
+    REQUIRE_THROWS(QuestJournal::SetReferenceDisabled(*f.owner, horse, false));
+    REQUIRE(QuestJournal::ReadReference(*f.owner, horse).isDisabled);
+  });
+  CampaignReferenceFactory::Ensure(*f.owner, group, 5);
+  CampaignReferenceFactory::Ensure(*f.other, group, 5);
+  bool published = false;
+  world.SetCampaignVisibilityCallbacks([](MpActor&) {},
+    [&](MpActor& actor, bool ok) {
+      REQUIRE(&actor == f.owner);
+      published = ok;
+    });
+  auto checkGroup = [&](bool disabled) {
+    for (auto id : group) {
+      auto& ours = CampaignReferenceBinding::Resolve(*f.owner, id);
+      auto& theirs = CampaignReferenceBinding::Resolve(*f.other, id);
+      REQUIRE(ours.GetFormId() != theirs.GetFormId());
+      REQUIRE(ours.IsDisabled() == disabled);
+      REQUIRE(theirs.IsDisabled());
+    }
+  };
+  checkGroup(true);
+  REQUIRE_THROWS(QuestJournal::Atomic(*f.owner, [&] {
+    QuestJournal::SetReferenceDisabled(*f.owner, horse, false);
+    throw std::runtime_error("abort after staging every wagon copy");
+  }));
+  checkGroup(true);
+  QuestJournal::Atomic(*f.owner, [&] {
+    QuestJournal::SetReferenceDisabled(*f.owner, horse, false);
+    for (auto id : group) {
+      auto& child = CampaignReferenceBinding::Resolve(*f.owner, id);
+      REQUIRE_FALSE(QuestJournal::ReadReference(*f.owner, child).isDisabled);
+      REQUIRE(child.IsDisabled());
+    }
+  });
+  REQUIRE(published);
+  checkGroup(false);
+  auto& cart = CampaignReferenceBinding::Resolve(*f.owner, 0xb9df3);
+  REQUIRE_THROWS(QuestJournal::Atomic(*f.owner, [&] {
+    QuestJournal::SetReferenceDisabled(*f.owner, cart, true);
+  }));
+  checkGroup(false);
+  QuestJournal::Atomic(*f.owner, [&] {
+    QuestJournal::SetReferenceDisabled(*f.owner, horse, true);
+  });
+  checkGroup(true);
+}
+
+TEST_CASE("Private enable-parent groups preserve opposite state across nested links",
+          "[Quest][CampaignVisibility][HelgenVisibility]")
+{
+  AllocationWorld f;
+  auto& world = f.server.worldState;
+  for (bool disabled : { true, false }) {
+    const auto group = world.GetCampaignVisibilityGroup(0xfdb3a, disabled);
+    const std::map<uint32_t, bool> byId(group.begin(), group.end());
+    REQUIRE(byId.at(0xfdb3a) == disabled);
+    REQUIRE(byId.at(0xfdb3c) == !disabled);
+    REQUIRE(byId.at(0x9d77c) == !disabled);
+    REQUIRE(byId.at(0xa7135) == !disabled);
+  }
+}
+
+TEST_CASE("Private enable-parent roots with an unrepresentable hazard refuse the group",
+          "[Quest][CampaignVisibility][HelgenVisibility]")
+{
+  AllocationWorld f;
+  // The winning root controls four ordinary references and a PHZD (0xf49ae).
+  REQUIRE(f.server.worldState.HasCampaignEnableLinks(0xf49ae));
+  REQUIRE_THROWS(f.server.worldState.GetCampaignVisibilityGroup(0xf4985, false));
+}

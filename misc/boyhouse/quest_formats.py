@@ -196,7 +196,7 @@ ARITY = (0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 3, 3, 3,
          3, 3, 1, 2, 2, -4, -3, -4, 1, 3, 3, 3, 2, 2, 3, 3, 4, 4)
 
 
-def pex(data, *, stage_sources=False):
+def pex(data, *, stage_sources=False, instruction_functions=()):
     """Decode declarations and call sites. Literal strings/debug text stay private."""
     c = Cursor(data, ">")
     signature, major, minor, game = (c.number("I"), c.number("B"),
@@ -257,6 +257,9 @@ def pex(data, *, stage_sources=False):
         direct_topic = parent == "topicinfo" and not state and not result["flags"]
         quest_register = None
         owner_stages = []
+        capture = fname in instruction_functions
+        if capture:
+            result["instructions"] = []
         for index in range(c.number("H")):
             op = c.number("B")
             if op >= len(ARITY):
@@ -265,6 +268,8 @@ def pex(data, *, stage_sources=False):
             if op in (20, 21, 22):  # Branch targets require control-flow analysis.
                 direct_topic = False
                 owner_stages.clear()
+            if capture:
+                parameters = []
             if ARITY[op] < 0:
                 kind, count = args[-1]
                 if kind != 3 or count < 0 or count > 128:
@@ -273,9 +278,15 @@ def pex(data, *, stage_sources=False):
                 if ((stage_sources or direct_topic) and op == 23 and args[0][0] == 1 and
                         args[0][1] in ("setstage", "setcurrentstageid") and count == 1):
                     stage_arg = value()
+                    if capture:
+                        parameters.append(stage_arg)
+                elif capture:
+                    parameters = [value() for _ in range(count)]
                 else:
                     for _ in range(count):
                         value()
+            if capture:
+                result["instructions"].append((op, args, parameters))
             if direct_topic:
                 if (op == 23 and args[0] in ((1, "setstage"), (1, "setcurrentstageid"))
                         and quest_register is not None and args[1] == quest_register

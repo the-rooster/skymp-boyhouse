@@ -47,6 +47,7 @@ export interface OwnedReference {
     readonly generation: number;
     retired: boolean;
     sceneLook?: boolean;
+    cartMotion?: boolean;
     sceneFacing?: SceneFacing;
     // Most recent ordinary movement intent for this specific native lifetime.
     movementLook?: { id: number; handle: number } | null;

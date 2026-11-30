@@ -6,12 +6,14 @@ import { loadSceneTimingIndex } from "../campaign/sceneTimingIndex";
 import { playTimedScene } from "../campaign/sceneDialogueClock";
 import { CampaignSceneDialogue } from "../campaign/sceneDialogue";
 import { PlayerDialogue } from "../campaign/playerDialogue";
+import { HelgenCartMotion, helgenCartOriginals } from "../campaign/helgenCartMotion";
 import { ProjectionFeed } from "../campaign/projectionFeed";
 
 export class CampaignInstances implements System {
   systemName = "CampaignInstances";
   private authority: PartyInstances | undefined;
   private lobby?: CampaignLobby;
+  private helgenCart?: InstanceType<typeof HelgenCartMotion>;
   private projection: ProjectionFeed | undefined;
   private playerDialogue?: PlayerDialogue;
   private actionBudget = new Map<number, { next: number; notifyAfter: number }>();
@@ -19,7 +21,7 @@ export class CampaignInstances implements System {
   async initAsync(ctx: SystemContext): Promise<void> {
     const settings = await Settings.get();
     const config = settings.allSettings?.boyhouseInstances as
-      { experimental?: boolean; projection?: boolean; campaignLobby?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: unknown[] } | undefined;
+      { experimental?: boolean; projection?: boolean; campaignLobby?: boolean; helgenCartMotionTest?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: unknown[] } | undefined;
     if (config?.campaignLobby === true && (config.experimental !== true || config.projection !== true))
       throw Error("The pre-campaign lobby requires experimental instances and projection.");
     if (config?.experimental !== true) return;
@@ -32,6 +34,12 @@ export class CampaignInstances implements System {
       },
       getInstance: (id: number) => api.get(id, "worldInstance"),
       prepareInstance: (id: number, area: { id: string; worldOrCell: number; center: number[]; radius: number; encounterLevel: number; changedInterior?: boolean }) => {
+        // This disposable exterior spans moving carriages. Allocate only the
+        // known vehicles instead of importing the entire surrounding landscape.
+        if (config.helgenCartMotionTest === true && area.id === "helgen_cart_test") {
+          api.set(id, "campaignReferences", {instanceArea:area.id, references:helgenCartOriginals, encounterLevel:1});
+          return;
+        }
         // A discovered area already owns its persisted copies. Only an
         // authenticated crossing may add the original reciprocal door.
         if (!area.changedInterior) api.set(id, "campaignReferences", {
@@ -131,6 +139,21 @@ export class CampaignInstances implements System {
     });
     if (this.projection) {
       const projection = this.projection;
+      if (config.helgenCartMotionTest === true) {
+        const carts = this.helgenCart = new HelgenCartMotion(projection, this.authority, {
+          user: (actor: number) => ctx.svr.getUserByActor(actor),
+          position: (copy: number) => api.get(copy, "pos"),
+          enabledPrivateCart: (copy: number, owner: number, identity: string, original: number) => {
+            const binding = api.get(copy, "private.indexed.boyhouse.campaignReference");
+            return binding?.identity === identity && binding.owner === api.getDescFromId(owner) &&
+              binding.original === api.getDescFromId(original) && !api.get(copy, "isDisabled") &&
+              api.get(copy, "worldInstance") === `campaign:${owner}:helgen_cart_test` &&
+              api.get(copy, "baseDesc") === "75c16:Skyrim.esm" && api.get(copy, "worldOrCellDesc") === "3c:Skyrim.esm";
+          },
+          send: (user: number, packet: unknown) => ctx.svr.sendCustomPacket(user, JSON.stringify(packet)),
+        });
+        api.beginHelgenCartMotion = (owner: number) => carts.begin(owner);
+      }
       if (config.campaignLobby === true) {
         const authority = this.authority;
         ctx.campaignLobby = this.lobby = new CampaignLobby({
@@ -258,6 +281,7 @@ export class CampaignInstances implements System {
     for (const actor of this.authority?.reconcile() ?? []) this.sendState(actor, ctx);
     this.projection?.poll();
     this.lobby?.poll();
+    this.helgenCart?.poll();
     this.playerDialogue?.poll();
   }
 
@@ -269,6 +293,7 @@ export class CampaignInstances implements System {
   }
 
   customPacket(userId: number, type: string, content: Content, ctx: SystemContext): void {
+    if (type === "boyhouse.helgenCart") { this.helgenCart?.packet(userId, content); return; }
     if (type === "boyhouse.lobby") { this.lobby?.command(userId, content); return; }
     if (type === "boyhouse.playerDialogue") {
       try { this.playerDialogue?.packet(userId, content); }

@@ -166,6 +166,8 @@ public:
     GuestPickupCapture guestPickup = {});
   // Metadata-only index, cached for the attached immutable plugin set.
   bool HasCampaignEnableLinks(uint32_t original);
+  std::vector<std::pair<uint32_t, bool>> GetCampaignVisibilityGroup(
+    uint32_t root, bool disabled);
   bool HasCampaignActivationChildren(uint32_t original);
   // Validate complete faction snapshots against the immutable plugin set.
   void ValidateCampaignFactions(const std::vector<Faction>& factions);

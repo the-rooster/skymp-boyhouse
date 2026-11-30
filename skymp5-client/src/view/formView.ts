@@ -456,7 +456,7 @@ export class FormView {
       Actor.from(refr)?.clearKeepOffsetFromActor();
     }
 
-    if (model.movement) {
+    if (model.movement && !this.ownedReference?.cartMotion) {
       let ac = Actor.from(refr);
       if (
         this.movState.lastApply &&

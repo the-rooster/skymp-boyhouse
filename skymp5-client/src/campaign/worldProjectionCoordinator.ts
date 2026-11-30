@@ -4,6 +4,7 @@ export interface ProjectionProgress { ready: boolean; error?: string; }
 export interface ProjectionEngine {
     readonly supportsSceneFacing?: boolean;
     readonly supportsSharedDialogue?: boolean;
+    readonly supportsHelgenCart?: boolean;
     cancel(): void;
     drained(): ProjectionProgress;
     apply(projection: WorldProjection, baseline: WorldBaseline): void;
@@ -47,7 +48,7 @@ export class WorldProjectionCoordinator {
         try {
             this.transport.block(); this.engine.cancel();
             this.transport.send({ customPacketType: 'boyhouse.projection', protocolVersion: 2,
-                action: 'hello', scenePhaseVersion: 2, playerDialogueVersion: 2, linkedDialogueVersion: 1, ...(this.engine.supportsSharedDialogue ? {sharedDialogueVersion: 1} : {}), ...(this.engine.supportsSceneFacing ? {sceneFacingVersion: 1} : {}), sessionId: session });
+                action: 'hello', ...(this.engine.supportsHelgenCart ? {helgenCartVersion: 1} : {}), scenePhaseVersion: 2, playerDialogueVersion: 2, linkedDialogueVersion: 1, ...(this.engine.supportsSharedDialogue ? {sharedDialogueVersion: 1} : {}), ...(this.engine.supportsSceneFacing ? {sceneFacingVersion: 1} : {}), sessionId: session });
         } catch (error) { this.fail(error); }
     }
 

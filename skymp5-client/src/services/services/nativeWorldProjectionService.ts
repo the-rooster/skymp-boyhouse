@@ -1,7 +1,9 @@
 import { ProjectionEngine, ProjectionProgress } from '../../campaign/worldProjectionCoordinator';
 import { ProjectedReference, WorldBaseline, WorldProjection } from '../../campaign/worldProjection';
 import type { FormModel } from '../../view/model';
-import type { Actor } from 'skyrimPlatform';
+import { MotionType } from 'skyrimPlatform';
+import type { Actor, ObjectReference } from 'skyrimPlatform';
+import type { CartControl, CartPose } from '../../campaign/helgenCartRenderer';
 import { ordinarySceneYaw } from '../../campaign/ownedReferenceLifetime';
 import type { OwnedReference } from '../../campaign/ownedReferenceLifetime';
 import type { SceneDialogueCue, ScenePhaseCue } from './campaignProjectionService';
@@ -23,6 +25,10 @@ interface ControlLease { version: 1; enabled?: boolean[]; }
 // Engine adapter for experimental projection connections. Network callbacks
 // only retire/reset models or dispatch baselines; native work runs on update.
 export class NativeWorldProjectionService extends ClientListener implements ProjectionEngine {
+    get supportsHelgenCart(): boolean {
+        return this.sp.settings['skymp5-client']['campaign-helgen-cart-test'] === true;
+    }
+
     get supportsSharedDialogue(): boolean {
         return typeof this.sp.getSharedPlayerDialogueResponse === 'function';
     }
@@ -156,6 +162,102 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         if (!this.observe().ready) throw Error('Projection is no longer ready for gameplay');
         this.blocked = false;
         this.reconcileControls();
+    }
+
+    acquireHelgenCarts(owner: number, copies: number[], epoch: string): {host: boolean; controls: CartControl[]} | undefined {
+        const target = this.target;
+        if (!this.supportsHelgenCart || this.blocked || this.loading || !this.installed ||
+            !target?.identity || target.campaignOwner !== owner || target.instance !== 'campaign:'+owner+':helgen_cart_test' ||
+            epoch !== this.packetEpoch || copies.length !== 2) return;
+        const model = this.controller.lookupListener(RemoteServer).getWorldModel();
+        if (!this.view.getSpawnReadiness(model).ready) return;
+        const controls: CartControl[] = [];
+        const acquire: (() => void)[] = [];
+        const originals = [0xb9df3,0xbb970];
+        try {
+            for (let i = 0; i < originals.length; ++i) {
+                const original = originals[i], copy = copies[i], binding = this.copies.get(copy);
+                const local = this.view.getProjectedLocalRefrId(original);
+                const owned = local && this.owned.state.references.get(local);
+                if (binding?.original !== original || binding?.baseId !== 0x75c16 || binding.kind !== 'object' ||
+                    binding.disabled || binding.deleted || !local || !owned || owned.cartMotion ||
+                    !model.forms.some(form => form?.refrId === copy && form.movement?.worldOrCell === 0x3c))
+                    throw Error('Missing private carriage model');
+                const lifetime = this.owned;
+                const resolve = (): ObjectReference | undefined => {
+                    if (this.target !== target || this.blocked || this.loading || this.packetEpoch !== epoch ||
+                        !lifetime.isCurrent(owned) || this.sp.getReferenceHandle(local) !== owned.handle ||
+                        this.view.getProjectedLocalRefrId(original) !== local || this.view.getRemoteRefrId(local) !== copy)
+                        return;
+                    const ref = this.sp.ObjectReference.from(this.sp.Game.getFormEx(local));
+                    if (ref && ref.getBaseObject()?.getFormID() === 0x75c16 && !ref.isDisabled() && !ref.isDeleted() &&
+                        ref.is3DLoaded() && ref.getWorldSpace()?.getFormID() === 0x3c) return ref;
+                };
+                const sample = (): CartPose => {
+                    const ref = resolve();
+                    if (!ref) throw Error('Carriage handle changed');
+                    return [[ref.getPositionX(),ref.getPositionY(),ref.getPositionZ()],
+                        [ref.getAngleX(),ref.getAngleY(),ref.getAngleZ()]];
+                };
+                const initial = sample();
+                if (!initial.every(v => v.every(Number.isFinite))) throw Error('Invalid initial carriage pose');
+                let active = true, busy = false;
+                const job = (work: (ref: ObjectReference) => void | Promise<void>, done?: () => void) =>
+                    lifetime.enqueue(owned,() => {
+                        const ref = resolve();
+                        if (ref && active) return work(ref);
+                    },done);
+                controls.push({
+                    current: () => active && !!resolve(),
+                    ready: () => !busy,
+                    sample,
+                    enableHost: () => {
+                        busy = true;
+                        job(ref => { ref.stopTranslation(); return ref.setMotionType(MotionType.Dynamic,true); },
+                            () => { busy = false; });
+                    },
+                    apply: (pose: CartPose) => {
+                        busy = true;
+                        job(ref => { ref.stopTranslation(); return ref.setAngle(...pose[1]); });
+                        job(ref => ref.setPosition(...pose[0]),() => { busy = false; });
+                    },
+                    release: () => {
+                        if (!active) return;
+                        active = false;
+                        // Retired handles are already being disposed. Same-epoch stops
+                        // restore ordinary keyframed replication after in-flight native work.
+                        const deadline = Date.now()+6000;
+                        const restore = (step: number): void => {
+                            let applied = false;
+                            lifetime.enqueue(owned,() => {
+                                const ref = resolve();
+                                if (!ref) {
+                                    if (Date.now() >= deadline) throw Error('Unable to restore private carriage physics');
+                                    return;
+                                }
+                                applied = true;
+                                if (step === 1) return ref.setAngle(...initial[1]);
+                                if (step === 2) return ref.setPosition(...initial[0]);
+                                ref.stopTranslation();
+                                return ref.setMotionType(MotionType.Keyframed,true);
+                            },() => {
+                                if (applied && step === 2) delete owned.cartMotion;
+                                else restore(applied ? step+1 : step);
+                            });
+                        };
+                        restore(0);
+                    },
+                });
+                // Read and verify both mappings before touching either copy.
+                acquire.push(() => {
+                    owned.cartMotion = true;
+                    busy = true;
+                    job(ref => ref.stopTranslation(),() => { busy = false; });
+                });
+            }
+        } catch { return; }
+        for (const start of acquire) start();
+        return {host:target.actor === owner,controls};
     }
 
     private sceneActor(copy: number, epoch: string): Actor | 'missing' | 'unloaded' | 'ineligible' {

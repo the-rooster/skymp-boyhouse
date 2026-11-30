@@ -5,6 +5,12 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "../..");
 const projection = process.argv.includes("--projection");
+const cartMotion = process.argv.includes("--helgen-cart-motion");
+if (cartMotion && (!projection || process.argv.slice(2).some(arg => !["--projection","--helgen-cart-motion"].includes(arg))))
+  throw Error("--helgen-cart-motion requires a dedicated disposable projection server");
+const helgenWagon = process.argv.includes("--helgen-wagon");
+if (helgenWagon && (!projection || process.argv.slice(2).some(arg => !["--projection", "--helgen-wagon"].includes(arg))))
+  throw Error("--helgen-wagon requires a dedicated projection server");
 const campaignLobby = process.argv.includes("--campaign-lobby");
 if (campaignLobby && (!projection || process.argv.slice(2).some(arg => !["--projection", "--campaign-lobby"].includes(arg))))
   throw Error("--campaign-lobby requires a dedicated projection server");
@@ -86,6 +92,27 @@ const settings = {
   startPoints: [{ pos: start, worldOrCell: "0x" + cell.toString(16), angleZ: 72 }],
   boyhouseInstances: { experimental: true, projection, ...(campaignLobby ? {campaignLobby:true} : {}), ...((playerRoute || newGame || privateCombat) ? {newGameQuests: combatParties ? ["e49e7:Skyrim.esm","2e11b:Skyrim.esm"] : "all-supported"} : {}), dialogueTimingFile: timingFile, areas: inn ? [inn.area] : [{ id: "fixture", worldOrCell: cell, center: start, radius: widerJail ? 512 : (playerRoute || privateCombat) ? 16 : phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }, ...mineAreas] }
 };
+if (cartMotion) {
+  const position = [22400,-93900,13905];
+  settings.startPoints = [{pos:position,worldOrCell:"0x3c",angleZ:0}];
+  settings.boyhouseInstances.helgenCartMotionTest = true;
+  settings.boyhouseInstances.areas = [{id:"helgen_cart_test",worldOrCell:60,center:position,radius:24000,encounterLevel:1}];
+}
+const wagonFile = path.join(state, "helgen-wagon.json");
+if (helgenWagon) {
+  const generated = spawnSync("python3", [path.join(__dirname, "helgen_wagon.py"), "/game-data", "--output", wagonFile],
+    {stdio:"inherit", timeout:90000});
+  if (generated.error) throw generated.error;
+  if (generated.status !== 0) throw Error("Unable to verify the original Helgen wagon route");
+  const fixture = spawnSync("python3", [path.join(__dirname, "helgen_visibility_fixture.py"), path.join(state, "data")], {stdio:"inherit"});
+  if (fixture.error) throw fixture.error;
+  if (fixture.status !== 0) throw Error("Unable to generate the isolated wagon visibility probe");
+  settings.loadOrder.push("BoyhouseWagonVisibilityProbe.esp");
+  settings.archives = ["/game-data/Skyrim - Misc.bsa"];
+  const start = JSON.parse(fs.readFileSync(wagonFile, "utf8")).wagons[0].horse;
+  settings.startPoints = [{pos:start.position, worldOrCell:"0x" + start.world.toString(16), angleZ:0}];
+  settings.boyhouseInstances.areas = [{id:"fixture", worldOrCell:start.world, center:start.position, radius:1, encounterLevel:1}];
+}
 function run(mode) {
   if (changed) {
     settings.boyhouseInstances.areas = mode === "seed" ? rooms.map(room => ({
@@ -96,7 +123,7 @@ function run(mode) {
   fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify(settings));
   const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
     cwd: state, stdio: "inherit", timeout: redbellyWalk ? 900000 : redbelly || combatParties ? 240000 : timingFile || group || doors || changed || privateCombat || playerRoute ? 120000 : community ? 90000 : 25000,
-    env: { ...process.env, BOYHOUSE_CAMPAIGN_LOBBY: campaignLobby ? "1" : "", BOYHOUSE_CHANGED_INTERIORS: mode, BOYHOUSE_AUTOMATIC_DOORS: doors ? "1" : "0", BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
+    env: { ...process.env, BOYHOUSE_HELGEN_CART_MOTION: cartMotion ? "1" : "", BOYHOUSE_HELGEN_WAGON: helgenWagon ? wagonFile : "", BOYHOUSE_CAMPAIGN_LOBBY: campaignLobby ? "1" : "", BOYHOUSE_CHANGED_INTERIORS: mode, BOYHOUSE_AUTOMATIC_DOORS: doors ? "1" : "0", BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
       BOYHOUSE_BODY_PHASES: bodyPhases ? "1" : "0",
       BOYHOUSE_COMMUNITY_NEW_GAME: newGame ? "1" : "0",
       BOYHOUSE_REDBELLY_WALK: redbellyWalk ? walkingRoutes : "",

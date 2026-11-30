@@ -1,3 +1,4 @@
+import { HelgenCartRenderer } from '../../campaign/helgenCartRenderer';
 import { WorldProjectionCoordinator } from '../../campaign/worldProjectionCoordinator';
 import { DialoguePanel, dialoguePanelScript, dialogueObservationScript } from '../../campaign/playerDialoguePanel';
 import { MsgType } from '../../messages';
@@ -354,8 +355,14 @@ export class CampaignProjectionService extends ClientListener {
         super();
         this.enabled = sp.settings['skymp5-client']['campaign-projection'] === true;
         const network = () => controller.lookupListener(NetworkingService);
+        const cartPackets: Record<string,unknown>[] = [];
+        const carts = new HelgenCartRenderer((owner,copies,epoch) => engine.acquireHelgenCarts(owner,copies,epoch),
+            packet => controller.emitter.emit('sendMessage',{message:{
+                t:MsgType.CustomPacket,contentJsonDump:JSON.stringify(packet),
+            }, reliability:'reliable'}));
         this.coordinator = new WorldProjectionCoordinator(engine, {
             block: epoch => {
+                cartPackets.length = 0; carts.reset();
                 this.clearDialogue();
                 if (epoch) network().selectPacketEpoch(epoch); else network().requirePacketEpoch();
                 controller.emitter.emit('campaignProjectionPending');
@@ -384,7 +391,7 @@ export class CampaignProjectionService extends ClientListener {
         controller.emitter.on('connectionAccepted', () => this.coordinator.connect(
             `${Date.now()}_${Math.random().toString(36).slice(2)}`));
         for (const event of ['connectionDisconnect', 'connectionDenied', 'connectionFailed'] as const)
-            controller.emitter.on(event, () => { this.clearDialogue(); this.coordinator.disconnect(); });
+            controller.emitter.on(event, () => { cartPackets.length = 0; carts.reset(); this.clearDialogue(); this.coordinator.disconnect(); });
         controller.on('activate', (event) => {
             const epoch = this.coordinator.replica.packetEpoch;
             if (!epoch || this.coordinator.status.phase !== 'ready' || event.caster?.getFormID() !== 0x14)
@@ -427,6 +434,11 @@ export class CampaignProjectionService extends ClientListener {
             let packet: unknown;
             try { packet = JSON.parse(event.message.contentJsonDump); } catch { return; }
             if (packet && typeof packet === 'object' && 'customPacketType' in packet &&
+                packet.customPacketType === 'boyhouse.helgenCart') {
+                if (engine.supportsHelgenCart && cartPackets.length < 64) cartPackets.push(packet as Record<string,unknown>);
+                return;
+            }
+            if (packet && typeof packet === 'object' && 'customPacketType' in packet &&
                 packet.customPacketType === 'boyhouse.playerDialogue') {
                 const content = packet as Record<string, unknown>;
                 if (this.playerDialoguePackets.length < 64) this.playerDialoguePackets.push(content);
@@ -467,6 +479,11 @@ export class CampaignProjectionService extends ClientListener {
             if (before !== 'ready' && this.coordinator.status.phase === 'ready')
                 controller.emitter.emit('campaignProjectionReady');
             if (this.coordinator.status.phase === 'ready') {
+                if (engine.supportsHelgenCart) {
+                    const epoch = this.coordinator.replica.packetEpoch;
+                    for (const packet of cartPackets.splice(0)) carts.packet(packet,epoch);
+                    carts.tick(epoch);
+                }
                 this.presentPhase(engine);
                 this.presentDialogue(engine);
             }

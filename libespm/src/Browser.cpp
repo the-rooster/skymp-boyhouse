@@ -45,6 +45,7 @@ struct Browser::Impl
   std::unordered_map<const RecordHeader*, const GroupStack*>
     groupStackByRecordPtr;
   std::vector<const RecordHeader*> objectReferences;
+  std::vector<const RecordHeader*> otherCellChildren;
   std::vector<const RecordHeader*> placedActors;
   std::vector<const RecordHeader*> constructibleObjects;
   std::vector<const RecordHeader*> keywords;
@@ -124,6 +125,10 @@ std::pair<const RecordHeader**, size_t> Browser::FindNavMeshes(
 const std::vector<const RecordHeader*>& Browser::GetRecordsByType(
   const char* type) const
 {
+  // Additional records in a cell group can also carry XESP and XAPR.
+  // Keep these separate from REFR, whose consumers assume REFR layout.
+  if (!std::strcmp(type, "other-cell-children"))
+    return pImpl->otherCellChildren;
   if (!std::strcmp(type, espm::REFR::kType)) {
     return pImpl->objectReferences;
   }
@@ -305,6 +310,13 @@ bool Browser::ReadAny(const GroupStack* parentGrStack)
         const RefrKey refrKey(cellOrWorld, x, y);
         pImpl->cellOrWorldChildren[refrKey].push_back(refr);
       }
+    } else if (parentGrStack && !parentGrStack->empty()) {
+      const auto group = parentGrStack->back()->GetGroupType();
+      if (group == GroupType::CELL_CHILDREN ||
+          group == GroupType::CELL_PERSISTENT_CHILDREN ||
+          group == GroupType::CELL_TEMPORARY_CHILDREN ||
+          group == GroupType::CELL_VISIBLE_DISTANT_CHILDREN)
+        pImpl->otherCellChildren.push_back(recHeader);
     }
 
     if (utils::Is<espm::COBJ>(t)) {

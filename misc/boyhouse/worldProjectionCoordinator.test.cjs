@@ -68,6 +68,7 @@ function bindingFixture(enabled = true, initiallyConnected = false) {
   const dependencies = {
     '../../campaign/worldProjectionCoordinator': { WorldProjectionCoordinator },
     '../../campaign/questJournalReplica': { QuestJournalReplica },
+    '../../campaign/helgenCartRenderer': load('campaign/helgenCartRenderer.ts',{}),
     '../../campaign/playerDialoguePanel': require('../../skymp5-client/src/campaign/playerDialoguePanel.ts'),
     '../../messages': { MsgType: { CustomPacket: 1 } }, '../../logging': { logError() {} },
     './clientListener': { ClientListener: class {} }, './networkingService': { NetworkingService },
@@ -456,7 +457,12 @@ function engineFixture(options = {}) {
       getName() { valid(); return state.name; }, getDisplayName() { valid(); return state.name; },
       getDistance(other) { valid(); return Math.abs((state.x || 0) - other.getPositionX()); },
       getWorldSpace() { valid(); return state.world ? { getFormID: () => state.world } : null; },
-      getAngleZ() { valid(); return state.yaw ?? 0; },
+      getAngleX() { valid(); return state.pitch ?? 0; }, getAngleY() { valid(); return state.roll ?? 0; },
+      getAngleZ() { valid(); return state.yaw ?? 0; }, getPositionZ() { valid(); return state.z ?? 0; },
+      stopTranslation() { valid(); calls.push(['stop-translation',id]); },
+      setMotionType: motion => job('motion',() => { state.motion = motion; }),
+      setAngle: (pitch,roll,yaw) => job('angles',() => Object.assign(state,{pitch,roll,yaw})),
+      setPosition: (x,y,z) => job('position',() => Object.assign(state,{x,y,z})),
       getPositionX() { valid(); return state.x || 0; }, getPositionY() { valid(); return state.y || 0; },
       clearLookAt() { valid(); calls.push(['clear-look', id]); },
       getCombatTarget() { valid(); return null; },
@@ -485,6 +491,7 @@ function engineFixture(options = {}) {
   const factions = { blocksGameplayInput: false, readiness: { ready: true }, drained: { ready: true }, prepareDisposal: () => true };
   const dependencies = {
     './clientListener': { ClientListener: class {} }, '../../logging': { logError: (...args) => errors.push(args) },
+    skyrimPlatform: {MotionType:{Dynamic:1,Keyframed:4}},
     '../../campaign/nativeReferenceOperations': { NativeReferenceOperations },
     '../../campaign/ownedReferenceLifetime': { OwnedReferenceLifetime, ordinarySceneYaw },
     '../../campaign/referenceSuppression': { ReferenceSuppression }, './ownedReferenceService': { OwnedReferenceService: OwnedToken },
@@ -539,6 +546,59 @@ function engineFixture(options = {}) {
     actorValues(value) { actorValueProgress = value; },
   };
 }
+
+test('private cart host and guest leases scope native work to real handles and restore keyframed poses', async () => {
+  const originalIds = [0xb9df3,0xbb970], epoch = 'a'.repeat(32);
+  for (const isHost of [true,false]) {
+    const f = engineFixture(), copies = [0xff000120,0xff000121], locals = [0xff006070,0xff006071];
+    const owner = isHost ? actor : actor+1;
+    Object.assign(f.projection,{campaignOwner:owner,instance:'campaign:'+owner+':helgen_cart_test',
+      references:originalIds.map((original,i) => ({original,copy:copies[i],kind:'object',
+        baseId:0x75c16,disabled:false,deleted:false}))});
+    for (const [i,id] of originalIds.entries()) f.forms.set(id,{handle:50+i,base:0x75c16,loaded:true,world:60});
+    f.sp.settings['skymp5-client']['campaign-helgen-cart-test'] = true;
+    f.view.getProjectedLocalRefrId = original => locals[originalIds.indexOf(original)];
+    f.view.getRemoteRefrId = local => copies[locals.indexOf(local)];
+    f.begin(); f.playerReady(); f.viewsReady(); await f.drain(); f.engine.release();
+    for (const [i,id] of locals.entries()) {
+      f.forms.set(id,{handle:100+i,loaded:true,base:0x75c16,world:60,motion:4,x:i,y:20,z:30});
+      f.owned.references.claim(id);
+      f.remote.getWorldModel().forms.push({refrId:copies[i],movement:{worldOrCell:60}});
+    }
+    const {HelgenCartRenderer} = load('campaign/helgenCartRenderer.ts',{});
+    let now = 1000;
+    const sent = [], renderer = new HelgenCartRenderer((...args) => f.engine.acquireHelgenCarts(...args),
+      p => sent.push(p),() => now);
+    const packet = (op,fields={}) => renderer.packet({customPacketType:'boyhouse.helgenCart',version:1,
+      epoch,run:'b'.repeat(32),op,...fields},epoch);
+    assert.equal(f.engine.acquireHelgenCarts(owner,copies,'c'.repeat(32)),undefined);
+    assert.equal(f.engine.acquireHelgenCarts(owner,[copies[1],copies[0]],epoch),undefined);
+    packet('begin',{owner,copies}); await f.drain(); renderer.tick(epoch);
+    assert.equal(sent.at(-1).op,'ready');
+    if (isHost) {
+      packet('drive'); await f.drain(); now += 150; renderer.tick(epoch);
+      assert.equal(sent.at(-1).op,'sample');
+      assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1).poses[0])),[[0,20,30],[0,0,0]]);
+      assert.deepEqual(locals.map(id => f.forms.get(id).motion),[1,1]);
+    } else {
+      const poses = [[[100,21,34],[3,4,5]], [[150,45,200],[10,20,30]]];
+      packet('pose',{sequence:1,poses}); renderer.tick(epoch); await f.drain();
+      assert.deepEqual(locals.map(id => f.forms.get(id).x),[100,150]);
+      assert.deepEqual(locals.map(id => f.forms.get(id).yaw),[5,30]);
+      assert.equal(sent.some(p => p.op === 'sample'),false);
+      packet('pose',{sequence:1,poses:[[[999,21,34],[3,4,5]],poses[1]]});
+      renderer.tick(epoch); await f.drain();
+      assert.equal(f.forms.get(locals[0]).x,100);
+    }
+    if (isHost) packet('stop'); else { now += 5000; renderer.tick(epoch); }
+    await f.drain();
+    assert.deepEqual(locals.map(id => f.forms.get(id).motion),[4,4]);
+    assert.deepEqual(locals.map(id => f.forms.get(id).x),[0,1]);
+    assert.deepEqual(locals.map(id => f.forms.get(id).yaw),[0,0]);
+    assert.ok(locals.every(id => !f.owned.references.state.references.get(id).cartMotion));
+    assert.equal(f.errors.length,0);
+  }
+});
 
 test('failed load resumes projection cleanup and restores its control lease after native work drains', async () => {
   const f = engineFixture(), before = [...f.flags]; f.begin(); f.playerReady(); await f.drain();

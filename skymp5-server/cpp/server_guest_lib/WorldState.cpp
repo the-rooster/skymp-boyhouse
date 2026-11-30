@@ -94,7 +94,13 @@ struct WorldState::Impl
   std::function<void(MpActor&, bool)> afterCampaignVisibility;
   bool campaignVisibilityCommitting = false;
   std::shared_ptr<GuestPickupCapture> guestPickup;
-  std::optional<std::unordered_set<uint32_t>> campaignEnableLinks;
+  struct EnableGraph
+  {
+    using Child = std::pair<uint32_t, uint8_t>;
+    std::unordered_map<uint32_t, std::vector<Child>> children;
+    std::unordered_set<uint32_t> controlled, unsupported;
+  };
+  std::optional<EnableGraph> campaignEnableLinks;
   std::unordered_set<uint32_t> campaignActivationParents;
   bool invalidActivationParent = false;
   struct PreparedSave
@@ -673,15 +679,14 @@ WorldState::GuestPickupCheck WorldState::CaptureGuestPickup(
 bool WorldState::HasCampaignEnableLinks(uint32_t original)
 {
   if (!pImpl->campaignEnableLinks) {
-    std::unordered_set<uint32_t> linked, activationParents;
+    Impl::EnableGraph links;
+    std::unordered_set<uint32_t> activationParents;
     bool invalidActivationParent = false;
     const auto& browser = GetEspm().GetBrowser();
-    // Browser's REFR collection contains both placed REFR and ACHR records;
-    // ACHR is not a separate GetRecordsByType query. Distinct resolves winning
-    // overrides for both kinds before their enable links are indexed.
-    for (const auto& record : browser.GetDistinctRecordsByType("REFR")) {
-      if (record.rec->IsDeleted())
-        continue;
+    const auto index = [&](const espm::LookupResult& record) {
+      const auto child = record.ToGlobalId(record.rec->GetId());
+      if (record.rec->IsDeleted() || browser.LookupById(child).rec != record.rec)
+        return;
       bool seen = false;
       espm::RecordHeaderAccess::IterateFields(
         record.rec,
@@ -705,17 +710,52 @@ bool WorldState::HasCampaignEnableLinks(uint32_t original)
           uint32_t parent;
           std::memcpy(&parent, data, sizeof(parent));
           if (parent) {
-            linked.insert(record.ToGlobalId(record.rec->GetId()));
-            linked.insert(record.ToGlobalId(parent));
+            if (record.rec->GetType() != "REFR" && record.rec->GetType() != "ACHR")
+              links.unsupported.insert(child);
+            links.controlled.insert(child);
+            links.children[record.ToGlobalId(parent)].emplace_back(
+              child, static_cast<uint8_t>(data[4]));
           }
         },
         GetEspmCache());
-    }
+    };
+    // REFR includes placed actors. The second index covers hazards, projectiles
+    // and other records under the same cell that a private copy cannot replace.
+    for (const auto* scope : { "REFR", "other-cell-children" })
+      for (const auto& record : browser.GetDistinctRecordsByType(scope))
+        index(record);
     pImpl->campaignActivationParents = std::move(activationParents);
     pImpl->invalidActivationParent = invalidActivationParent;
-    pImpl->campaignEnableLinks.emplace(std::move(linked));
+    pImpl->campaignEnableLinks.emplace(std::move(links));
   }
-  return pImpl->campaignEnableLinks->contains(original);
+  const auto& links = *pImpl->campaignEnableLinks;
+  return links.controlled.contains(original) || links.children.contains(original);
+}
+
+std::vector<std::pair<uint32_t, bool>> WorldState::GetCampaignVisibilityGroup(
+  uint32_t root, bool disabled)
+{
+  std::vector<std::pair<uint32_t, bool>> result{ { root, disabled } };
+  if (!HasCampaignEnableLinks(root))
+    return result;
+  const auto& links = *pImpl->campaignEnableLinks;
+  if (links.controlled.contains(root))
+    throw std::runtime_error(
+      "Private reference visibility is controlled by its enable parent");
+  for (size_t i = 0; i < result.size(); ++i) {
+    const auto [id, parentDisabled] = result[i];
+    const auto children = links.children.find(id);
+    if (children == links.children.end())
+      continue;
+    for (const auto& [child, flags] : children->second) {
+      // Bit zero means opposite state. Pop-in and unknown effects need
+      // renderer support before that group can be changed by a script.
+      if (flags > 1 || links.unsupported.contains(child) || result.size() >= 4096)
+        throw std::runtime_error("Unsupported campaign enable-parent group");
+      result.emplace_back(child, parentDisabled != (flags == 1));
+    }
+  }
+  return result;
 }
 
 bool WorldState::HasCampaignActivationChildren(uint32_t original)
