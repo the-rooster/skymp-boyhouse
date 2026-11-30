@@ -610,7 +610,6 @@ uint32_t BindActorDialogue(MpActor& owner,
       if (CampaignReferenceBinding::Context(*npc).first != &owner)
         throw std::invalid_argument(
           "Story participant belongs to another campaign");
-      QuestJournal::ReadReference(owner, *npc);
     }
     const auto base = browser.LookupById(npc->GetBaseId());
     if (!base.rec || base.rec->IsDeleted() || base.rec->GetType() != "NPC_")
@@ -1560,6 +1559,10 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
                               "This campaign has a pending scene handoff" };
       auto& history = story.at("schedule");
       const auto location = BindActorDialogue(owner, dialogue, true);
+      // The read-only capture checks the live bindings. Hold the individual
+      // reference leases here, in the durable transaction that can use them.
+      QuestJournal::ReadReference(owner, dialogue.actor1);
+      QuestJournal::ReadReference(owner, dialogue.actor2);
       if (!explicitHours && !story.contains("clockUtcMs")) {
         // The last run of a legacy explicit-hour schedule could have been
         // just now. Persist its first UTC anchor even when it is on cooldown.
