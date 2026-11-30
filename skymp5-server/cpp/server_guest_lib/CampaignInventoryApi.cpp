@@ -10,13 +10,15 @@
 #include <climits>
 #include <set>
 
-namespace {
-uint32_t Item(MpActor& actor, uint32_t id)
+uint32_t CampaignInventoryApi::RequireBaseItem(MpActor& actor, uint32_t id)
 {
+  if (!actor.GetParent())
+    throw std::runtime_error("Unregistered campaign inventory actor");
   auto& world = *actor.GetParent();
   const auto record = world.GetEspm().GetBrowser().LookupById(id);
   if (!record.rec || record.rec->IsDeleted() ||
-      !espm::utils::IsItem(record.rec->GetType()))
+      (!espm::utils::IsItem(record.rec->GetType()) &&
+       record.rec->GetType() != "KEYM"))
     throw std::runtime_error(
       "Campaign inventory currently requires a concrete base item");
   if (record.rec->GetType() == "LIGH" &&
@@ -27,6 +29,7 @@ uint32_t Item(MpActor& actor, uint32_t id)
     throw std::runtime_error("Campaign inventory requires a carryable light");
   return id;
 }
+namespace {
 uint32_t Count(const VarValue& value)
 {
   if (value.GetType() != VarValue::kType_Integer)
@@ -134,7 +137,7 @@ void CampaignInventoryApi::Register(VirtualMachine& vm, MpActor& actor,
       if (args.size() != 1)
         throw std::invalid_argument("GetItemCount takes one item");
       auto& target = CampaignReferenceBinding::Resolve(actor, formId(self));
-      const auto item = Item(actor, formId(args[0]));
+      const auto item = RequireBaseItem(actor, formId(args[0]));
       const auto total =
         Total(QuestJournal::ReadInventory(actor, target), item);
       if (total > INT_MAX)
@@ -147,7 +150,7 @@ void CampaignInventoryApi::Register(VirtualMachine& vm, MpActor& actor,
       if (args.size() != 3)
         throw std::invalid_argument(
           "AddItem takes item, count and silent arguments");
-      const auto targetId = formId(self), item = Item(actor, formId(args[0])),
+      const auto targetId = formId(self), item = RequireBaseItem(actor, formId(args[0])),
                  count = Count(args[1]);
       Silent(args[2]);
       auto& target = CampaignReferenceBinding::Resolve(actor, targetId);
@@ -168,7 +171,7 @@ void CampaignInventoryApi::Register(VirtualMachine& vm, MpActor& actor,
       if (args.size() != 4)
         throw std::invalid_argument(
           "RemoveItem takes item, count, silent and destination arguments");
-      const auto sourceId = formId(self), item = Item(actor, formId(args[0])),
+      const auto sourceId = formId(self), item = RequireBaseItem(actor, formId(args[0])),
                  requested = Count(args[1]);
       Silent(args[2]);
       if (args[3].GetType() != VarValue::kType_Object)

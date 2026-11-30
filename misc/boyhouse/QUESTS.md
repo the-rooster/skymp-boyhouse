@@ -36,6 +36,10 @@ scenes marked to begin on quest start are detected from the winning SCEN record.
 Scene action flags and package references are read separately from the scene's
 own flags and parent quest. [TES5Edit SCEN definition](https://github.com/TES5Edit/TES5Edit/blob/dev-4.1.5/Core/wbDefinitionsTES5.pas#L9221-L9347)
 
+### Campaign inventory keys
+
+Campaign Papyrus inventory methods and item-count conditions accept winning `KEYM` records. The original Riften stage 200 script grants the key to its chest and then calls `Actor.SetRelationshipRank`. A failed later native rolls back the key and the host journal together. The headless fixture uses the original SEQ and two private actors, then invokes the actual stages 20, 30 and 200. Run it with `node misc/boyhouse/quest-reward-smoke.cjs` in the owned-data verification container.
+
 ### Authored world activations
 
 The owning player can collect a private miscellaneous item by activating its subscribed reference. The server stages the inventory grant, the consumed copy and the original Papyrus effects in one campaign transaction. The physical pickup sends the placed item its container-change event. The player inventory event carries the original reference when the winning placement is persistent. A rejected handler leaves the item available. A handler that advances a quest requires that campaign to have started it already. Guest transfers between two character inventories require a separate transaction model.
