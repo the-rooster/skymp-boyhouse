@@ -2431,6 +2431,47 @@ TEST_CASE("NPC inventory events update the bound campaign alias atomically",
   REQUIRE_FALSE(f.server.worldState.LookupFormByIdNoLoad(0x1a677));
 }
 
+TEST_CASE("Private inventory routes past unrelated running new-game quests",
+          "[Quest][CampaignInventory]")
+{
+  Fixture f;
+  InventoryFragment(f, 0x1a677);
+  InventoryAlias(f, false);
+  auto& owner = f.Add(0xff002001);
+  owner.SetWorldInstance("campaign:" + std::to_string(owner.GetFormId()) +
+                         ":fixture");
+  auto& npc = BoundBalgruuf(f, owner);
+  const bool matchingUnenrolledRole = GENERATE(false, true);
+  owner.SetPropertyValueDump(
+    QuestJournal::kEnabled,
+    R"(["4e50d:Skyrim.esm","53306:Skyrim.esm","10074f:Skyrim.esm"])", false,
+    false);
+  for (auto id : { 0x53306, 0x10074f })
+    REQUIRE(QuestJournal::Apply(owner, { { "quest", id }, { "op", "start" } }));
+  QuestVmState vm(QuestJournal::ScriptState(owner), {}, {});
+  vm.SetAliasBinding("53306:Skyrim.esm/alias:0",
+                     matchingUnenrolledRole ? "1a677:Skyrim.esm"
+                                            : "19dd3:Skyrim.esm");
+  vm.SetAliasBinding("53306:Skyrim.esm/alias:1", "19e03:Skyrim.esm");
+  QuestJournal::Atomic(
+    owner, [&] { QuestJournal::SetScriptState(owner, vm.Save()); });
+  owner.SetPropertyValueDump(QuestJournal::kEnabled, R"(["4e50d:Skyrim.esm"])",
+                             false, false);
+  const auto before = QuestJournal::Snapshot(owner);
+  if (matchingUnenrolledRole) {
+    REQUIRE_THROWS_WITH(
+      f.Run(owner), Catch::Matchers::ContainsSubstring("adapter is not enabled"));
+    REQUIRE(QuestJournal::Snapshot(owner) == before);
+    REQUIRE(npc.GetInventory().GetItemCount(0xf) == 3);
+  } else {
+    REQUIRE(f.Run(owner));
+    REQUIRE(npc.GetInventory().GetItemCount(0xf) == 8);
+    REQUIRE(Counter(owner) == 8);
+    REQUIRE_FALSE(f.server.worldState.LookupFormByIdNoLoad(0x19dd3));
+    REQUIRE_FALSE(f.server.worldState.LookupFormByIdNoLoad(0x19e03));
+  }
+}
+
 TEST_CASE(
   "Inventory transfers retain extra data and never cross campaign copies",
   "[Quest][CampaignInventory]")

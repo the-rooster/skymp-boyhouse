@@ -3261,15 +3261,15 @@ bool QuestScriptRuntime::Execute(
       vm.CheckExecutionBudget();
       std::vector<std::shared_ptr<IGameObject>> recipients{ resolve(
         targetId) };
+      if (!includeAliases)
+        return recipients;
       // Only aliases with attached scripts need event delivery. Unsupported
       // alias filling must fail the transaction rather than omit a handler.
       const auto eventJournal = QuestJournal::Snapshot(actor);
       for (const auto& [key, progress] : eventJournal.at("quests").items()) {
-        if (!includeAliases || progress.at("running") != true)
+        if (progress.at("running") != true)
           continue;
         const auto id = FormDesc::FromString(key).ToFormId(world.espmFiles);
-        QuestJournal::RequireAdapter(actor, id);
-        const auto record = world.GetEspm().GetBrowser().LookupById(id);
         const auto data = readMetadata(id);
         std::set<uint32_t> seen;
         for (const auto& binding : data.aliases) {
@@ -3283,6 +3283,27 @@ bool QuestScriptRuntime::Execute(
             throw std::runtime_error("Reference event alias does not exist");
           if (definition->kind != espm::QuestAliasDefinition::Kind::Reference)
             continue;
+          // A persisted identity is enough to exclude a different recipient.
+          // Resolving its physical copy would require the other NPC's cell.
+          const auto saved = state.GetAliasBinding(
+            key + "/alias:" + std::to_string(definition->id));
+          if (saved && saved->is_string()) {
+            const auto other = FormDesc::FromString(saved->get<std::string>())
+                                 .ToFormId(world.espmFiles);
+            if (other != targetId) {
+              const auto placed =
+                world.GetEspm().GetBrowser().LookupById(other);
+              if (other == 0x14 ||
+                  (placed.rec && !placed.rec->IsDeleted() &&
+                   (placed.rec->GetType() == "ACHR" ||
+                    placed.rec->GetType() == "REFR")))
+                continue;
+            }
+          } else if (saved && saved->is_null() && (definition->flags & 2)) {
+            continue;
+          }
+          // Check enrollment before loading a potential recipient's scripts.
+          QuestJournal::RequireAdapter(actor, id);
           auto alias = std::dynamic_pointer_cast<CampaignAliasObject>(
             resolveAlias(id, binding.object.alias));
           const auto target = aliasTarget(*alias);
