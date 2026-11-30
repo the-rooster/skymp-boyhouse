@@ -10,6 +10,7 @@
 
 class MpActor;
 class QuestNewGameStarts;
+struct QuestBirthStage;
 class MpObjectReference;
 class Inventory;
 class MpChangeFormREFR;
@@ -163,5 +164,5 @@ private:
     MpActor& actor, const std::function<void()>& execute, bool durable,
     std::optional<uint64_t> jobId = std::nullopt,
     const std::vector<uint64_t>* admissions = nullptr,
-    nlohmann::json* birthDraft = nullptr, uint32_t birthQuest = 0);
+    nlohmann::json* birthDraft = nullptr, const QuestBirthStage* birth = nullptr);
 };

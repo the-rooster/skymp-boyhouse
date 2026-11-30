@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { selectQuests, verifySources } = require("./quest-startup-runner.cjs");
+const { selectQuests, verifySources, probe } = require("./quest-startup-runner.cjs");
 
 const masters = ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"];
 const file = path.join(__dirname, "quest-startup-runner.cjs");
@@ -311,4 +311,55 @@ test("ADIA route evidence with no selected route has only a candidate count", t 
       assert.deepEqual(report.quests.find(row => row.fixture === "actor-dialogue").storyRoute, route);
     } else assert.match(result.stderr, /story route/);
   }
+});
+
+test("registered probe materializes only exact native dependencies and checks stable private copies", () => {
+  const owner = 0xff001000, copy = 0xff000045, original = 0x123456;
+  const registration = {plugin:"Skyrim.esm", rawId:42, questFlags:17};
+  const quest = {formId:42, id:"Skyrim.esm:00002A", editorId:"Owned", winningPlugin:"Skyrim.esm", registration};
+  const instance = `campaign:${owner}:startup`;
+  const manifest = {schemaVersion:1, actor:owner, campaignOwner:owner, instance,
+    identity:"0123456789abcdef0123456789abcdef", references:[]};
+  let duplicate = false, calls = 0;
+  const server = {
+    createActor() {}, destroyActor(id) { assert.equal(id, owner); },
+    set(id,key,value) {
+      assert.equal(id, owner);
+      if (key === "campaignReferences") {
+        assert.deepEqual(value, {references:[original], encounterLevel:1});
+        manifest.references.push({original, copy, kind:"object", disabled:false, deleted:false});
+      }
+    },
+    get(id,key) {
+      if (key === "campaignReferences") return structuredClone(manifest);
+      if (key === "worldInstance") return instance;
+      return null;
+    },
+    getDescFromId: String,
+    lookupEspmRecordById(id) {
+      assert.equal(id, original);
+      return {record:{type:"REFR", flags:0}};
+    },
+    probeQuestStartup(id, form, reg) {
+      assert.deepEqual([id,form,reg], [owner,42,registration]); ++calls;
+      const common = {steps:[], stages:[], sequenceRegistration:registration};
+      return manifest.references.length && !duplicate
+        ? {...common, status:"startup-exercised", step:"complete", blocker:null}
+        : {...common, status:"blocked", step:"aliases",
+          blocker:{code:"reference.materialization", detail:"private copy required", requiredReference:original}};
+    },
+  };
+  const control = probe(server, quest, owner, "new-game-sequence");
+  assert.equal(control.status,"blocked");
+  assert.equal(control.requiredReference,original);
+  assert.deepEqual(manifest.references,[]);
+  const enriched = probe(server,quest,owner,"new-game-sequence",true);
+  assert.equal(enriched.status,"started");
+  assert.deepEqual(enriched.materializedReferences,[original]);
+  assert.equal(calls,3);
+  manifest.references.length = 0;
+  duplicate = true;
+  const invalid = probe(server,quest,owner,"new-game-sequence",true);
+  assert.equal(invalid.status,"error");
+  assert.match(invalid.detail,/same materialized reference/);
 });

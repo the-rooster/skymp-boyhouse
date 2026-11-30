@@ -2431,6 +2431,47 @@ TEST_CASE("NPC inventory events update the bound campaign alias atomically",
   REQUIRE_FALSE(f.server.worldState.LookupFormByIdNoLoad(0x1a677));
 }
 
+TEST_CASE("Private inventory routes past unrelated running new-game quests",
+          "[Quest][CampaignInventory]")
+{
+  Fixture f;
+  InventoryFragment(f, 0x1a677);
+  InventoryAlias(f, false);
+  auto& owner = f.Add(0xff002001);
+  owner.SetWorldInstance("campaign:" + std::to_string(owner.GetFormId()) +
+                         ":fixture");
+  auto& npc = BoundBalgruuf(f, owner);
+  const bool matchingUnenrolledRole = GENERATE(false, true);
+  owner.SetPropertyValueDump(
+    QuestJournal::kEnabled,
+    R"(["4e50d:Skyrim.esm","53306:Skyrim.esm","10074f:Skyrim.esm"])", false,
+    false);
+  for (auto id : { 0x53306, 0x10074f })
+    REQUIRE(QuestJournal::Apply(owner, { { "quest", id }, { "op", "start" } }));
+  QuestVmState vm(QuestJournal::ScriptState(owner), {}, {});
+  vm.SetAliasBinding("53306:Skyrim.esm/alias:0",
+                     matchingUnenrolledRole ? "1a677:Skyrim.esm"
+                                            : "19dd3:Skyrim.esm");
+  vm.SetAliasBinding("53306:Skyrim.esm/alias:1", "19e03:Skyrim.esm");
+  QuestJournal::Atomic(
+    owner, [&] { QuestJournal::SetScriptState(owner, vm.Save()); });
+  owner.SetPropertyValueDump(QuestJournal::kEnabled, R"(["4e50d:Skyrim.esm"])",
+                             false, false);
+  const auto before = QuestJournal::Snapshot(owner);
+  if (matchingUnenrolledRole) {
+    REQUIRE_THROWS_WITH(
+      f.Run(owner), Catch::Matchers::ContainsSubstring("adapter is not enabled"));
+    REQUIRE(QuestJournal::Snapshot(owner) == before);
+    REQUIRE(npc.GetInventory().GetItemCount(0xf) == 3);
+  } else {
+    REQUIRE(f.Run(owner));
+    REQUIRE(npc.GetInventory().GetItemCount(0xf) == 8);
+    REQUIRE(Counter(owner) == 8);
+    REQUIRE_FALSE(f.server.worldState.LookupFormByIdNoLoad(0x19dd3));
+    REQUIRE_FALSE(f.server.worldState.LookupFormByIdNoLoad(0x19e03));
+  }
+}
+
 TEST_CASE(
   "Inventory transfers retain extra data and never cross campaign copies",
   "[Quest][CampaignInventory]")
@@ -4029,6 +4070,105 @@ TEST_CASE("A new-game SEQ probe remaps its original plugin word",
   registration.rawId = 0x0403d47c;
   REQUIRE_THROWS(run());
   REQUIRE(QuestJournal::Snapshot(owner) == before);
+
+  SECTION("Registered unique alias still requires authored reservation semantics")
+  {
+    constexpr uint32_t quest = 0xd9393; // FreeformCaravansA
+    QuestScriptRuntime::SequenceRegistration reg{ "Skyrim.esm", quest };
+    owner.SetPropertyValueDump(QuestJournal::kEnabled,
+                               R"(["d9393:Skyrim.esm"])", false, false);
+    const auto before = QuestJournal::Snapshot(owner);
+    const auto result = QuestScriptRuntime::ProbeStartup(owner, quest, 0, {}, nullptr, &reg);
+    REQUIRE(result.at("blocker").at("code") == "alias.reserve");
+    REQUIRE_FALSE(result.at("blocker").contains("requiredReference"));
+    REQUIRE(QuestJournal::Snapshot(owner) == before);
+  }
+
+  SECTION("Registered forced alias uses the owner's winning placed reference")
+  {
+    constexpr uint32_t quest = 0xd5602; // dunCragslaneQST, a single ALFR
+    constexpr uint32_t original = 0xd55d1;
+    QuestScriptRuntime::SequenceRegistration reg{ "Skyrim.esm", quest };
+    owner.SetPropertyValueDump(QuestJournal::kEnabled,
+                               R"(["d5602:Skyrim.esm"])", false, false);
+    server.worldState.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+      (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa").string().c_str()));
+    const auto scripts = QuestScriptRuntime::LoadScripts(server.worldState);
+    const auto probe = [&] {
+      return QuestScriptRuntime::ProbeStartup(owner, quest, 0, scripts, nullptr, &reg);
+    };
+    const auto before = QuestJournal::Snapshot(owner);
+    const auto missing = probe();
+    REQUIRE(missing.at("blocker").at("requiredReference") == original);
+    const uint32_t otherId = ownerId + 1;
+    server.CreateActor(otherId, { 1, 2, 3 }, 0, 0x3c);
+    auto& other = server.worldState.GetFormAt<MpActor>(otherId);
+    other.SetWorldInstance("campaign:" + std::to_string(otherId) + ":startup");
+    CampaignReferenceFactory::Ensure(other, { original }, 1);
+    REQUIRE(probe() == missing);
+    CampaignReferenceFactory::Ensure(owner, { original }, 1);
+    auto& copy = CampaignReferenceBinding::Resolve(owner, original);
+    REQUIRE(&copy != &CampaignReferenceBinding::Resolve(other, original));
+    const auto filled = probe();
+    INFO(filled.dump());
+    REQUIRE(filled.at("status") == "startup-exercised");
+    copy.Disable();
+    REQUIRE(probe().at("blocker").at("code") == "alias.fill.reference-state");
+    REQUIRE(QuestJournal::Snapshot(owner) == before);
+  }
+
+  SECTION("A known unavailable optional reference leaves its slot empty")
+  {
+    constexpr uint32_t quest = 0x7d8fb; // dunYngvildQST
+    constexpr uint32_t original = 0x37d81; // Warlock, optional
+    QuestScriptRuntime::SequenceRegistration reg{ "Skyrim.esm", quest };
+    owner.SetPropertyValueDump(QuestJournal::kEnabled,
+                               R"(["7d8fb:Skyrim.esm"])", false, false);
+    server.worldState.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+      (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa").string().c_str()));
+    const auto scripts = QuestScriptRuntime::LoadScripts(server.worldState);
+    const auto before = QuestJournal::Snapshot(owner);
+    const auto probe = [&] {
+      return QuestScriptRuntime::ProbeStartup(owner, quest, 0, scripts, nullptr, &reg);
+    };
+    REQUIRE(probe().at("blocker").at("requiredReference") == original);
+    CampaignReferenceFactory::Ensure(owner, { original }, 1);
+    CampaignReferenceBinding::Resolve(owner, original).Disable();
+    const auto result = probe();
+    INFO(result.dump());
+    // The independent WizKey alias requires actual reference creation.
+    REQUIRE(result.at("blocker").at("code") == "alias.fill.created-reference");
+    REQUIRE(QuestJournal::Snapshot(owner) == before);
+  }
+
+  SECTION("Registered unique alias requires its authored NPC placement")
+  {
+    constexpr uint32_t quest = 0x02013768; // DLC1DialogueDexionLore
+    constexpr uint32_t base = 0x020058b0;
+    QuestScriptRuntime::SequenceRegistration reg{ "Dawnguard.esm", 0x02013768 };
+    owner.SetPropertyValueDump(QuestJournal::kEnabled,
+                               R"(["13768:Dawnguard.esm"])", false, false);
+    server.worldState.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+      (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa").string().c_str()));
+    const auto scripts = QuestScriptRuntime::LoadScripts(server.worldState);
+    const auto probe = [&] {
+      return QuestScriptRuntime::ProbeStartup(owner, quest, 0, scripts, nullptr, &reg);
+    };
+    const auto& refs = server.worldState.GetEspm().GetPlacedActorsByBase(base);
+    REQUIRE(refs.size() == 1);
+    const auto before = QuestJournal::Snapshot(owner);
+    const auto missing = probe();
+    INFO(missing.dump());
+    REQUIRE(missing.at("blocker").at("requiredReference") == refs.front());
+    CampaignReferenceFactory::Ensure(owner, { refs.front() }, 1);
+    auto& copy = CampaignReferenceBinding::Resolve(owner, refs.front());
+    REQUIRE(copy.GetBaseId() == base);
+    copy.Disable(); // This original alias explicitly allows disabled targets.
+    const auto filled = probe();
+    INFO(filled.dump());
+    REQUIRE(filled.at("status") == "startup-exercised");
+    REQUIRE(QuestJournal::Snapshot(owner) == before);
+  }
 
   SECTION("An original startup fragment reports the exact missing placed copy")
   {

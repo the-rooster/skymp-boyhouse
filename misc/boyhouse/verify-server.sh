@@ -27,6 +27,9 @@ node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.j
 # Exercise startup only for quests registered by the installed original SEQ files.
 node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.json \
   --scenario new-game-sequence --output build/quest-new-game.json --markdown build/quest-new-game.md
+node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.json \
+  --scenario new-game-sequence --with-private-references \
+  --output build/quest-new-game-private.json --markdown build/quest-new-game-private.md
 # Deliver ADIA to an isolated NPC pair and compare the same winning records.
 node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.json \
   --scenario actor-dialogue --contrast build/quest-startup.json \

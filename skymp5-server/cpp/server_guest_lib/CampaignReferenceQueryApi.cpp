@@ -156,6 +156,20 @@ void CampaignReferenceQueryApi::Register(VirtualMachine& vm, MpActor& actor,
     });
 
   vm.RegisterFunction(
+    "ObjectReference", "GetCurrentLocation", FunctionType::Method,
+    [&, formId, resolve](VarValue self, std::vector<VarValue> args) {
+      NoArguments(args);
+      const auto& current = Read(actor, formId(self));
+      auto& world = *actor.GetParent();
+      const auto loc = LocationalDataUtils::GetCurrentLocation(
+        world.GetEspm().GetBrowser(),
+        current.worldOrCellDesc.ToFormId(world.espmFiles), current.position,
+        world.GetEspmCache());
+      return loc.rec ? VarValue(resolve(loc.ToGlobalId(loc.rec->GetId())))
+                     : VarValue::None();
+    });
+
+  vm.RegisterFunction(
     "ObjectReference", "GetParentCell", FunctionType::Method,
     [&, formId, resolve](VarValue self, std::vector<VarValue> args) {
       NoArguments(args);

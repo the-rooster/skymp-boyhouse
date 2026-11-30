@@ -2,8 +2,12 @@
 #include "FormDesc.h"
 #include "QuestScriptRuntime.h"
 #include "WorldState.h"
+#include "libespm/ACHR.h"
+#include "libespm/NPC_.h"
+#include "libespm/QuestAliasData.h"
 #include "libespm/QuestLifecycleData.h"
 #include "libespm/QuestStartSceneIndex.h"
+#include "libespm/RecordFlags.h"
 #include "libespm/RecordHeaderAccess.h"
 #include "libespm/Utils.h"
 #ifndef NO_BSA
@@ -11,6 +15,7 @@
 #endif
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <set>
 #include <string_view>
 
@@ -101,8 +106,78 @@ Registrations ReadRegistrations(
 #endif
 }
 
+// At birth no owner/copy state, reservations or reference changes exist yet.
+// Bind only unparented persistent originals with unconditional initial state.
+uint32_t InitialOriginal(WorldState& world, const espm::LookupResult& quest,
+                         const espm::QuestAliasDefinition& alias)
+{
+  if (alias.kind != espm::QuestAliasDefinition::Kind::Reference ||
+      alias.flags || alias.creation || !alias.conditions.empty() ||
+      !alias.unknownFields.empty())
+    return 0;
+  for (const auto& [tag, entries] : alias.fields) {
+    if (tag == "ALID" || tag == "FNAM" || tag == "ALUA" || tag == "ALFR")
+      continue;
+    if ((tag == "VTCK" || tag == "KSIZ" || tag == "COCT") &&
+        alias.Unsigned(tag) == 0)
+      continue;
+    return 0;
+  }
+  const auto unique = alias.Unsigned("ALUA"), forced = alias.Unsigned("ALFR");
+  if (bool(unique) == bool(forced))
+    return 0;
+  auto& loader = world.GetEspm();
+  const auto& browser = loader.GetBrowser();
+  uint32_t original;
+  if (unique) {
+    const auto& placements =
+      loader.GetPlacedActorsByBase(quest.ToGlobalId(*unique));
+    if (placements.size() != 1)
+      return 0;
+    original = placements.front();
+  } else
+    original = quest.ToGlobalId(*forced);
+  const auto placed = browser.LookupById(original);
+  if (!placed.rec || placed.rec->IsDeleted() ||
+      !(placed.rec->GetFlags() & espm::RecordFlags::PersistentReference) ||
+      (placed.rec->GetFlags() & espm::RecordFlags::InitiallyDisabled))
+    return 0;
+  const bool actor = placed.rec->GetType() == "ACHR";
+  if ((!actor && placed.rec->GetType() != "REFR") || (unique && !actor))
+    return 0;
+  auto& cache = world.GetEspmCache();
+  const auto data =
+    reinterpret_cast<const espm::REFR*>(placed.rec)->GetData(cache);
+  if (!data.baseId || !data.loc)
+    return 0;
+  const auto base = browser.LookupById(placed.ToGlobalId(data.baseId));
+  if (!base.rec || base.rec->IsDeleted())
+    return 0;
+  if (actor) {
+    if (base.rec->GetType() != "NPC_" ||
+        reinterpret_cast<const espm::ACHR*>(placed.rec)->StartsDead())
+      return 0;
+    const auto npc =
+      reinterpret_cast<const espm::NPC_*>(base.rec)->GetData(cache);
+    if (!npc.isUnique || npc.baseTemplate)
+      return 0;
+  } else if (base.rec->GetType() != "STAT" ||
+             !(base.rec->GetFlags() & espm::RecordFlags::IsMarker))
+    return 0;
+  bool parent = false;
+  espm::RecordHeaderAccess::IterateFields(
+    placed.rec,
+    [&](const char* tag, uint32_t, const char*) {
+      if (std::string_view(tag, 4) == "XESP")
+        parent = true;
+    },
+    cache);
+  return parent ? 0 : original;
+}
+
 std::string Unsupported(WorldState& world, uint32_t id,
-                        const espm::QuestStartSceneIndex& scenes, bool& staged)
+                        const espm::QuestStartSceneIndex& scenes,
+                        QuestBirthStage& stage)
 {
   const auto record = world.GetEspm().GetBrowser().LookupById(id);
   if (!record.rec || record.rec->IsDeleted() ||
@@ -128,31 +203,61 @@ std::string Unsupported(WorldState& world, uint32_t id,
   if (scenes.Find(id))
     return "begins a scene on startup";
   if (!life.stages.empty()) {
-    const auto stageZero =
-      std::count_if(life.stages.begin(), life.stages.end(),
-                    [](const auto& entry) { return entry.index == 0; });
-    const auto starts = std::count_if(
+    const auto start = std::find_if(
       life.stages.begin(), life.stages.end(),
       [](const auto& entry) { return entry.flags & Life::Stage::StartUp; });
-    if (starts != 1 || stageZero != 1 ||
-        std::none_of(
-          life.stages.begin(), life.stages.end(), [](const auto& entry) {
-            return entry.index == 0 && entry.flags == Life::Stage::StartUp;
-          }))
+    if (start == life.stages.end() || start->flags != Life::Stage::StartUp ||
+        std::any_of(std::next(start), life.stages.end(),
+                    [](const auto& entry) {
+                      return entry.flags & Life::Stage::StartUp;
+                    }) ||
+        std::count_if(
+          life.stages.begin(), life.stages.end(),
+          [&](const auto& entry) { return entry.index == start->index; }) != 1)
       return "requires a different authored startup stage";
     const auto vmad = espm::QuestScriptData::Read(record.rec, cache);
     if (vmad.scripts.size() != 1 || vmad.scripts.front().status & 2 ||
-        !vmad.aliases.empty() || vmad.fragments.empty())
-      return "requires additional startup script or alias handling";
+        vmad.fragments.empty())
+      return "requires additional startup script handling";
     const auto root = Lower(vmad.scripts.front().name);
-    if (root.rfind("qf_", 0) != 0 ||
+    if (!root.starts_with("qf_") ||
         std::any_of(vmad.fragments.begin(), vmad.fragments.end(),
                     [&](const auto& fragment) {
-                      return fragment.stage == 0 ||
-                        Lower(fragment.script) != root;
+                      return Lower(fragment.script) != root;
                     }))
-      return "requires startup fragment execution or multiple script roots";
-    staged = true;
+      return "requires additional fragment script roots";
+    const auto aliases = espm::QuestAliasData::Read(record.rec, cache);
+    std::set<uint32_t> selected;
+    for (const auto& def : aliases.aliases) {
+      const auto original = InitialOriginal(world, record, def);
+      if (!original || !selected.insert(original).second ||
+          !stage.aliases.emplace(def.id, original).second)
+        return "requires a private reference state, reservation, alias "
+               "effect, or unsupported original";
+    }
+    // The original stage-zero class has no startup fragment. A bound-alias
+    // stage can run an authored fragment only after VM bytecode verification.
+    if (stage.aliases.empty() &&
+        (start->index ||
+         std::any_of(vmad.fragments.begin(), vmad.fragments.end(),
+                     [&](const auto& f) { return f.stage == start->index; })))
+      return "requires startup fragment execution";
+    stage.roots.insert(root);
+    for (const auto& binding : vmad.aliases) {
+      if (record.ToGlobalId(binding.object.formId) != id ||
+          !stage.aliases.count(binding.object.alias))
+        return "invalid startup alias script owner";
+      for (const auto& script : binding.scripts) {
+        if (script.status & 2 ||
+            !stage.roots
+               .insert("alias:" + std::to_string(binding.object.alias) + "/" +
+                       Lower(script.name))
+               .second)
+          return "invalid startup alias script root";
+      }
+    }
+    stage.index = start->index;
+    stage.quest = id;
   }
   // Only dialogue filters and inert metadata can accompany the initial
   // running flag. Any stage, objective, script, alias or new field needs its
@@ -163,7 +268,10 @@ std::string Unsupported(WorldState& world, uint32_t id,
   static const std::set<std::string_view> laterStageFields = {
     "VMAD", "INDX", "QSDT", "CNAM", "QOBJ", "FNAM", "NNAM"
   };
-  bool atZero = false, sawLog = false;
+  static const std::set<std::string_view> aliasFields = {
+    "ALST", "ALID", "ALUA", "ALFR", "ALED", "VTCK", "KSIZ", "COCT", "QSTA"
+  };
+  bool atStart = false, sawLog = false;
   std::string reason;
   espm::RecordHeaderAccess::IterateFields(
     record.rec,
@@ -171,16 +279,20 @@ std::string Unsupported(WorldState& world, uint32_t id,
       const std::string_view field(tag, 4);
       if (!reason.empty())
         return;
-      if (staged && field == "INDX")
-        atZero = size == 4 && !data[0] && !data[1];
+      if (stage.quest && field == "INDX")
+        atStart = size == 4 &&
+          (uint8_t(data[0]) | (uint16_t(uint8_t(data[1])) << 8)) ==
+            stage.index;
       else if (field == "QOBJ" || field == "ANAM")
-        atZero = false;
-      else if (atZero) {
+        atStart = false;
+      else if (atStart) {
         if (field != "QSDT" || size != 1 || data[0] || sawLog)
           reason = "startup stage has conditional or authored log effects";
         sawLog = true;
       }
-      if (!metadata.count(field) && !(staged && laterStageFields.count(field)))
+      if (!metadata.count(field) &&
+          !(stage.quest && laterStageFields.count(field)) &&
+          !(!stage.aliases.empty() && aliasFields.count(field)))
         reason = "requires startup field " + std::string(field);
     },
     cache);
@@ -220,10 +332,12 @@ QuestNewGameStarts QuestNewGameStarts::Prepare(
   const auto registrations = ReadRegistrations(archive, roots, browser);
   if (!requested) {
     requested.emplace();
-    // Preserve each original file's word order within the configured load order.
+    // Preserve each original file's word order within the configured load
+    // order.
     for (const auto& file : registrations.byMaster)
       for (const auto id : file)
-        requested->push_back(FormDesc::FromFormId(id, world.espmFiles).ToString());
+        requested->push_back(
+          FormDesc::FromFormId(id, world.espmFiles).ToString());
   }
   const espm::QuestStartSceneIndex scenes(browser);
   QuestNewGameStarts result;
@@ -240,14 +354,14 @@ QuestNewGameStarts QuestNewGameStarts::Prepare(
         result.skipped[key] = "missing unique original registration";
         continue;
       }
-      bool staged = false;
-      const auto reason = Unsupported(world, id, scenes, staged);
+      QuestBirthStage stage;
+      const auto reason = Unsupported(world, id, scenes, stage);
       if (!reason.empty()) {
         result.skipped[key] = reason;
         continue;
       }
-      if (staged)
-        result.staged.push_back(id);
+      if (stage.quest)
+        result.staged.push_back(std::move(stage));
       else
         result.started.push_back(key);
     } catch (const std::runtime_error& error) {
@@ -258,9 +372,9 @@ QuestNewGameStarts QuestNewGameStarts::Prepare(
     try {
       result.scripts = QuestScriptRuntime::LoadScripts(world);
     } catch (const std::runtime_error& error) {
-      for (const auto id : result.staged)
-        result.skipped[FormDesc::FromFormId(id, world.espmFiles).ToString()] =
-          error.what();
+      for (const auto& stage : result.staged)
+        result.skipped[FormDesc::FromFormId(stage.quest, world.espmFiles)
+                         .ToString()] = error.what();
       result.staged.clear();
     }
   }

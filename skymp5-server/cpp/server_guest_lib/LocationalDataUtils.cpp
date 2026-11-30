@@ -121,6 +121,34 @@ LocationalDataUtils::CellAtPosition LocationalDataUtils::GetCellAt(
   return { grid, false };
 }
 
+espm::LookupResult LocationalDataUtils::GetCurrentLocation(
+  const espm::CombineBrowser& browser, uint32_t frame, const NiPoint3& pos,
+  espm::CompressedFieldsCache& cache)
+{
+  const auto cell = GetCellAt(browser, frame, pos, cache).cell;
+  std::optional<uint32_t> id;
+  espm::RecordHeaderAccess::IterateFields(
+    cell.rec,
+    [&](const char* tag, uint32_t size, const char* data) {
+      if (std::memcmp(tag, "XLCN", 4))
+        return;
+      if (size != 4 || id.has_value())
+        throw std::runtime_error("Invalid current cell location field");
+      uint32_t raw;
+      std::memcpy(&raw, data, sizeof(raw));
+      id = raw ? cell.ToGlobalId(raw) : 0;
+    },
+    cache);
+  if (!id.value_or(0))
+    return {};
+  const auto location = browser.LookupById(*id);
+  if (!location.rec || location.rec->IsDeleted() ||
+      location.rec->GetType() != "LCTN")
+    throw std::runtime_error(
+      "Current cell location does not resolve to a live Location");
+  return location;
+}
+
 espm::LookupResult LocationalDataUtils::GetEditorLocation(
   const espm::CombineBrowser& browser, uint32_t id,
   espm::CompressedFieldsCache& cache)

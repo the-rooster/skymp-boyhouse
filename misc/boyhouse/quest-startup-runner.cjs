@@ -167,10 +167,11 @@ function normalizeStoryRoute(route) {
   return {candidateCount, nodeIds, questIndex};
 }
 
-function probe(server, quest, actor, fixture) {
+function probe(server, quest, actor, fixture, withPrivateReferences = false) {
   const actors = [];
   const dialogue = fixture === "actor-dialogue";
   const participants = [];
+  const requested = [];
   let manifest;
   try {
     server.createActor(actor, dialogue ? [0, 0, 0] : [10000, 10000, 10000], 0, dialogue ? banneredMareCell : 0x3c);
@@ -200,9 +201,39 @@ function probe(server, quest, actor, fixture) {
     assert.ok(before.every(value => value == null), "Expected fresh campaign journals");
     let result;
     try {
-      result = fixture === "new-game-sequence"
-        ? server.probeQuestStartup(actor, quest.formId, quest.registration)
-        : server.probeQuestStartup(actor, quest.formId, ...participants);
+      for (;;) {
+        result = fixture === "new-game-sequence"
+          ? server.probeQuestStartup(actor, quest.formId, quest.registration)
+          : server.probeQuestStartup(actor, quest.formId, ...participants);
+        if (!withPrivateReferences) break;
+        assert.deepEqual(server.get(actor, journal), before[0], "Probe changed owner journal");
+        if (manifest) assert.deepEqual(server.get(actor, "campaignReferences"), manifest, "Probe changed private references");
+        if (result?.status !== "blocked" || result.blocker?.code !== "reference.materialization") break;
+        const original = result.blocker.requiredReference;
+        assert.ok(uint32(original) && original > 0 && original < 0xff000000 && original !== 0x14,
+          "Expected an exact non-player original from the native probe");
+        assert.ok(!requested.includes(original), "Native probe requested the same materialized reference");
+        const {record} = server.lookupEspmRecordById(original);
+        assert.ok(record && ["ACHR", "REFR"].includes(record.type) && !(record.flags & 0x20),
+          "Dependency is not a winning placed reference");
+        // The factory allocates at the authored position and may include linked markers.
+        // A worker owns the whole native world and drops object copies when it exits.
+        server.set(actor, "campaignReferences", {references:[original], encounterLevel:1});
+        const current = server.get(actor, "campaignReferences");
+        assert.ok(current?.schemaVersion === 1 && current.actor === actor && current.campaignOwner === actor &&
+          current.instance === instance && /^[0-9a-f]{32}$/.test(current.identity) &&
+          (!manifest || current.identity === manifest.identity), "Mismatched private campaign manifest");
+        const byOriginal = new Map(current.references.map(ref => [ref.original, ref]));
+        assert.equal(byOriginal.size, current.references.length);
+        for (const old of manifest?.references ?? []) assert.deepEqual(byOriginal.get(old.original), old);
+        const ref = byOriginal.get(original);
+        assert.ok(ref && uint32(ref.copy) && ref.copy >= 0xff000000 && ref.copy !== actor &&
+          ref.kind === (record.type === "ACHR" ? "actor" : "object") && !ref.deleted,
+          "Factory did not create a private copy of the requested original");
+        assert.equal(server.get(ref.copy, "worldInstance"), instance, "Copy belongs to another phase");
+        requested.push(original);
+        manifest = current;
+      }
     } catch (error) {
       return errorRow(quest, "probe.exception", error.message);
     } finally {
@@ -249,6 +280,7 @@ function probe(server, quest, actor, fixture) {
       ...(dialogue && result.storyAliasBindings !== undefined ? {storyAliasBindings: normalizeStoryAliases(result.storyAliasBindings)} : {}),
       ...(dialogue && result.storyUniqueActorBindings !== undefined
         ? {storyUniqueActorBindings: normalizeUniqueActorAliases(result.storyUniqueActorBindings)} : {}),
+      ...(withPrivateReferences ? { materializedReferences: requested } : {}),
       ...(result.blocker?.requiredReference ? {requiredReference:result.blocker.requiredReference} : {}),
       code: result.blocker?.code ?? "", detail: result.blocker?.detail ?? "" };
   } finally {
@@ -263,7 +295,7 @@ function attempt(server, quest, actor) {
 const send = message => new Promise((resolve, reject) =>
   process.send(message, error => error ? reject(error) : resolve()));
 
-async function work({ quests, addon, loadOrder, archives, scenario }) {
+async function work({ quests, addon, loadOrder, archives, scenario, withPrivateReferences }) {
   const { ScampServer } = require(addon);
   fs.mkdirSync("scripts");
   const server = new ScampServer(JSON.stringify({
@@ -276,7 +308,7 @@ async function work({ quests, addon, loadOrder, archives, scenario }) {
   for (const [i, quest] of quests.entries()) {
     const fixture = selectFixture(server, quest, scenario);
     await send({ start: quest.id, fixture });
-    await send({ row: probe(server, quest, 0xff001000 + i, fixture) });
+    await send({ row: probe(server, quest, 0xff001000 + i, fixture, withPrivateReferences) });
   }
 }
 
@@ -351,11 +383,15 @@ function writeReport(filename, contents) {
 async function main(args) {
   const options = Object.fromEntries(["catalog", "output", "markdown", "compare", "contrast", "scenario", "data-dir", "addon"]
     .map(key => [key, { type: "string" }]));
+  options["with-private-references"] = {type:"boolean"};
   const { values } = parseArgs({ args, options });
   if (!values.catalog || !values.output || !values.markdown)
-    throw new Error("Usage: node quest-startup-runner.cjs --catalog FILE --output FILE --markdown FILE [--scenario forced-start|actor-dialogue|new-game-sequence] [--compare FILE] [--contrast FORCED_BASELINE] [--data-dir DIR] [--addon FILE]");
+    throw new Error("Usage: node quest-startup-runner.cjs --catalog FILE --output FILE --markdown FILE [--scenario forced-start|actor-dialogue|new-game-sequence] [--with-private-references] [--compare FILE] [--contrast FORCED_BASELINE] [--data-dir DIR] [--addon FILE]");
   const scenario = values.scenario ?? "forced-start";
   if (!["forced-start", "actor-dialogue", "new-game-sequence"].includes(scenario)) throw new Error("Unknown startup scenario");
+  const withPrivateReferences = values["with-private-references"] ?? false;
+  if (withPrivateReferences && scenario !== "new-game-sequence")
+    throw new Error("--with-private-references requires --scenario new-game-sequence");
   if (values.contrast && scenario !== "actor-dialogue") throw new Error("--contrast requires --scenario actor-dialogue");
   const read = filename => JSON.parse(fs.readFileSync(filename, "utf8"));
   const catalog = read(values.catalog);
@@ -391,11 +427,14 @@ async function main(args) {
   const rows = [];
   while (rows.length < quests.length) {
     const batch = quests.slice(rows.length, rows.length + batchSize);
-    rows.push(...await runBatch(batch, { addon, loadOrder, archives, scenario }));
+    rows.push(...await runBatch(batch, { addon, loadOrder, archives, scenario, withPrivateReferences }));
   }
   assert.equal(rows.length, quests.length);
   const provenance = { mode: scenario, sources, addonSha256: await hashFile(addon),
     catalogRecords: catalog.summary.questRecords, excludedDeleted: selected.deleted, discardedCampaigns: true };
+  if (withPrivateReferences) provenance.privateReferenceFixture = {
+    source: "native reference.materialization", encounterLevel: 1, placement: "authored"
+  };
   if (sequence) provenance.newGameSequence = {sources: sequence.sources, sequences: sequence.sequences,
     counts: sequence.counts, unresolved: sequence.entries.filter(e => e.status !== "registered"),
     flagOnly: sequence.flagOnly};
@@ -411,7 +450,7 @@ async function main(args) {
   if (report.summary.error) process.exitCode = 1;
 }
 
-module.exports = { selectQuests, verifySources, selectFixture, attempt };
+module.exports = { selectQuests, verifySources, selectFixture, probe, attempt };
 if (require.main === module) {
   if (process.send && process.argv[2] === "--worker") {
     process.once("message", config => work(config).then(() => process.exit(0)).catch(async error => {
