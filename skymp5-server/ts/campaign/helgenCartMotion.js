@@ -22,10 +22,14 @@ const openingReferences = Object.freeze([
 ]);
 const dynamicId = id => Number.isInteger(id) && id >= 0xff000000 && id <= 0xffffffff;
 
+function partyRiders(owner, state) {
+  if (state.leader === null && state.members.length === 0) return [owner];
+  return state.leader === owner ? state.members : [];
+}
+
 function seatsForParty(owner, state, convoy = false) {
-  const members = state.leader === null && state.members.length === 0 ? [owner] : state.members;
-  if ((state.leader !== null ? state.leader !== owner : state.members.length !== 0) || !members.includes(owner) ||
-      !members.every(dynamicId) || new Set(members).size !== members.length)
+  const members = partyRiders(owner,state);
+  if (!members.includes(owner) || !members.every(dynamicId) || new Set(members).size !== members.length)
     throw Error("A carriage run requires the current party leader");
   if (members.length > (convoy ? 32 : prisoners.length + 1))
     throw Error(convoy ? "A rehearsal convoy seats at most 32 players" : "Helgen has seats for at most four players");
@@ -280,4 +284,4 @@ class HelgenCartMotion {
     }
   }
 }
-module.exports = {HelgenCartMotion, helgenSeatCapacity:prisoners.length + 1, helgenCartOriginals:seatReferences, helgenOpeningOriginals:openingReferences};
+module.exports = {HelgenCartMotion, partyRiders, helgenSeatCapacity:prisoners.length + 1, helgenCartOriginals:seatReferences, helgenOpeningOriginals:openingReferences};

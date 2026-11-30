@@ -1,15 +1,17 @@
 "use strict";
 
 const questKey = "3372b:Skyrim.esm";
+const {partyRiders} = require("./helgenCartMotion");
 
 // Only the host's own visit can start seating. A successful admission consumes
 // this visit so losing a guest or rejecting a mount cannot reseat the party.
 class HelgenWagonStages {
-  constructor(authority, carts, readJournal, now = () => performance.now()) {
+  constructor(authority, carts, readJournal, now = () => performance.now(), soloBoarding = (owner) => false) {
     this.authority = authority;
     this.carts = carts;
     this.readJournal = readJournal;
     this.now = now;
+    this.soloBoarding = soloBoarding;
     this.admissions = new WeakMap();
   }
 
@@ -22,8 +24,8 @@ class HelgenWagonStages {
       const next = {retryAt: now + 1000, error: admission?.error};
       this.admissions.set(visit, next);
       try {
-        const party = this.authority.snapshot(actor);
-        if (party.leader !== actor || party.members.length < 2) continue;
+        const riders = partyRiders(actor,this.authority.snapshot(actor));
+        if (riders.length < 2 && !(riders.length === 1 && riders[0] === actor && this.soloBoarding(actor))) continue;
         const quest = this.readJournal(actor)?.quests?.[questKey];
         // At 39/41 the original horses finish their last packages. Never
         // start a new moving seat sequence at the gate or after dismount.

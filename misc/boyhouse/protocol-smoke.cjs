@@ -8,8 +8,8 @@ const projection = process.argv.includes("--projection");
 const rehearsal = process.argv.includes("--helgen-wagon-rehearsal");
 const wagonGroup = process.argv.slice(2).find(arg => arg.startsWith("--wagon-party="));
 const wagonCount = wagonGroup ? Number(wagonGroup.slice("--wagon-party=".length)) : 2;
-if (wagonGroup && (!rehearsal || !Number.isInteger(wagonCount) || wagonCount < 2 || wagonCount > 32))
-  throw Error("--wagon-party=2..32 requires --helgen-wagon-rehearsal");
+if (wagonGroup && (!rehearsal || !Number.isInteger(wagonCount) || wagonCount < 1 || wagonCount > 32))
+  throw Error("--wagon-party=1..32 requires --helgen-wagon-rehearsal");
 if (rehearsal && (!projection || process.argv.slice(2).some(arg => !["--projection","--helgen-wagon-rehearsal",wagonGroup].includes(arg))))
   throw Error("--helgen-wagon-rehearsal requires its own disposable projection server");
 const seatStages = process.argv.includes("--helgen-seat-stages");

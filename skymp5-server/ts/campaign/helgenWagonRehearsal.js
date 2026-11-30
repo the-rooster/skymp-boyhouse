@@ -2,7 +2,7 @@
 
 const path = require("node:path");
 const {lstatSync} = require("node:fs");
-const {helgenCartOriginals, helgenOpeningOriginals} = require("./helgenCartMotion");
+const {helgenCartOriginals, helgenOpeningOriginals, partyRiders} = require("./helgenCartMotion");
 const {HelgenRehearsalCarts,sites} = require("./helgenRehearsalCarts");
 const quest = 0x3372b;
 const rideMs = 40000, haltMs = 8000;
@@ -34,8 +34,8 @@ class HelgenWagonRehearsal {
   }
 
   validateSize(count) {
-    if (!Number.isInteger(count) || count < 2 || count > 32)
-      throw Error("Form a ready party of two to 32 for the parked wagon rehearsal.");
+    if (!Number.isInteger(count) || count < 1 || count > 32)
+      throw Error("The parked wagon rehearsal seats one to 32 players.");
   }
 
   launch(owner, actors) {
@@ -48,6 +48,8 @@ class HelgenWagonRehearsal {
   }
 
   isArmed(owner) { return this.groups.get(owner)?.phase === "boarding"; }
+
+  isSoloBoarding(owner) { return this.isArmed(owner) && this.groups.get(owner).members.length === 1; }
 
   closeJournal(owner) {
     const server = this.server;
@@ -93,7 +95,7 @@ class HelgenWagonRehearsal {
     const allocations = server.get(owner,"private.boyhouse.referenceAllocations").copies;
     // Put the occupied private stand-ins in view at the near cart. Their
     // released presentation resumes at these same positions after dismount.
-    const occupied = Math.min(3,members.length);
+    const occupied = members.length === 1 ? 0 : Math.min(3,members.length);
     const copies = helgenCartOriginals.slice(0,2+occupied).map(original => {
       const copy = server.getIdFromDesc(allocations[server.getDescFromId(original)]);
       const binding = server.get(copy,"private.indexed.boyhouse.campaignReference");
@@ -117,16 +119,17 @@ class HelgenWagonRehearsal {
     this.overflow.create(group,copies[0],extras);
     const rear = server.get(copies[1],"locationalData");
     for (const [i,member] of members.entries()) {
-      const wagon = i >= 4 ? extras[Math.floor((i-4)/4)] : i === 0 && members.length >= 4 ? rear : cart;
+      const playerSeat = i === 0 && (members.length === 1 || members.length >= 4);
+      const wagon = i >= 4 ? extras[Math.floor((i-4)/4)] : playerSeat ? rear : cart;
       server.set(member.actor,"locationalData",{...cart,pos:alongside(wagon,-135,(i%4-1)*65),rot:[0,0,(wagon.rot[2]+90)%360]});
     }
   }
 
   advance(group) {
     const {owner, members} = group, server = this.server;
-    const party = this.authority.snapshot(owner);
-    if (party.leader !== owner || party.members.length !== members.length ||
-        !members.every(m => party.members.includes(m.actor) && server.isConnected(m.user) &&
+    const riders = partyRiders(owner,this.authority.snapshot(owner));
+    if (riders.length !== members.length ||
+        !members.every(m => riders.includes(m.actor) && server.isConnected(m.user) &&
           server.getUserGuid(m.user) === m.guid && server.getUserActor(m.user) === m.actor))
       throw Error("The original party or its connection changed");
     if (group.phase === "creation") {

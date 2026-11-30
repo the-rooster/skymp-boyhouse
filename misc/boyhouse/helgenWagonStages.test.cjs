@@ -33,3 +33,22 @@ test("private seating requires the original recorded wagon stage before arrival"
     assert.deepEqual(state.calls,[]);
   }
 });
+
+test("the solo stage observer only admits a specifically armed private rehearsal owner",() => {
+  const owner = 200, guest = 201, visit = {owner,area:"helgen"};
+  const authority = {visits:new Map([[owner,visit]]),snapshot:() => ({leader:null,members:[]})};
+  const calls = [], carts = {active:() => false,begin:actor => calls.push(actor)};
+  const journal = () => ({quests:{"3372b:Skyrim.esm":{running:true,stages:[12],stage:12}}});
+  let clock = 0, armed = false;
+  new HelgenWagonStages(authority,carts,journal).poll();
+  const watcher = new HelgenWagonStages(authority,carts,journal,() => clock,actor => armed && actor === owner);
+  watcher.poll();
+  assert.deepEqual(calls,[]);
+  armed=true; clock+=1000;
+  authority.snapshot = () => ({leader:guest,members:[guest,owner]});
+  watcher.poll();
+  assert.deepEqual(calls,[]);
+  authority.snapshot = () => ({leader:null,members:[]});
+  clock+=1000; watcher.poll(); clock+=1000; watcher.poll();
+  assert.deepEqual(calls,[owner]);
+});

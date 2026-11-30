@@ -56,6 +56,7 @@ class CampaignLobby {
       })),
       inviteFrom:invitation && invitation.expires > this.now() ? invitation.leader : null,
       openingAvailable:!openingReason, openingReason,
+      ...(this.adapter.wagonRehearsal ? {wagonRehearsal:true} : {}),
       ...(error ? {error} : {}),
     });
   }

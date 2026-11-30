@@ -195,7 +195,8 @@ export class CampaignInstances implements System {
         });
         if (config.helgenWagonSeats === true)
           this.helgenStages = new HelgenWagonStages(this.authority, carts,
-            (owner: number) => api.get(owner,"questJournal"));
+            (owner: number) => api.get(owner,"questJournal"), undefined,
+            (owner: number) => this.rehearsal?.isSoloBoarding(owner) === true);
         api.beginHelgenCartMotion = (owner: number) => carts.begin(owner);
         if (config.helgenWagonRehearsal === true)
           this.rehearsal = new HelgenWagonRehearsal(api, this.authority, carts);
@@ -210,6 +211,7 @@ export class CampaignInstances implements System {
             console.error("Lobby packet delivery failed", user, error);
             if (ctx.svr.isConnected(user)) ctx.svr.kick(user);
           },
+          wagonRehearsal: !!this.rehearsal,
           openingCapacity: config.helgenWagonSeats === true ? helgenSeatCapacity : undefined,
           openingAvailable: () => typeof ctx.startCampaignOpening === "function",
           launch: (group: {user:number; spawn:() => number}[], opening: boolean) => {

@@ -10,9 +10,11 @@ module.exports = async ({server,packet,sleep,finishCreation,party,bystander,unti
   const phase = "campaign:"+host.actor+":helgen";
   const journal = () => server.get(host.actor,"questJournal").quests["3372b:Skyrim.esm"];
   await finishCreation(host);
-  await sleep(400);
-  assert.equal(server.get(host.actor,"worldInstance"),"");
-  assert.ok(!journal()?.stages?.includes(12));
+  if (party.length > 1) {
+    await sleep(400);
+    assert.equal(server.get(host.actor,"worldInstance"),"");
+    assert.ok(!journal()?.stages?.includes(12));
+  }
   await Promise.all(party.slice(1).map(finishCreation));
   await until("private baselines and wagon reservations",() => {
     for (const p of party) {
@@ -23,7 +25,7 @@ module.exports = async ({server,packet,sleep,finishCreation,party,bystander,unti
         p.privateManifest = manifest;
         const models = p.replica.preparedBaseline().messages.filter(m => m.type === "createActor" || m.refrId);
         p.baselineModels = new Set(models.map(m => m.refrId));
-        for (const original of [0xb9df3,0xbb970,0x654f0,0x654ef]) {
+        for (const original of (party.length === 1 ? [0xb9df3,0xbb970] : [0xb9df3,0xbb970,0x654f0,0x654ef])) {
           const ref = manifest.references.find(r => r.original === original);
           assert.ok(ref && !ref.disabled && !ref.deleted && ref.copy >= 0xff000000);
           assert.ok(models.some(m => m.refrId === ref.copy),"Missing visible wagon fixture copy in baseline: "+original);
@@ -70,9 +72,21 @@ module.exports = async ({server,packet,sleep,finishCreation,party,bystander,unti
   }
   assert.equal(journal().stage,12);
   const poses = begin.copies.map(copy => [server.get(copy,"pos"),server.get(copy,"angle")]);
-  const prisoners = [0x654f0,0x654ef].map(original => host.privateManifest.references.find(ref => ref.original === original).copy);
+  if (party.length === 1) {
+    assert.deepEqual(begin.seats,[{actor:host.actor,slot:0}]);
+    const pos = server.get(host.actor,"pos");
+    assert.ok(Math.hypot(...pos.map((v,i) => v-poses[1][0][i])) < 200);
+    for (const original of [0x654f0,0x654ef,0x654ee]) {
+      const copy = host.privateManifest.references.find(ref => ref.original === original).copy;
+      const data = server.lookupEspmRecordById(original).record.fields.find(f => f.type === "DATA");
+      const source = Buffer.from(data.data);
+      const saved = server.get(copy,"pos");
+      assert.ok(saved.every((v,i) => Math.abs(v-source.readFloatLE(i*4)) < 1));
+    }
+  }
+  const prisoners = (party.length === 1 ? [] : [0x654f0,0x654ef]).map(original => host.privateManifest.references.find(ref => ref.original === original).copy);
   const locations = prisoners.map(copy => server.get(copy,"pos"));
-  assert.notDeepEqual(locations[0],locations[1]);
+  if (locations.length === 2) assert.notDeepEqual(locations[0],locations[1]);
   for (const pos of locations) assert.ok(Math.hypot(...pos.map((v,i) => v-poses[0][0][i])) < 300);
   await until("parked host drive",() => host.carts.some(m => m.op === "drive" && m.parked === true));
   const started = performance.now();

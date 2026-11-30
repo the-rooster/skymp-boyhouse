@@ -61,6 +61,7 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
   const held = p => !server.getUserActor(p.user) && server.getGameplayBlocked(p.user);
   assert.ok(players.every(held));
   assert.equal(leader.state.openingAvailable, false);
+  assert.equal(leader.state.wagonRehearsal === true, rehearsal);
   for (const member of party.slice(1)) {
     act(leader, "invite", {target:member.state.self});
     await until("party invitation", () => member.state.inviteFrom === leader.state.self);
@@ -68,10 +69,11 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
     await until("party membership", () => leader.state.players.find(row => row.id === member.state.self)?.leader === leader.state.self);
     if (size > 2) await sleep(160);
   }
-  act(leader, "ready", {ready:true});
+  if (size > 1) act(leader, "ready", {ready:true});
   act(leader, "explore");
   await until("unready rejection", () => leader.errors.some(e => /ready/i.test(e)));
   assert.ok(players.every(held));
+  if (size === 1) act(leader, "ready", {ready:true});
   for (const member of party.slice(1)) act(member, "ready", {ready:true});
   await until("all members ready", () => leader.state.players.filter(row => row.ready).length === size);
   act(leader, "start");
@@ -86,7 +88,7 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
     assert.ok(baseline.messages.some(msg => msg.isMe && msg.refrId === baseline.actor));
     packet(p.bot, p.replica.applied(p.replica.version));
   }
-  await until("two released world gates", () => party.every(p => p.replica.ready && !server.getGameplayBlocked(p.user)));
+  await until("released world gates", () => party.every(p => p.replica.ready && !server.getGameplayBlocked(p.user)));
   if (bystander) assert.ok(held(bystander));
   if (rehearsal) {
     await require("./helgen-wagon-rehearsal-smoke.cjs")({server,packet,sleep,finishCreation,party,bystander,until});
