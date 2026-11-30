@@ -8,7 +8,7 @@ import zlib
 
 from quest_catalog import MASTERS
 from quest_dependencies import (ScriptGraph, analyze, capability_status, fingerprint,
-                                load_records, load_scripts, read_registry,
+                                dialogue_stage_sources, load_records, load_scripts, read_registry,
                                 stable_form, summarize_record)
 from quest_formats import bsa_scripts, inflate, pex, plugin_records, vmad
 from test_quest_catalog import field, record
@@ -151,6 +151,37 @@ class FormatTests(unittest.TestCase):
                     vmad(data[:end])
             with self.assertRaises(ValueError):
                 vmad(data + b"\0")
+
+    def test_dialogue_stage_requires_the_selected_info_and_its_own_quest(self):
+        def method(name, receiver, dest, *args):
+            return 23, [(1, name), (1, receiver), (1, dest), (3, len(args)), *args]
+
+        getter = method("GetOwningQuest", "self", "q")
+        stage = method("SetStage", "q", "result", (3, 20))
+        def object_for(code):
+            return pex(make_pex("tif", "topicinfo", funcs=[
+                {"name": "fragment_0", "types": {"q": "quest"}, "code": code}]))
+
+        binding = {"script": "tif", "function": "fragment_0", "event": 1}
+        quest = {"id": "q", "stages": {10, 20}}
+        topic = {"type": "DIAL", "id": "t", "owners": {"q"}, "deleted": False, "dialogueBranch": "b"}
+        info = {"type": "INFO", "topic": "t", "deleted": False, "bindings": [binding], "attachedScripts": ["tif"]}
+        index = {"t": topic, "i": info, "b": {"type": "DLBR", "id": "b", "deleted": False}}
+        def sources(code):
+            return dialogue_stage_sources(quest, index, ["i"], object_for(code))
+
+        self.assertEqual(sources([getter, stage]), [{"info": "i", "topic": "t", "branch": "b",
+                         "stage": 20, "event": "end", "instruction": 1}])
+        for code in ([stage], [getter, (13, [(1, "q"), (1, "other")]), stage],
+                     [getter, (20, [(3, 2)]), stage],
+                     [getter, method("SetStage", "other", "result", (3, 20))],
+                     [getter, method("SetStage", "q", "result", (1, "computed"))]):
+            self.assertEqual(sources(code), [])
+        index["b"]["deleted"] = True
+        self.assertEqual(sources([getter, stage]), [])
+        index["b"]["deleted"] = False
+        info["attachedScripts"] = []
+        self.assertEqual(sources([getter, stage]), [])
 
     def test_optional_vmad_tail_and_removed_script(self):
         self.assertEqual(vmad(make_vmad([vmad_script("removed", status=3)]))["scripts"], [])

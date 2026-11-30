@@ -154,6 +154,8 @@ def summarize_record(typ, flags, form, values, groups, origins, plugin):
                 feature("alias.scripts", where)
                 ref(binding["object"]["form"], where)
                 scripts.extend(binding["scripts"])
+            if typ == "INFO":
+                result["attachedScripts"] = [script["name"] for script in scripts]
             for fragment in metadata["fragments"]:
                 result["roots"].add(fragment["script"])
                 result["bindings"].append(fragment)
@@ -230,6 +232,12 @@ def summarize_record(typ, flags, form, values, groups, origins, plugin):
             ref(u32(data), where)
     if alias is not None:
         raise ValueError("Unterminated quest alias")
+    if typ == "DIAL":
+        # Authored custom dialogue topics belong to a dialogue branch.
+        signatures = [data for tag, data in values if tag == b"SNAM"]
+        branches = [data for tag, data in values if tag == b"BNAM"]
+        if signatures == [b"CUST"] and len(branches) == 1:
+            result["dialogueBranch"] = stable_form(u32(branches[0]), origins)
     if typ == "INFO":
         parents = [label for kind, label in groups if kind == 7]
         if parents:
@@ -448,6 +456,36 @@ def family(cap):
     return cap.split(".")[0].split(":")[0]
 
 
+def dialogue_stage_sources(quest, index, children, objects):
+    sources = []
+    for key in sorted(children):
+        info = index[key]
+        if info["type"] != "INFO" or info["deleted"]:
+            continue
+        topic = index.get(info.get("topic"))
+        if (not topic or topic["type"] != "DIAL" or topic["deleted"]
+                or topic["owners"] != {quest["id"]} or not topic.get("dialogueBranch")):
+            continue
+        branch = index.get(topic["dialogueBranch"])
+        if not branch or branch["type"] != "DLBR" or branch["deleted"]:
+            continue
+        for binding in info["bindings"]:
+            name = binding["script"]
+            if info.get("attachedScripts", []).count(name) != 1 or binding.get("event") not in (0, 1):
+                continue
+            obj = objects.get(name, {})
+            if obj.get("parent") != "topicinfo":
+                continue
+            matches = [f for f in obj["functions"] if f["name"] == binding["function"] and not f["state"]]
+            if len(matches) != 1:
+                continue
+            for site in matches[0].get("ownerStages", []):
+                if site["stage"] in quest["stages"]:
+                    sources.append({"info": key, "topic": topic["id"], "branch": branch["id"],
+                                    "event": ("begin", "end")[binding["event"]], **site})
+    return sources
+
+
 def analyze(index, objects, registry, parse_failures=None):
     parse_failures = parse_failures or {}
     children = defaultdict(set)
@@ -531,6 +569,7 @@ def analyze(index, objects, registry, parse_failures=None):
         rows.append({"id": key, "editorId": quest["editorId"], "winningPlugin": quest["plugin"],
                      "status": "untested", "analysisComplete": False,
                      "stages": sorted(quest["stages"]), "objectives": sorted(quest["objectives"]),
+                     "dialogueStageSources": dialogue_stage_sources(quest, index, children[key], objects),
                      "recordCount": len(seen), "scriptRoots": sorted(roots),
                      "runtimeDispatch": {"siteCount": len(traced["dynamicSites"]),
                                          "examples": sorted(traced["dynamicSites"])[:10]},
@@ -553,6 +592,8 @@ def analyze(index, objects, registry, parse_failures=None):
             "scope": "Five owned masters; includes helper quests; conservative potential dependencies",
             "analysisLimitations": GLOBAL_GAPS,
             "summary": {"questRecords": len(rows), "deletedQuestRecords": sum(q["status"] == "excluded-deleted" for q in rows),
+                        "dialogueStageSites": sum(len(q.get("dialogueStageSources", ())) for q in rows),
+                        "questsWithDialogueStageSources": sum(bool(q.get("dialogueStageSources")) for q in rows),
                         "certifiedPlayable": 0, "capabilities": len(ranked),
                         "questsWithUnknowns": sum(bool(q["unknowns"]) for q in rows),
                         "questsWithRuntimeDispatch": sum(bool(q.get("runtimeDispatch", {}).get("siteCount")) for q in rows),
@@ -571,6 +612,9 @@ def markdown(report):
              f"- Quests with explicit unresolved dependencies: **{summary['questsWithUnknowns']}**.",
              f"- Quests with runtime-dependent dispatch sites: **{summary['questsWithRuntimeDispatch']}**.",
              f"- Record IDs not indexed: **{sum(len(s['unindexedRecords']) for s in report['sources'])}** (listed in JSON).",
+             f"- Original custom-dialogue fragments with direct quest-stage calls: "
+             f"**{summary['dialogueStageSites']} sites across {summary['questsWithDialogueStageSources']} quests**. "
+             "Per-quest entries identify the topic, response, branch, begin/end event and stage.",
              "- Certified playable quests: **0**. Every active catalog entry remains untested.", "",
              "## Missing shared systems", "",
              "| Capability | Quest records affected |",
