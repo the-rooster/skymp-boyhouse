@@ -8,8 +8,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skymp-quest-reward-'));
 fs.mkdirSync(path.join(dir, 'data', 'scripts'), { recursive: true });
 const masters = ['Skyrim.esm', 'Update.esm', 'Dawnguard.esm', 'HearthFires.esm', 'Dragonborn.esm'];
 const rewards = [
-  { key: '53306:Skyrim.esm', refs: [0x19dd3, 0x19e03], base: 0x3c514, count: 1 },
-  { key: 'e49e7:Skyrim.esm', refs: [0x19e09, 0xdb28d], base: 0xf, count: 500 },
+  { key: '53306:Skyrim.esm', refs: [0x19dd3, 0x19e03], base: 0x3c514, count: 1, friend: "1337b:Skyrim.esm" },
+  { key: 'e49e7:Skyrim.esm', refs: [0x19e09, 0xdb28d], base: 0xf, count: 500, friend: "136c3:Skyrim.esm" },
 ];
 const server = new ScampServer(JSON.stringify({
   port: 0, maxPlayers: 8, listenHost: '127.0.0.1', offlineMode: true, npcEnabled: false,
@@ -23,7 +23,7 @@ server.attachSaveStorage();
 let nextActor = 0xff001cd1;
 const journal = 'private.boyhouse.questJournal';
 function verify(reward, legacy = false) {
-  const { key, refs, base, count } = reward;
+  const { key, refs, base, count, friend } = reward;
   const actor = nextActor++;
   const quest = server.getIdFromDesc(key);
   server.createActor(actor, [12, 15, 0], 0, 60, actor - 0xff000000, true);
@@ -42,19 +42,20 @@ function verify(reward, legacy = false) {
   for (const stage of [20, 30]) execute(stage);
   const beforeJournal = server.get(actor, journal);
   const beforeInventory = server.get(actor, 'inventory');
-  try {
-    execute(200);
-  } catch (error) {
-    assert.match(error.message, legacy ? /saved campaign player level/
-                                       : /Nested quest lifecycle/);
+  if (legacy) {
+    assert.throws(() => execute(200), /saved campaign player level/);
     assert.deepEqual(server.get(actor, journal), beforeJournal);
     assert.deepEqual(server.get(actor, 'inventory'), beforeInventory);
     assert.equal(progress().stage, 30);
-    console.log(key, 'stage 200 rolled back:', error.message);
     return;
   }
-  assert.equal(legacy, false);
+  execute(200);
+  const final = server.get(actor, journal);
+  assert.equal(progress().running, false);
+  assert.equal(progress().completed, true);
   assert.ok(progress().stages.includes(200));
+  assert.equal(final.vm.playerRelationships[friend], 2);
+  assert.ok(Object.keys(final.vm.aliases).every(alias => !alias.startsWith(key + "/alias:")));
   const amount = inventory => inventory.entries.filter(e => e.baseId === base)
     .reduce((total, e) => total + e.count, 0);
   assert.equal(amount(server.get(actor, 'inventory')), amount(beforeInventory) + count);
