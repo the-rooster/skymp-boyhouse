@@ -65,6 +65,8 @@ async function exercise(mode, dir) {
     assert.deepEqual(ledger(owner), initial);
     const captured = server.getCampaignStoryHandoff(owner);
     assert.deepEqual(captured, {status:"ready", revision:0, handoff:null});
+    const delayedObservation = server.captureCampaignActorDialogue(owner, ...speakers(owner));
+    assert.throws(() => server.captureCampaignActorDialogue(owner, speakers(outsider)[0], speakers(owner)[1]), /phase|campaign|cell/);
     const result = server.startCampaignActorDialogue(owner, ...speakers(owner), 100, captured.revision);
     assert.equal(result.status, "submitted", JSON.stringify(result));
     assert.equal(result.storySelection.questId, quest);
@@ -72,6 +74,8 @@ async function exercise(mode, dir) {
     assert.equal(ledger(outsider).story.schedule.revision, 0);
     const handoff = await durable(owner);
     assert.equal(handoff.sequence, 1);
+    assert.equal(delayedObservation().blocker.code, "story.stale-event");
+    assert.equal(delayedObservation().blocker.code, "story.stale-event");
     assert.equal(handoff.questId, quest);
     assert.equal(handoff.sceneId, scene);
     assert.deepEqual(handoff.scenePlan.lines.map(line => line.topicId), topics);
@@ -87,8 +91,16 @@ async function exercise(mode, dir) {
     assert.equal(saved.story.schedule.nodes[key(0x18955)].runs[key(quest)].hour, 100);
     assert.deepEqual(saved.story.schedule.random, initial.story.schedule.random);
     assert.equal(start(owner, 110).blocker.code, "scene.pending");
+    assert.throws(() => server.captureCampaignActorDialogue(owner, ...speakers(owner)), /pending scene handoff/);
     assert.deepEqual(ledger(owner), saved);
-    const independent = server.startCampaignActorDialogue(outsider, ...speakers(outsider).reverse(), 7);
+    const observed = server.captureCampaignActorDialogue(outsider, ...speakers(outsider).reverse());
+    const beforeObservation = ledger(outsider).story.clockUtcMs;
+    assert.throws(() => observed(999999999), /no arguments/);
+    const independent = observed();
+    assert.equal(observed().blocker.code, "story.stale-event");
+    const timed = ledger(outsider).story;
+    assert.ok(timed.clockUtcMs >= beforeObservation);
+    assert.equal(timed.schedule.gameHours, (timed.clockUtcMs - beforeObservation) / 3600000);
     assert.equal(independent.status, "submitted", JSON.stringify(independent));
     const other = await durable(outsider);
     assert.equal(other.sequence, 1);

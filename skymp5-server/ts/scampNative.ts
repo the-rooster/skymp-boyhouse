@@ -107,6 +107,8 @@ export interface ScampServer {
   getWorldBaseline(userId: number, packetEpoch: string): WorldBaseline;
   resumeCampaignActor(userId: number, actorId: number, expectedPhase: string,
     area: CampaignResumeArea): CampaignResumeState | null;
+  captureCampaignActorDialogue(ownerId: number, firstNpc: number, secondNpc: number):
+    () => ReturnType<ScampServer["startCampaignActorDialogue"]> | {status: "clock-initialized"};
   startCampaignActorDialogue(ownerId: number, firstNpc: number, secondNpc: number, gameHours: number, expectedRevision?: number):
     | {status: "submitted"; sequence: number; storyDialogueDelivery?: {
         location: number; actor1Original: number; actor2Original: number;

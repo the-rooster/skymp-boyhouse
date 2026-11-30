@@ -28,6 +28,7 @@
 #include <antigo/Context.h>
 #include <antigo/ExecutionData.h>
 #include <antigo/ResolvedContext.h>
+#include <array>
 #include <cassert>
 #include <cctype>
 #include <database_drivers/DatabaseFactory.h>
@@ -140,6 +141,8 @@ Napi::Object ScampServer::Init(Napi::Env env, Napi::Object exports)
                      &ScampServer::GetCampaignSceneDialoguePlan),
       InstanceMethod("getCampaignSceneDialoguePlanV2",
                      &ScampServer::GetCampaignSceneDialoguePlanV2),
+      InstanceMethod("captureCampaignActorDialogue",
+                     &ScampServer::CaptureCampaignActorDialogue),
       InstanceMethod("startCampaignActorDialogue",
                      &ScampServer::StartCampaignActorDialogue),
       InstanceMethod("getCampaignStoryHandoff",
@@ -2105,6 +2108,85 @@ bool ScampServer::StorySaveReady(uint32_t actor)
   return true;
 }
 
+Napi::Value ScampServer::CaptureCampaignActorDialogue(
+  const Napi::CallbackInfo& info)
+{
+  try {
+    if (info.Length() != 3)
+      throw std::invalid_argument("Expected campaign owner and two NPCs");
+    const auto id = ProbeFormId(info[0]);
+    if (!StorySaveReady(id))
+      throw std::runtime_error("Campaign story save is pending");
+    auto& world = partOne->worldState;
+    const auto form = world.LookupFormByIdNoLoad(id);
+    auto* owner = form ? form->AsActor() : nullptr;
+    if (!owner)
+      throw std::invalid_argument("Missing campaign owner");
+    const auto dialogue =
+      ProbeDialogue(*partOne, startupRoutes, info[1], info[2]);
+    const auto observation =
+      QuestScriptRuntime::CaptureActorDialogue(*owner, dialogue);
+    const auto cell = owner->GetCellOrWorld();
+    struct Participant
+    {
+      uint32_t id;
+      uint64_t epoch;
+      std::weak_ptr<MpForm> form;
+    };
+    const auto capture = [&](MpActor& actor) {
+      return Participant{ actor.GetFormId(), actor.GetWorldInstanceEpoch(),
+                          world.LookupFormByIdNoLoad(actor.GetFormId()) };
+    };
+    const std::array<Participant, 3> participants{ capture(*owner),
+                                                   capture(dialogue.actor1),
+                                                   capture(dialogue.actor2) };
+    // Keep the JS server wrapper alive but never retain the observed actors.
+    // The closure cannot be serialized into a client packet or reused after
+    // restart.
+    const auto wrapper = std::make_shared<Napi::ObjectReference>(
+      Napi::Persistent(info.This().As<Napi::Object>()));
+    return Napi::Function::New(
+      info.Env(),
+      [this, wrapper, observation, participants, cell,
+       used = false](const Napi::CallbackInfo& call) mutable -> Napi::Value {
+        try {
+          if (call.Length())
+            throw std::invalid_argument(
+              "A captured event accepts no arguments");
+          const auto stale = [&] {
+            return NapiHelper::ParseJson(
+              call.Env(),
+              nlohmann::json{ { "status", "blocked" },
+                              { "blocker",
+                                { { "code", "story.stale-event" },
+                                  { "detail",
+                                    "Story observation was consumed or its "
+                                    "participants changed" } } } });
+          };
+          if (used)
+            return stale();
+          used = true;
+          for (const auto& participant : participants) {
+            const auto current =
+              partOne->worldState.LookupFormByIdNoLoad(participant.id);
+            auto* actor = current ? current->AsActor() : nullptr;
+            if (!actor || current != participant.form.lock() ||
+                actor->GetWorldInstanceEpoch() != participant.epoch ||
+                actor->GetCellOrWorld() != cell)
+              return stale();
+          }
+          return SubmitCampaignActorDialogue(
+            call.Env(), participants[0].id, participants[1].id,
+            participants[2].id, {}, {}, &observation);
+        } catch (const std::exception& e) {
+          throw Napi::Error::New(call.Env(), e.what());
+        }
+      });
+  } catch (const std::exception& e) {
+    throw Napi::Error::New(info.Env(), e.what());
+  }
+}
+
 Napi::Value ScampServer::StartCampaignActorDialogue(
   const Napi::CallbackInfo& info)
 {
@@ -2122,45 +2204,56 @@ Napi::Value ScampServer::StartCampaignActorDialogue(
         throw std::invalid_argument("Invalid captured story revision");
       expectedRevision = static_cast<uint64_t>(revision);
     }
-    const auto id = ProbeFormId(info[0]);
-    if (!StorySaveReady(id))
-      throw std::runtime_error("Campaign story save is pending");
-    auto& world = partOne->worldState;
-    auto lifetime = world.LookupFormByIdNoLoad(id);
-    auto* owner = lifetime ? lifetime->AsActor() : nullptr;
-    if (!owner)
-      throw std::invalid_argument("Missing campaign owner");
-    // Keep the event participants alive across storage capability callbacks;
-    // the runtime independently validates registration, identity and phase.
-    const auto first = world.LookupFormByIdNoLoad(ProbeFormId(info[1]));
-    const auto second = world.LookupFormByIdNoLoad(ProbeFormId(info[2]));
-    if (!first || !second)
-      throw std::invalid_argument("Missing story dialogue participant");
-    const auto dialogue =
-      ProbeDialogue(*partOne, startupRoutes, info[1], info[2]);
-    if (!startupScenes)
-      startupScenes.emplace(world.GetEspm().GetBrowser());
-    if (!startupScripts)
-      startupScripts = QuestScriptRuntime::LoadScripts(world);
-    storySaves.emplace(id,
-                       nullptr); // a reentrant trusted caller must wait too
-    try {
-      auto start = QuestScriptRuntime::StartActorDialogue(
-        *owner, dialogue, *startupScenes, *startupScripts,
-        info[3].As<Napi::Number>().DoubleValue(), expectedRevision);
-      if (start.receipt)
-        storySaves.at(id) = std::move(start.receipt);
-      else
-        storySaves.erase(id);
-      return NapiHelper::ParseJson(info.Env(), start.result.dump());
-    } catch (...) {
-      if (auto found = storySaves.find(id);
-          found != storySaves.end() && !found->second)
-        storySaves.erase(found);
-      throw;
-    }
+    return SubmitCampaignActorDialogue(
+      info.Env(), ProbeFormId(info[0]), ProbeFormId(info[1]),
+      ProbeFormId(info[2]), info[3].As<Napi::Number>().DoubleValue(),
+      expectedRevision);
   } catch (const std::exception& e) {
     throw Napi::Error::New(info.Env(), e.what());
+  }
+}
+
+Napi::Value ScampServer::SubmitCampaignActorDialogue(
+  Napi::Env env, uint32_t id, uint32_t firstId, uint32_t secondId,
+  std::optional<double> explicitHours, std::optional<uint64_t> revision,
+  const CampaignStoryObservation* observation)
+{
+  if (!StorySaveReady(id))
+    throw std::runtime_error("Campaign story save is pending");
+  auto& world = partOne->worldState;
+  auto lifetime = world.LookupFormByIdNoLoad(id);
+  auto* owner = lifetime ? lifetime->AsActor() : nullptr;
+  if (!owner)
+    throw std::invalid_argument("Missing campaign owner");
+  // Keep the event participants alive across storage capability callbacks;
+  // the runtime independently validates registration, identity and phase.
+  const auto first = world.LookupFormByIdNoLoad(firstId);
+  const auto second = world.LookupFormByIdNoLoad(secondId);
+  if (!first || !second)
+    throw std::invalid_argument("Missing story dialogue participant");
+  const auto dialogue =
+    ProbeDialogue(*partOne, startupRoutes, Napi::Number::New(env, firstId),
+                  Napi::Number::New(env, secondId));
+  if (!startupScenes)
+    startupScenes.emplace(world.GetEspm().GetBrowser());
+  if (!startupScripts)
+    startupScripts = QuestScriptRuntime::LoadScripts(world);
+  storySaves.emplace(id,
+                     nullptr); // a reentrant trusted caller must wait too
+  try {
+    auto start = QuestScriptRuntime::StartActorDialogue(
+      *owner, dialogue, *startupScenes, *startupScripts, explicitHours,
+      revision, observation);
+    if (start.receipt)
+      storySaves.at(id) = std::move(start.receipt);
+    else
+      storySaves.erase(id);
+    return NapiHelper::ParseJson(env, start.result.dump());
+  } catch (...) {
+    if (auto found = storySaves.find(id);
+        found != storySaves.end() && !found->second)
+      storySaves.erase(found);
+    throw;
   }
 }
 

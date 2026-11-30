@@ -9,6 +9,7 @@
 #include "CampaignWorldStateApi.h"
 #include "MpActor.h"
 #include "QuestJobContent.h"
+#include "QuestJobRunner.h"
 #include "QuestJournal.h"
 #include "QuestVmState.h"
 #include "StoryQuestSchedule.h"
@@ -1508,11 +1509,28 @@ void RequireStoryOwner(MpActor& owner)
 }
 }
 
+CampaignStoryObservation QuestScriptRuntime::CaptureActorDialogue(
+  MpActor& owner, const ActorDialogue& dialogue)
+{
+  RequireStoryOwner(owner);
+  CampaignStoryObservation observation{
+    owner.GetParent()->GetQuestJobs().StoryUtcMilliseconds(), 0
+  };
+  BindActorDialogue(owner, dialogue, true);
+  const auto story = QuestJournal::Story(owner, &observation.journalRevision);
+  if (!story.at("pending").is_null())
+    throw std::runtime_error(
+      "Cannot capture an event during a pending scene handoff");
+  return observation;
+}
+
 QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
   MpActor& owner, const ActorDialogue& dialogue,
   const espm::QuestStartSceneIndex& scenes,
-  const std::vector<PexScript::Lazy>& scripts, double gameHours,
-  std::optional<uint64_t> expectedRevision)
+  const std::vector<PexScript::Lazy>& scripts,
+  std::optional<double> explicitHours,
+  std::optional<uint64_t> expectedRevision,
+  const CampaignStoryObservation* observation)
 {
   RequireStoryOwner(owner);
   auto& world = *owner.GetParent();
@@ -1520,13 +1538,17 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
     return FormDesc::FromFormId(id, world.espmFiles).ToString();
   };
   const auto ownerKey = formKey(owner.GetFormId());
+  const auto utc = observation ? observation->utcMs
+                               : world.GetQuestJobs().StoryUtcMilliseconds();
   Json result;
   try {
     auto receipt = QuestJournal::AtomicDurable(owner, [&] {
       RequireStoryOwner(owner);
-      auto story = QuestJournal::Story(owner);
-      if (expectedRevision &&
-          story.at("schedule").at("revision") != *expectedRevision)
+      uint64_t journalRevision;
+      auto story = QuestJournal::Story(owner, &journalRevision);
+      if ((observation && observation->journalRevision != journalRevision) ||
+          (expectedRevision &&
+           story.at("schedule").at("revision") != *expectedRevision))
         throw StartupBlocked{
           "story.stale-event",
           "Campaign advanced after this event was captured"
@@ -1535,8 +1557,19 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
         throw StartupBlocked{ "scene.pending",
                               "This campaign has a pending scene handoff" };
       auto& history = story.at("schedule");
-      StoryQuestSchedule::ValidateSaved(history, ownerKey, gameHours);
       const auto location = BindActorDialogue(owner, dialogue, true);
+      if (!explicitHours && !story.contains("clockUtcMs")) {
+        // The last run of a legacy explicit-hour schedule could have been
+        // just now. Persist its first UTC anchor even when it is on cooldown.
+        story["clockUtcMs"] = utc;
+        QuestJournal::StageStory(owner, story);
+        result["status"] = "clock-initialized";
+        return;
+      }
+      const auto gameHours = explicitHours
+        ? *explicitHours
+        : StoryQuestSchedule::GameHoursAt(story, utc);
+      StoryQuestSchedule::ValidateSaved(history, ownerKey, gameHours);
       std::optional<StoryQuestSchedule::Proposal> chosen;
       const auto select = [&](const StoryIndex::Node& node,
                               const StoryIndex::CheckQuest& check) {
@@ -1605,6 +1638,11 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
                              { "scene", formKey(startup.scene) },
                              { "stopQuestOnEnd", stopOnEnd },
                              { "instance", owner.GetWorldInstance() } };
+      // Never move the UTC checkpoint backwards. An automatic run during a
+      // clock correction cannot count the same interval after it recovers.
+      story["clockUtcMs"] = story.contains("clockUtcMs")
+        ? std::max(StoryQuestSchedule::ClockAnchor(story), utc)
+        : utc;
       QuestJournal::StageStory(owner, story);
       if (!startup.storyDialogueDelivery.is_null())
         result["storyDialogueDelivery"] = startup.storyDialogueDelivery;
