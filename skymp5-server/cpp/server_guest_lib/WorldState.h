@@ -140,6 +140,11 @@ public:
     bool disabled;
     std::optional<bool> harvested{};
   };
+  struct CampaignActivationChange
+  {
+    MpObjectReference* reference;
+    bool blocked;
+  };
   struct CampaignFactionChange
   {
     MpActor* actor;
@@ -179,6 +184,7 @@ private:
     MpActor& owner, const std::string& journal,
     const std::vector<CampaignInventoryChange>& changes,
     const std::vector<CampaignVisibilityChange>& visibility,
+    const std::vector<CampaignActivationChange>& activation,
     const std::vector<CampaignFactionChange>& factions,
     const std::function<void()>& validateReads, bool durable = false,
     const std::shared_ptr<CampaignMovementPlan>& movement = {},

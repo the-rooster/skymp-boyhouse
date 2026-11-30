@@ -143,6 +143,7 @@ public:
                                                MpObjectReference& target);
   static uint32_t CollectMiscItem(MpActor& actor, MpObjectReference& target,
                                   const std::function<bool()>& guestPickup);
+  static void BlockActivation(MpActor& actor, MpObjectReference& target, bool block);
   static void SetReferenceDisabled(MpActor& actor, MpObjectReference& target,
                                    bool disabled);
   // Effective saved actor factions; absent snapshots are derived from

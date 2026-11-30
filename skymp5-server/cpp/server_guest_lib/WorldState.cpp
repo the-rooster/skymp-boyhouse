@@ -758,6 +758,7 @@ std::shared_ptr<const SaveReceipt> WorldState::CommitCampaignInventory(
   MpActor& owner, const std::string& journal,
   const std::vector<CampaignInventoryChange>& changes,
   const std::vector<CampaignVisibilityChange>& visibility,
+  const std::vector<CampaignActivationChange>& activation,
   const std::vector<CampaignFactionChange>& factions,
   const std::function<void()>& validateReads, bool durable,
   const std::shared_ptr<CampaignMovementPlan>& movement, MpActor* dying)
@@ -804,7 +805,7 @@ std::shared_ptr<const SaveReceipt> WorldState::CommitCampaignInventory(
   ownerChange.live.dynamicFields.SetValueDump(QuestJournal::kProperty,
                                               journal);
   if (movement) {
-    if (!durable || !changes.empty() || !visibility.empty() ||
+    if (!durable || !changes.empty() || !visibility.empty() || !activation.empty() ||
         !factions.empty())
       throw std::runtime_error(
         "Movement requires an isolated durable admission");
@@ -842,6 +843,12 @@ std::shared_ptr<const SaveReceipt> WorldState::CommitCampaignInventory(
     entry.live.isDisabled = change.disabled;
     if (change.harvested)
       entry.live.isHarvested = *change.harvested;
+  }
+  for (const auto& change : activation) {
+    if (!change.reference ||
+        CampaignReferenceBinding::Context(*change.reference).first != &owner)
+      throw std::runtime_error("Invalid private activation target");
+    prepare(*change.reference).live.campaignActivationBlocked = change.blocked;
   }
   std::set<uint32_t> factionIds;
   for (const auto& change : factions) {

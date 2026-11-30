@@ -1723,6 +1723,10 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
           edit.initial.isHarvested != edit.current.isHarvested)
         visibility.push_back({ edit.reference, edit.current.isDisabled,
                                edit.current.isHarvested });
+    std::vector<WorldState::CampaignActivationChange> activation;
+    for (const auto& [id, edit] : local.references)
+      if (edit.initial.campaignActivationBlocked != edit.current.campaignActivationBlocked)
+        activation.push_back({ edit.reference, edit.current.campaignActivationBlocked });
     std::vector<WorldState::CampaignFactionChange> factions;
     for (const auto& [id, edit] : local.references)
       if (edit.factionsEdited &&
@@ -1730,10 +1734,10 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
         factions.push_back(
           { edit.reference->AsActor(), *edit.current.factions });
     transaction = nullptr;
-    if (durable || !changes.empty() || !visibility.empty() ||
+    if (durable || !changes.empty() || !visibility.empty() || !activation.empty() ||
         !factions.empty())
       return world.CommitCampaignInventory(owner, dump, changes, visibility,
-                                           factions, validateReads, durable,
+                                           activation, factions, validateReads, durable,
                                            local.movement, local.dying);
     else if (local.ledger != initial)
       owner.SetPropertyValueDump(kProperty, dump, false, false);
@@ -1981,6 +1985,22 @@ uint32_t QuestJournal::CollectMiscItem(
     inventory.AddItem(target.GetBaseId(), count);
   });
   return count;
+}
+
+void QuestJournal::BlockActivation(MpActor& actor, MpObjectReference& target, bool block)
+{
+  RequireGameplayWrites();
+  if (CampaignReferenceBinding::Context(target).first != &Owner(actor))
+    throw std::runtime_error("Activation target belongs to another campaign");
+  const auto base = actor.GetParent()->GetEspm().GetBrowser().LookupById(target.GetBaseId());
+  if (!base.rec || base.rec->IsDeleted())
+    throw std::runtime_error("Missing original activation target");
+  // These projected copy types always block local engine defaults. Gameplay
+  // activation is delivered to the server for its default and OnActivate paths.
+  const auto type = base.rec->GetType();
+  if (type != "FURN" && type != "ACTI" && type != "CONT" && type != "NPC_")
+    throw std::runtime_error("Private activation requires a server-controlled copy");
+  ReferenceTarget(actor, target).current.campaignActivationBlocked = block;
 }
 
 void QuestJournal::SetReferenceDisabled(MpActor& actor,

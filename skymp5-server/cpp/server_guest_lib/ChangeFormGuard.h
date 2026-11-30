@@ -48,6 +48,7 @@ public:
     changeForm.baseContainerAdded = prepared.baseContainerAdded;
     changeForm.isDisabled = prepared.isDisabled;
     changeForm.isHarvested = prepared.isHarvested;
+    changeForm.campaignActivationBlocked = prepared.campaignActivationBlocked;
     lastSaveRequest = std::chrono::system_clock::now();
   }
 

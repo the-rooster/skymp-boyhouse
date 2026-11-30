@@ -1165,7 +1165,7 @@ bool MpObjectReference::HasScript(const char* name) const
 
 bool MpObjectReference::IsActivationBlocked() const
 {
-  return activationBlocked;
+  return activationBlocked || ChangeForm().campaignActivationBlocked;
 }
 
 bool MpObjectReference::GetTeleportFlag() const
@@ -1274,7 +1274,7 @@ bool MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
 
     // A teleport door must refuse unsupported movement before the activation
     // callback or default processing can change either participant.
-    if (!isSecondActivation && (!activationBlocked || defaultProcessingOnly)) {
+    if (!isSecondActivation && (!IsActivationBlocked() || defaultProcessingOnly)) {
       const auto& browser = worldState->GetEspm().GetBrowser();
       const auto base = browser.LookupById(GetBaseId());
       const auto* record =
@@ -1307,7 +1307,7 @@ bool MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
             "Campaign activation requires a living participant");
         sourceOriginal = 0x14;
         if (assignedPlayerPacket && sourceActor != owner &&
-            !activationBlocked && !defaultProcessingOnly &&
+            !IsActivationBlocked() && !defaultProcessingOnly &&
             !isSecondActivation) {
           const auto base =
             worldState->GetEspm().GetBrowser().LookupById(GetBaseId());
@@ -1369,7 +1369,7 @@ bool MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
       }
     };
     const bool processed = !activationBlockedByMpApi &&
-      (!activationBlocked || defaultProcessingOnly);
+      (!IsActivationBlocked() || defaultProcessingOnly);
     if (processed) {
       if (GetDynamicFields().GetValueDump(
             CampaignReferenceBinding::kProperty) != "null") {
@@ -1400,7 +1400,7 @@ bool MpObjectReference::ActivateImpl(MpObjectReference& activationSource,
       spdlog::trace(
         "Activation of form {:#x} has been blocked. Reasons: "
         "blocked by MpApi={}, form is blocked={}, defaultProcessingOnly={}",
-        GetFormId(), activationBlockedByMpApi, activationBlocked,
+        GetFormId(), activationBlockedByMpApi, IsActivationBlocked(),
         defaultProcessingOnly);
     }
 
@@ -1699,7 +1699,8 @@ void MpObjectReference::SetCellOrWorld(const FormDesc& newWorldOrCell)
 
 void MpObjectReference::SetActivationBlocked(bool blocked)
 {
-  // TODO: Save
+  if (GetDynamicFields().GetValueDump(CampaignReferenceBinding::kProperty) != "null")
+    throw std::runtime_error("A private reference requires campaign activation authority");
   activationBlocked = blocked;
 }
 
@@ -2843,7 +2844,7 @@ bool MpObjectReference::TryCampaignDoor(
         },
         compressedFieldsCache);
     }
-    if (unsupported || activationBlocked)
+    if (unsupported || IsActivationBlocked())
       throw std::runtime_error("Conditional, locked or scripted campaign "
                                "doors require authored processing");
     RequirePositionMutation(actor);

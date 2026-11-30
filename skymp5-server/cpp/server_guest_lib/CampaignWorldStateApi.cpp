@@ -15,6 +15,23 @@ void CampaignWorldStateApi::Register(VirtualMachine& vm, MpActor& actor,
         throw std::invalid_argument("IsDisabled takes no arguments");
       return VarValue(CampaignMarkerRead::ReadDisabled(actor, formId(self)));
     });
+  vm.RegisterFunction(
+    "ObjectReference", "BlockActivation", FunctionType::Method,
+    [&, formId](VarValue self, std::vector<VarValue> args) {
+      if (args.size() != 1 || args.front().GetType() != VarValue::kType_Bool)
+        throw std::invalid_argument("BlockActivation requires one boolean");
+      auto& target = CampaignReferenceBinding::Resolve(actor, formId(self));
+      QuestJournal::BlockActivation(actor, target, static_cast<bool>(args.front()));
+      return VarValue::None();
+    });
+  vm.RegisterFunction(
+    "ObjectReference", "IsActivationBlocked", FunctionType::Method,
+    [&, formId](VarValue self, std::vector<VarValue> args) {
+      if (!args.empty())
+        throw std::invalid_argument("IsActivationBlocked takes no arguments");
+      auto& target = CampaignReferenceBinding::Resolve(actor, formId(self));
+      return VarValue(QuestJournal::ReadReference(actor, target).campaignActivationBlocked);
+    });
   for (const auto& [name, disabled] :
        { std::pair{ "Enable", false }, std::pair{ "Disable", true },
          std::pair{ "EnableNoWait", false },

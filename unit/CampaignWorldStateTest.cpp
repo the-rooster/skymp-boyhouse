@@ -453,3 +453,106 @@ TEST_CASE(
       *f.guest, [&] { disable(VarValue(logical.get()), args); }));
   REQUIRE_FALSE(f.copy->IsDisabled());
 }
+
+TEST_CASE("Private BlockActivation stages, rolls back and survives serialization",
+          "[Quest][CampaignActivation]")
+{
+  VisibilityWorld f;
+  VirtualMachine vm(std::vector<PexScript::Lazy>{});
+  CampaignWorldStateApi::Register(vm, *f.guest, [&](const VarValue& value) {
+    if (value.GetType() != VarValue::kType_Object)
+      throw std::runtime_error("Fixture expected form");
+    const auto* object =
+      dynamic_cast<CampaignFormObject*>(static_cast<IGameObject*>(value));
+    if (!object || object->OwnerId() != f.owner->GetFormId())
+      throw std::runtime_error("Fixture expected campaign form");
+    return object->FormId();
+  });
+  const auto logical = std::make_shared<CampaignFormObject>(
+    f.server.worldState.GetEspm().GetBrowser().LookupById(kNpc),
+    f.owner->GetFormId(), kNpc);
+  const auto block = vm.GetFunctionImplementation("ObjectReference", "BlockActivation", false);
+  const auto read = vm.GetFunctionImplementation("ObjectReference", "IsActivationBlocked", false);
+  const VarValue self(logical.get());
+  REQUIRE_THROWS(QuestJournal::Atomic(*f.guest, [&] {
+    block(self, { VarValue(true) });
+    REQUIRE(static_cast<bool>(read(self, {})));
+    REQUIRE_FALSE(f.copy->IsActivationBlocked());
+    throw std::runtime_error("Abort original OnLoad");
+  }));
+  REQUIRE_FALSE(f.copy->IsActivationBlocked());
+  QuestJournal::Atomic(*f.guest, [&] {
+    block(self, { VarValue(true) });
+    f.StageAndReward();
+  });
+  REQUIRE(f.copy->IsActivationBlocked());
+  REQUIRE_FALSE(f.owner->IsActivationBlocked());
+  REQUIRE_FALSE(f.guest->IsActivationBlocked());
+  REQUIRE_THROWS(f.copy->SetActivationBlocked(false));
+  f.server.worldState.Tick();
+  bool found = false;
+  for (const auto& batch : f.storage->batches) {
+    bool savedCopy = false, savedOwner = false;
+    for (const auto& entry : batch) {
+      if (!entry) continue;
+      if (entry->formDesc == f.copy->GetChangeForm().formDesc) {
+        savedCopy = entry->campaignActivationBlocked;
+        const auto json = MpChangeForm::ToJson(*entry).dump();
+        simdjson::dom::parser parser;
+        auto element = parser.parse(json).value();
+        REQUIRE(MpChangeForm::JsonToChangeForm(element).campaignActivationBlocked);
+      }
+      if (entry->formDesc == f.owner->GetChangeForm().formDesc)
+        savedOwner = entry->inv.GetItemCount(0xf) == 15;
+    }
+    found = found || (savedCopy && savedOwner);
+  }
+  REQUIRE(found);
+  QuestJournal::Atomic(*f.guest, [&] {
+    block(self, { VarValue(false) });
+    REQUIRE_FALSE(static_cast<bool>(read(self, {})));
+    REQUIRE(f.copy->IsActivationBlocked());
+  });
+  REQUIRE_FALSE(f.copy->IsActivationBlocked());
+  const auto legacy = MpChangeForm::ToJson(f.copy->GetChangeForm());
+  REQUIRE_FALSE(legacy.contains("campaignActivationBlocked"));
+  simdjson::dom::parser parser;
+  const auto encoded = legacy.dump();
+  auto restored = parser.parse(encoded).value();
+  REQUIRE_FALSE(MpChangeForm::JsonToChangeForm(restored).campaignActivationBlocked);
+  REQUIRE_THROWS(QuestJournal::Atomic(*f.guest, [&] {
+    QuestJournal::BlockActivation(*f.guest, *f.owner, true);
+  }));
+  REQUIRE_THROWS(QuestJournal::Atomic(*f.guest, [&] {
+    block(self, { VarValue(1) });
+  }));
+}
+
+TEST_CASE("Blocked private furniture receives OnActivate and suppresses its default",
+          "[Quest][CampaignActivation]")
+{
+  struct Furniture : MpObjectReference
+  {
+    using MpObjectReference::MpObjectReference;
+    std::vector<std::string> events;
+    void SendPapyrusEvent(const char* name, const VarValue*, size_t) override
+    {
+      events.push_back(name);
+    }
+  };
+  VisibilityWorld f;
+  // One of Redbelly Mine's original PickaxeMiningFloorMarker placements.
+  auto furniture = std::make_unique<Furniture>(
+    LocationalData{ { 1, 2, 3 }, {}, FormDesc::Tamriel() },
+    FormCallbacks::DoNothing(), 0x613a6, "FURN");
+  auto& copy = *furniture;
+  f.server.worldState.AddForm(std::move(furniture), 0xff003003);
+  copy.SetWorldInstance(f.owner->GetWorldInstance());
+  CampaignReferenceBinding::Bind(*f.owner, 0xed11a, copy);
+  QuestJournal::Atomic(*f.guest, [&] {
+    QuestJournal::BlockActivation(*f.guest, copy, true);
+  });
+  copy.events.clear();
+  REQUIRE_FALSE(copy.ActivateFromAssignedPlayer(*f.guest, false));
+  REQUIRE(copy.events == std::vector<std::string>{ "OnActivate" });
+}

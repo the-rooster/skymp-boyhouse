@@ -48,6 +48,8 @@ nlohmann::json MpChangeForm::ToJson(const MpChangeForm& changeForm)
   res["worldInstance"] = changeForm.worldInstance;
   res["inv"] = changeForm.inv.ToJson();
   res["isHarvested"] = changeForm.isHarvested;
+  if (changeForm.campaignActivationBlocked)
+    res["campaignActivationBlocked"] = true;
   res["isOpen"] = changeForm.isOpen;
   res["baseContainerAdded"] = changeForm.baseContainerAdded;
   res["nextRelootDatetime"] = changeForm.nextRelootDatetime;
@@ -219,6 +221,8 @@ MpChangeForm MpChangeForm::JsonToChangeForm(simdjson::dom::element& element)
   res.inv = Inventory::FromJson(jTmp);
 
   ReadEx(element, isHarvested, &res.isHarvested);
+  if (element.at_key("campaignActivationBlocked").error() != simdjson::NO_SUCH_FIELD)
+    ReadEx(element, JsonPointer("campaignActivationBlocked"), &res.campaignActivationBlocked);
   ReadEx(element, isOpen, &res.isOpen);
   ReadEx(element, baseContainerAdded, &res.baseContainerAdded);
   ReadEx(element, nextRelootDatetime, &res.nextRelootDatetime);
