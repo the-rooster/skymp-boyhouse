@@ -2215,13 +2215,25 @@ Napi::Value ScampServer::AcknowledgeCampaignStoryHandoff(
 Napi::Value ScampServer::ProbeQuestStartup(const Napi::CallbackInfo& info)
 {
   try {
-    if (info.Length() != 2 && info.Length() != 4)
+    if (info.Length() < 2 || info.Length() > 4)
       throw std::invalid_argument(
-        "Expected owner and quest IDs, optionally followed by two NPC IDs");
+        "Expected owner and quest IDs, optionally a SEQ entry or two NPC IDs");
     auto& owner = UnassignedProbeActor(*partOne, info[0]);
     const auto questId = ProbeFormId(info[1]);
     auto& world = partOne->worldState;
     std::optional<QuestScriptRuntime::ActorDialogue> dialogue;
+    std::optional<QuestScriptRuntime::SequenceRegistration> registration;
+    if (info.Length() == 3) {
+      if (!info[2].IsObject())
+        throw std::invalid_argument("Expected an offline SEQ registration");
+      const auto source = info[2].As<Napi::Object>();
+      if (!source.Get("plugin").IsString())
+        throw std::invalid_argument("Expected SEQ plugin filename");
+      registration = QuestScriptRuntime::SequenceRegistration{
+        source.Get("plugin").As<Napi::String>().Utf8Value(),
+        ProbeFormId(source.Get("rawId"))
+      };
+    }
     if (info.Length() == 4)
       dialogue.emplace(
         ProbeDialogue(*partOne, startupRoutes, info[2], info[3]));
@@ -2231,7 +2243,7 @@ Napi::Value ScampServer::ProbeQuestStartup(const Napi::CallbackInfo& info)
       startupScripts = QuestScriptRuntime::LoadScripts(world);
     const auto report = QuestScriptRuntime::ProbeStartup(
       owner, questId, startupScenes->Find(questId), *startupScripts,
-      dialogue ? &*dialogue : nullptr);
+      dialogue ? &*dialogue : nullptr, registration ? &*registration : nullptr);
     return NapiHelper::ParseJson(info.Env(), report.dump());
   } catch (const std::exception& e) {
     throw Napi::Error::New(info.Env(), e.what());

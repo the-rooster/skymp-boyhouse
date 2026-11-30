@@ -4,7 +4,7 @@
 // campaign owns each attempt. Recycling the process also releases native
 // caches and contains a failed or non-returning probe.
 const assert = require("node:assert/strict");
-const { fork } = require("node:child_process");
+const { execFileSync, fork } = require("node:child_process");
 const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -84,6 +84,13 @@ function selectFixture(server, quest, scenario) {
   if (record?.type !== "QUST" || (record.flags & 0x20) || record.editorId !== quest.editorId ||
       masters[fileIndex] !== quest.winningPlugin)
     throw new Error(`Native winning record differs from the catalog: ${quest.id}`);
+  if (scenario === "new-game-sequence") {
+    const dnam = record.fields.filter(field => field.type === "DNAM");
+    assert.ok(dnam.length === 1 && dnam[0].data.length >= 2 &&
+      Buffer.from(dnam[0].data).readUInt16LE() === quest.registration.questFlags,
+      `Winning QUST flags differ from SEQ inventory: ${quest.id}`);
+    return scenario;
+  }
   if (scenario === "forced-start") return "forced-start";
   assert.equal(scenario, "actor-dialogue", "Unknown startup scenario");
   assert.ok(Array.isArray(record.fields), "Missing winning QUST fields");
@@ -193,13 +200,20 @@ function probe(server, quest, actor, fixture) {
     assert.ok(before.every(value => value == null), "Expected fresh campaign journals");
     let result;
     try {
-      result = server.probeQuestStartup(actor, quest.formId, ...participants);
+      result = fixture === "new-game-sequence"
+        ? server.probeQuestStartup(actor, quest.formId, quest.registration)
+        : server.probeQuestStartup(actor, quest.formId, ...participants);
     } catch (error) {
       return errorRow(quest, "probe.exception", error.message);
     } finally {
       for (const [i, id] of actors.entries())
         assert.deepEqual(server.get(id, journal), before[i], "Startup probe changed a disposable journal");
       if (dialogue) assert.deepEqual(server.get(actor, "campaignReferences"), manifest, "Startup probe changed dialogue copy receipts");
+    }
+    if (fixture === "new-game-sequence") {
+      const {plugin, rawId, questFlags} = quest.registration;
+      assert.deepEqual(result?.sequenceRegistration, {plugin, rawId, questFlags},
+        "Native startup probe did not verify the same original SEQ word and winning flags");
     }
     const blocked = result?.status === "blocked";
     if (dialogue) {
@@ -275,6 +289,8 @@ async function runBatch(quests, config) {
     const rows = [];
     let active = null, failure = "", logs = "", timedOut = false;
     const pushRow = row => {
+      if (config.scenario === "new-game-sequence")
+        row.registration = quests[rows.length].registration;
       rows.push(config.scenario === "forced-start" ? row : { ...row, fixture: active });
       active = null;
     };
@@ -336,19 +352,37 @@ async function main(args) {
     .map(key => [key, { type: "string" }]));
   const { values } = parseArgs({ args, options });
   if (!values.catalog || !values.output || !values.markdown)
-    throw new Error("Usage: node quest-startup-runner.cjs --catalog FILE --output FILE --markdown FILE [--scenario forced-start|actor-dialogue] [--compare FILE] [--contrast FORCED_BASELINE] [--data-dir DIR] [--addon FILE]");
+    throw new Error("Usage: node quest-startup-runner.cjs --catalog FILE --output FILE --markdown FILE [--scenario forced-start|actor-dialogue|new-game-sequence] [--compare FILE] [--contrast FORCED_BASELINE] [--data-dir DIR] [--addon FILE]");
   const scenario = values.scenario ?? "forced-start";
-  if (!["forced-start", "actor-dialogue"].includes(scenario)) throw new Error("Unknown startup scenario");
+  if (!["forced-start", "actor-dialogue", "new-game-sequence"].includes(scenario)) throw new Error("Unknown startup scenario");
   if (values.contrast && scenario !== "actor-dialogue") throw new Error("--contrast requires --scenario actor-dialogue");
   const read = filename => JSON.parse(fs.readFileSync(filename, "utf8"));
   const catalog = read(values.catalog);
   const previous = values.compare ? read(values.compare) : null;
   const contrast = values.contrast ? read(values.contrast) : null;
-  const { quests, deleted } = selectQuests(catalog);
-  const { sources, loadOrder, archives } = await verifySources(catalog, path.resolve(values["data-dir"] || "/game-data"));
+  const dataDir = path.resolve(values["data-dir"] || "/game-data");
+  const selected = selectQuests(catalog);
+  let quests = selected.quests, sequence;
+  const { sources, loadOrder, archives } = await verifySources(catalog, dataDir);
+  if (scenario === "new-game-sequence") {
+    sequence = JSON.parse(execFileSync(process.env.PYTHON || (process.platform === "win32" ? "python" : "python3"),
+      [path.join(__dirname, "quest_start_sequences.py"), "--data-dir", dataDir],
+      { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }));
+    for (const [i, master] of sequence.sources.slice(0, masters.length).entries())
+      assert.deepEqual(master, sources[i], "SEQ source master differs from startup catalog");
+    const byId = new Map(quests.map(q => [q.id, q]));
+    quests = sequence.entries.filter(entry => entry.status === "registered").map(entry => {
+      const quest = byId.get(entry.id);
+      assert.ok(quest && entry.winningPlugin === quest.winningPlugin && entry.editorId === quest.editorId,
+        `SEQ entry disagrees with winning catalog record: ${entry.id}`);
+      const {plugin, ordinal, rawId, questFlags, hasStages, hasObjectives} = entry;
+      return {...quest, registration: {plugin, ordinal, rawId, questFlags, hasStages, hasObjectives}};
+    });
+  }
   const addon = fs.realpathSync(values.addon || defaultAddon);
   const output = path.resolve(values.output), markdown = path.resolve(values.markdown);
   const inputs = [path.resolve(values.catalog), addon, ...loadOrder, ...archives];
+  if (sequence) inputs.push(...sequence.sources.map(s => path.join(dataDir, s.file)));
   if (values.compare) inputs.push(path.resolve(values.compare));
   if (values.contrast) inputs.push(path.resolve(values.contrast));
   if (output === markdown || inputs.includes(output) || inputs.includes(markdown))
@@ -358,9 +392,12 @@ async function main(args) {
     const batch = quests.slice(rows.length, rows.length + batchSize);
     rows.push(...await runBatch(batch, { addon, loadOrder, archives, scenario }));
   }
-  assert.equal(rows.length + deleted.length, catalog.summary.questRecords);
+  assert.equal(rows.length, quests.length);
   const provenance = { mode: scenario, sources, addonSha256: await hashFile(addon),
-    catalogRecords: catalog.summary.questRecords, excludedDeleted: deleted, discardedCampaigns: true };
+    catalogRecords: catalog.summary.questRecords, excludedDeleted: selected.deleted, discardedCampaigns: true };
+  if (sequence) provenance.newGameSequence = {sources: sequence.sources, sequences: sequence.sequences,
+    counts: sequence.counts, unresolved: sequence.entries.filter(e => e.status !== "registered"),
+    flagOnly: sequence.flagOnly};
   if (scenario === "actor-dialogue") {
     provenance.actorDialogue = {winningQuestEvent: "ADIA", fallback: "forced-start", ...dialogueIdentities,
       placement: "authored", encounterLevel: 1,

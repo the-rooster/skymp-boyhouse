@@ -59,7 +59,7 @@ function observation(row) {
 function compare(previous, report) {
   if (previous?.kind !== "quest-startup" || previous.schemaVersion !== 1)
     throw new Error("Expected a version 1 quest startup baseline");
-  for (const key of ["mode", "sources", "actorDialogue"]) {
+  for (const key of ["mode", "sources", "actorDialogue", "newGameSequence"]) {
     if (JSON.stringify(orderedValue(previous.provenance?.[key])) !==
         JSON.stringify(report.provenance[key]))
       throw new Error(`Cannot compare startup runs with different ${key}`);
@@ -135,6 +135,22 @@ function buildStartupReport(rows, {previous = null, provenance = {}, contrast = 
   for (const quest of quests) summary[quest.status]++;
   const report = {schemaVersion: 1, kind: "quest-startup", provenance: orderedValue(provenance),
     summary, blockers: groupByCause(quests, "blocked"), errors: groupByCause(quests, "error"), quests};
+  if (provenance.mode === "new-game-sequence") {
+    const cohort = key => {
+      const counts = {total: 0, started: 0, blocked: 0, error: 0};
+      for (const quest of quests) {
+        if (typeof quest.registration?.[key] !== "boolean")
+          throw new Error(`Missing winning quest field evidence for ${quest.id}`);
+        if (quest.registration[key]) {
+          counts.total++;
+          counts[quest.status]++;
+        }
+      }
+      return counts;
+    };
+    report.withAuthoredStages = cohort("hasStages");
+    report.withAuthoredObjectives = cohort("hasObjectives");
+  }
   if (provenance.mode === "actor-dialogue") {
     report.fixtures = {};
     for (const name of ["actor-dialogue", "forced-start"])
@@ -159,6 +175,18 @@ function renderStartupMarkdown(report) {
     `**${summary.blocked}** reached a reported blocker, and **${summary.error}** returned a test error.`,
     "", "Each attempt requests a first start in a fresh campaign and rolls back its changes. Natural triggers, later quest branches and multiplayer " +
     "playthroughs require separate tests."];
+  if (report.provenance.newGameSequence) {
+    const {sequences, unresolved, flagOnly} = report.provenance.newGameSequence;
+    lines.push("", "## Original new-game registrations", "",
+      `Read ${sequences.reduce((n, file) => n + file.words, 0)} words across the five owned SEQ files. ` +
+      `${unresolved.length} entries could not select a unique live flagged quest. ` +
+      `${flagOnly.length} live flagged quests had no matching registration.`, "",
+      `${report.withAuthoredStages.total} matching quests contain stage records. ` +
+      `${report.withAuthoredObjectives.total} contain journal objectives. Of the latter, ` +
+      `${report.withAuthoredObjectives.started} completed this startup probe, ` +
+      `${report.withAuthoredObjectives.blocked} reached a blocker, and ${report.withAuthoredObjectives.error} returned errors.`, "",
+      "Each matching quest runs independently on a disposable owner. Cross-quest ordering and persistent new-character initialization remain unverified.");
+  }
   if (report.fixtures) {
     lines.push("", "## Startup fixtures", "",
       "Every winning QUST with an ADIA event uses Hulda and Mikael as ordered dialogue participants " +
