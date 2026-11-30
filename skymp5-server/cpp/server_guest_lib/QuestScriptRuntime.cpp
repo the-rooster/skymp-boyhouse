@@ -985,7 +985,12 @@ std::optional<DialogueMember> CheckStartupAlias(
     if (tag == "ALID" || tag == "FNAM" || tag == "ALUA" || tag == "ALFR" ||
         tag == "ALFL" || (member && (tag == "ALFE" || tag == "ALFD")))
       continue;
-    if (fixed && tag == "ALFC" && verifyBaseFactions)
+    if ((tag == "CNTO" || tag == "COCT") &&
+        CampaignFactionApi::IsFixedPlayerAlias(quest, alias) &&
+        alias.Unsigned("COCT").value_or(0) > 0 && alias.Has("CNTO"))
+      continue;
+    if (tag == "ALFC" && (CampaignFactionApi::IsFixedPlayerAlias(quest, alias) ||
+                          (fixed && verifyBaseFactions)))
       continue;
     if (member && tag == "CTDA")
       continue;
@@ -1727,7 +1732,8 @@ void StopActiveQuest(MpActor& actor, uint32_t targetId, uint16_t targetStage,
     for (const auto& [tag, fields] : alias.fields)
       if (tag != "ALID" && tag != "FNAM" && tag != "ALFR" &&
           tag != "ALUA" && tag != "ALFL" && tag != "VTCK" &&
-          tag != "COCT" && tag != "KSIZ")
+          tag != "COCT" && tag != "KSIZ" &&
+          !((tag == "ALFC" || tag == "CNTO") && CampaignFactionApi::IsFixedPlayerAlias(target, alias)))
         throw std::runtime_error("Quest shutdown requires alias effect withdrawal: " + tag);
     try {
       CheckStartupAlias(alias, target, false, true);
@@ -3707,7 +3713,7 @@ bool QuestScriptRuntime::Execute(
       const auto label =
         "Alias " + std::to_string(def.id) + " (" + def.name + ")";
       auto validateTarget = [&](uint32_t target, bool filling) {
-        if (registeredFixed) {
+        if (registeredFixed && target != 0x14) {
           const auto source = world.GetEspm().GetBrowser().LookupById(target);
           if (target != 0x14 &&
               (!source.rec || source.rec->IsDeleted() ||
@@ -4598,6 +4604,14 @@ bool QuestScriptRuntime::Execute(
         auto alias = std::dynamic_pointer_cast<CampaignAliasObject>(
           resolveAlias(questId, def.id));
         const auto value = aliasTarget(*alias);
+        if (static_cast<IGameObject*>(value) && formId(value) == 0x14 &&
+            CampaignFactionApi::IsFixedPlayerAlias(record, def)) {
+          if (def.Has("ALFC"))
+            QuestJournal::GrantPlayerAliasFactions(actor, questId, def.id);
+          if (def.Has("CNTO"))
+            CampaignInventoryApi::AddPlayerAliasItems(actor, record, def,
+                                                      queueInventory, readItemGlobal);
+        }
         const bool reused = static_cast<IGameObject*>(value) &&
           !filled.insert(formId(value)).second;
         const bool fixed = startup->sequenceRegistration &&

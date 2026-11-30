@@ -174,6 +174,17 @@ CampaignFactionApi::RedundantAliasFactions(
   return std::vector<uint32_t>(seen.begin(), seen.end());
 }
 
+bool CampaignFactionApi::IsFixedPlayerAlias(
+  const espm::LookupResult& quest, const espm::QuestAliasDefinition& alias)
+{
+  const auto forced = alias.Unsigned("ALFR");
+  const auto unique = alias.Unsigned("ALUA");
+  return alias.kind == espm::QuestAliasDefinition::Kind::Reference &&
+    bool(forced) != bool(unique) &&
+    ((forced && quest.ToGlobalId(*forced) == 0x14) ||
+     (unique && quest.ToGlobalId(*unique) == 7));
+}
+
 void CampaignFactionApi::ValidateFaction(MpActor& actor, uint32_t factionId)
 {
   if (!actor.GetParent())

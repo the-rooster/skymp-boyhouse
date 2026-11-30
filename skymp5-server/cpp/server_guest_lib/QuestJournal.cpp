@@ -51,7 +51,7 @@ struct Transaction
     Json serializedInitial;
     uint64_t epoch;
     std::optional<std::vector<Faction>> factionBaseline;
-    bool factionsEdited = false;
+    bool factionsEdited = false, factionOverlayChanged = false;
     std::optional<uint32_t> furnitureUser;
   };
   MpActor* owner;
@@ -566,7 +566,8 @@ void Validate(const Json& ledger, bool validateHeap = true)
           field != "quests" && field != "jobs" && field != "vm" &&
           field != "referenceInit" && field != "story" &&
           field != "rewardContext" && field != "originalStarts" &&
-          field != "modelKeyframes" && field != "completedDialogue")
+          field != "modelKeyframes" && field != "completedDialogue" &&
+          field != "playerAliasFactions")
         throw std::runtime_error("Unknown private campaign journal field");
     const auto jobs = QuestJobState::Read(ledger.at("jobs"));
     if (validateHeap) {
@@ -657,6 +658,27 @@ void Validate(const Json& ledger, bool validateHeap = true)
       const auto form = FormDesc::FromString(key);
       if (form.file.empty() || form.ToString() != key)
         throw std::runtime_error("Invalid initialized reference identity");
+    }
+  }
+  if (ledger.contains("playerAliasFactions")) {
+    const auto& claims = ledger.at("playerAliasFactions");
+    if (!claims.is_object() || claims.empty() || claims.size() > 10000)
+      throw std::runtime_error("Invalid player alias faction claims");
+    for (const auto& [quest, factions] : claims.items()) {
+      if (!ledger.at("quests").contains(quest) ||
+          ledger.at("quests").at(quest).at("running") != true ||
+          !factions.is_array() || factions.empty() ||
+          factions.size() > Faction::kMaxEntries)
+        throw std::runtime_error("Invalid active player alias factions");
+      std::string previous;
+      for (const auto& faction : factions) {
+        const auto& desc = faction.get_ref<const std::string&>();
+        if (desc.size() > 300 || desc <= previous ||
+            FormDesc::FromString(desc).file.empty() ||
+            FormDesc::FromString(desc).ToString() != desc)
+          throw std::runtime_error("Invalid player alias faction identity");
+        previous = desc;
+      }
     }
   }
   if (ledger.contains("originalStarts")) {
@@ -1098,6 +1120,23 @@ bool QuestJournal::Apply(MpActor& actor, const nlohmann::json& command)
     throw std::runtime_error("Stale quest revision");
   }
   RequireAdapter(actor, id);
+  if ((op == "stop" || op == "reset") &&
+      ledger.contains("playerAliasFactions") &&
+      ledger.at("playerAliasFactions").contains(def.key)) {
+    if (!transaction) {
+      bool changed = false;
+      Atomic(actor, [&] { changed = Apply(actor, command); });
+      return changed;
+    }
+    // Synchronize the underlying permanent ranks and the remaining claims
+    // in the same commit as the journal stop, even for the direct stop API.
+    (void)ReadFactions(actor, owner);
+    ReferenceTarget(actor, owner).factionOverlayChanged = true;
+    auto& claims = ledger.at("playerAliasFactions");
+    claims.erase(def.key);
+    if (claims.empty())
+      ledger.erase("playerAliasFactions");
+  }
   // Only Reset can also change script state. Keep the previous quest entry
   // (including its absence) so unrelated quests need no second snapshot.
   const bool resetHeap = op == "reset" && ledger.contains("vm");
@@ -1735,8 +1774,8 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
                                edit.current.campaignNoFavorAllowed });
     std::vector<WorldState::CampaignFactionChange> factions;
     for (const auto& [id, edit] : local.references)
-      if (edit.factionsEdited &&
-          !EqualFactions(*edit.factionBaseline, *edit.current.factions))
+      if (edit.factionOverlayChanged || (edit.factionsEdited &&
+          !EqualFactions(*edit.factionBaseline, *edit.current.factions)))
         factions.push_back(
           { edit.reference->AsActor(), *edit.current.factions });
     transaction = nullptr;
@@ -1872,7 +1911,8 @@ bool CampaignMarkerRead::ReadDisabled(MpActor& actor, uint32_t original)
   return QuestJournal::ReadReference(actor, copy).isDisabled;
 }
 
-const std::vector<Faction>& QuestJournal::ReadFactions(
+namespace {
+Transaction::ReferenceEdit& PermanentFactions(
   MpActor& actor, MpObjectReference& target)
 {
   if (!target.AsActor())
@@ -1880,19 +1920,112 @@ const std::vector<Faction>& QuestJournal::ReadFactions(
   auto& staged = ReferenceTarget(actor, target);
   if (!staged.factionBaseline) {
     auto effective = CampaignFactionApi::InitialFactions(
-      *target.AsActor(), staged.initial, &target == &Owner(actor));
+      *target.AsActor(), staged.initial, &target == &QuestJournal::Owner(actor));
     staged.factionBaseline = effective;
     staged.current.factions = std::move(effective);
   }
-  return *staged.current.factions;
+  return staged;
+}
+
+}
+
+std::vector<Faction> QuestJournal::WithPlayerAliasFactions(
+  const MpActor& player, std::vector<Faction> permanent)
+{
+  if (player.GetBaseId() != 7 && player.GetProfileId() < 0)
+    return permanent;
+  const auto& instance = player.GetWorldInstance();
+  if (instance.starts_with("campaign:") &&
+      !instance.starts_with("campaign:" + std::to_string(player.GetFormId()) + ":"))
+    return permanent;
+  Json saved;
+  const Json* ledger = nullptr;
+  if (transaction && transaction->owner == &player) {
+    ledger = &transaction->ledger;
+  } else {
+    const auto dump = player.GetDynamicFields().GetValueDump(kProperty);
+    if (dump.find("\"playerAliasFactions\"") == std::string::npos)
+      return permanent;
+    saved = ReadDump(dump);
+    ledger = &saved;
+  }
+  const auto it = ledger->find("playerAliasFactions");
+  if (it == ledger->end())
+    return permanent;
+  std::map<FormDesc, size_t> positions;
+  for (size_t i = 0; i < permanent.size(); ++i)
+    positions.emplace(permanent[i].formDesc, i);
+  for (const auto& quest : *it)
+    for (const auto& desc : quest) {
+      const auto faction = FormDesc::FromString(desc.get_ref<const std::string&>());
+      const auto [position, added] = positions.emplace(faction, permanent.size());
+      if (added) {
+        if (permanent.size() >= Faction::kMaxEntries)
+          throw std::runtime_error("Player alias factions exceed snapshot limit");
+        permanent.push_back({ faction, 0 });
+      } else if (permanent[position->second].rank < 0)
+        permanent[position->second].rank = 0;
+    }
+  return permanent;
+}
+
+std::vector<Faction> QuestJournal::ReadFactions(MpActor& actor,
+                                                MpObjectReference& target)
+{
+  const auto& base = *PermanentFactions(actor, target).current.factions;
+  return &target == &Owner(actor)
+    ? WithPlayerAliasFactions(*target.AsActor(), base) : base;
+}
+
+void QuestJournal::GrantPlayerAliasFactions(MpActor& actor, uint32_t questId,
+                                           uint32_t aliasId)
+{
+  RequireGameplayWrites();
+  RequireAdapter(actor, questId);
+  auto& owner = Owner(actor);
+  if (Get(actor, questId).at("running") != true)
+    throw std::runtime_error("Player alias factions require a running quest");
+  auto& staged = PermanentFactions(actor, owner);
+  auto& world = *actor.GetParent();
+  const auto quest = world.GetEspm().GetBrowser().LookupById(questId);
+  const auto data = espm::QuestAliasData::Read(quest.rec, world.GetEspmCache());
+  const auto* alias = data.Find(aliasId);
+  if (!alias || !CampaignFactionApi::IsFixedPlayerAlias(quest, *alias) ||
+      !alias->Has("ALFC"))
+    throw std::runtime_error("Expected a fixed player alias with factions");
+  const auto questKey = FormDesc::FromFormId(questId, world.espmFiles).ToString();
+  auto& grants = transaction->ledger["playerAliasFactions"][questKey];
+  auto factions = grants.is_null() ? std::set<std::string>{}
+                                    : grants.get<std::set<std::string>>();
+  for (const auto& bytes : alias->fields.at("ALFC")) {
+    if (bytes.size() != 4)
+      throw std::runtime_error("Invalid player alias faction field");
+    uint32_t local;
+    std::memcpy(&local, bytes.data(), 4);
+    const auto id = quest.ToGlobalId(local);
+    CampaignFactionApi::ValidateFaction(actor, id);
+    factions.insert(FormDesc::FromFormId(id, world.espmFiles).ToString());
+  }
+  if (grants == Json(factions))
+    return;
+  grants = factions;
+  const auto revision = transaction->ledger.at("revision").get<uint64_t>();
+  if (revision == kMaxRevision)
+    throw std::overflow_error("Quest revision exhausted");
+  transaction->ledger["revision"] = revision + 1;
+  world.ValidateCampaignFactions(WithPlayerAliasFactions(owner, *staged.current.factions));
+  staged.factionOverlayChanged = true;
 }
 
 void QuestJournal::RequireAliasFactionRanks(
   MpObjectReference& target, const std::vector<Faction>& proposed)
 {
   if (target.GetDynamicFields().GetValueDump(
-        CampaignReferenceBinding::kProperty) == "null")
+        CampaignReferenceBinding::kProperty) == "null") {
+    if (const auto* player = target.AsActor())
+      (void)WithPlayerAliasFactions(*player, proposed);
     return;
+  }
   const auto [owner, original] = CampaignReferenceBinding::Context(target);
   const auto ledger = Read(*owner);
   if (!ledger.contains("originalStarts") || !ledger.contains("vm") ||
@@ -1951,11 +2084,11 @@ void QuestJournal::EditFactions(
   const std::function<void(std::vector<Faction>&)>& edit)
 {
   RequireGameplayWrites();
-  auto prepared = ReadFactions(actor, target);
+  auto& staged = PermanentFactions(actor, target);
+  auto prepared = *staged.current.factions;
   edit(prepared);
   target.GetParent()->ValidateCampaignFactions(prepared);
   RequireAliasFactionRanks(target, prepared);
-  auto& staged = ReferenceTarget(actor, target);
   staged.current.factions = std::move(prepared);
   staged.factionsEdited = true;
 }

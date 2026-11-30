@@ -156,7 +156,11 @@ public:
   // Effective saved actor factions; absent snapshots are derived from
   // immutable NPC/template metadata inside the transaction, never lazy-loaded
   // into live actors. Explicit saved empty snapshots remain empty.
-  static const std::vector<Faction>& ReadFactions(MpActor& actor,
+  static std::vector<Faction> WithPlayerAliasFactions(
+    const MpActor& player, std::vector<Faction> permanent);
+  static void GrantPlayerAliasFactions(MpActor& actor, uint32_t questId,
+                                       uint32_t aliasId);
+  static std::vector<Faction> ReadFactions(MpActor& actor,
                                                   MpObjectReference& target);
   // Preserve original fixed-alias memberships which were redundant at birth.
   // An explicit rank conflicting with an active alias needs separate layers.

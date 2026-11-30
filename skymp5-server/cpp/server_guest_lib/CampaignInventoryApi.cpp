@@ -1,5 +1,7 @@
 #include "CampaignInventoryApi.h"
 #include "CampaignReferenceBinding.h"
+#include "CampaignFactionApi.h"
+#include "libespm/QuestAliasData.h"
 #include "CampaignRewardContext.h"
 #include "EvaluateTemplate.h"
 #include "LeveledListUtils.h"
@@ -157,6 +159,33 @@ void AddOriginalItems(MpActor& actor, MpObjectReference& target, uint32_t target
       queueEvent({ targetId, item, amount, 0, true });
   }
 }
+}
+
+void CampaignInventoryApi::AddPlayerAliasItems(
+  MpActor& actor, const espm::LookupResult& quest,
+  const espm::QuestAliasDefinition& alias,
+  const std::function<void(Event)>& queueEvent,
+  const std::function<float(uint32_t)>& readGlobal)
+{
+  const auto rows = alias.fields.find("CNTO");
+  const auto total = alias.Unsigned("COCT");
+  if (!CampaignFactionApi::IsFixedPlayerAlias(quest, alias) ||
+      !total || !*total || *total > 4096 || rows == alias.fields.end() ||
+      rows->second.size() != *total || alias.Has("COED"))
+    throw std::runtime_error("Invalid player alias inventory");
+  auto& player = QuestJournal::Owner(actor);
+  for (const auto& entry : rows->second) {
+    uint32_t item;
+    int32_t count;
+    if (entry.size() != sizeof(item) + sizeof(count))
+      throw std::runtime_error("Invalid player alias inventory entry");
+    std::memcpy(&item, entry.data(), sizeof(item));
+    std::memcpy(&count, entry.data() + sizeof(item), sizeof(count));
+    if (!item || count <= 0)
+      throw std::runtime_error("Invalid player alias inventory quantity");
+    AddOriginalItems(actor, player, 0x14, quest.ToGlobalId(item),
+                     static_cast<uint32_t>(count), queueEvent, readGlobal);
+  }
 }
 
 void CampaignInventoryApi::AddDeathItems(

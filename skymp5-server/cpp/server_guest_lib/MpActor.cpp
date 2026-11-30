@@ -307,7 +307,7 @@ bool MpActor::IsInFaction(FormDesc factionForm, bool lazyLoad)
     return false;
   }
 
-  for (const auto& faction : factions.value()) {
+  for (const auto& faction : QuestJournal::WithPlayerAliasFactions(*this, *factions)) {
     if (faction.formDesc == factionForm) {
       return true;
     }
@@ -336,7 +336,7 @@ std::vector<Faction> MpActor::GetFactions(int minFactionRank,
     return result;
   }
 
-  for (const auto& faction : factions.value()) {
+  for (const auto& faction : QuestJournal::WithPlayerAliasFactions(*this, *factions)) {
     if (faction.rank >= minFactionRank && faction.rank <= maxFactionRank) {
       result.push_back(faction);
     }
@@ -428,6 +428,7 @@ std::string MpActor::GetCampaignFactionsJson() const
     throw std::runtime_error("Campaign factions have no registered actor");
   if (!saved)
     saved = CampaignFactionApi::InitialFactions(*this, IsCreatedAsPlayer());
+  saved = QuestJournal::WithPlayerAliasFactions(*this, std::move(*saved));
   if (saved->size() > Faction::kMaxEntries)
     throw std::runtime_error("Campaign faction snapshot exceeds bridge limit");
   std::map<uint32_t, int> ranks;

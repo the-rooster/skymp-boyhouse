@@ -28,6 +28,8 @@ public:
   static std::optional<std::vector<uint32_t>> RedundantAliasFactions(
     WorldState& world, const espm::LookupResult& quest,
     const espm::QuestAliasDefinition& alias, uint32_t original);
+  static bool IsFixedPlayerAlias(const espm::LookupResult& quest,
+                                 const espm::QuestAliasDefinition& alias);
   // Metadata-only validation is safe for structurally preflighted conditions.
   static void ValidateFaction(MpActor& actor, uint32_t factionId);
   static int GetRank(MpActor& actor, MpObjectReference& target,

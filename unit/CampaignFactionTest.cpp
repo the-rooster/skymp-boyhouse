@@ -1,4 +1,5 @@
 #include "CampaignFactionApi.h"
+#include "CampaignInventoryApi.h"
 #include "CampaignReferenceBinding.h"
 #include "CampaignReferenceFactory.h"
 #include "QuestJournal.h"
@@ -724,5 +725,88 @@ TEST_CASE("Fixed alias factions require identical original base memberships",
   {
     alias.fields.at("ALFC").front().pop_back();
     REQUIRE_FALSE(proof());
+  }
+}
+
+TEST_CASE("Helgen player alias grants equipment and a scoped faction",
+          "[Quest][CampaignFaction][PlayerAliasEffects][espm]")
+{
+  FactionWorld f;
+  f.Empty(*f.owner);
+  f.Barrier();
+  constexpr uint32_t mq101 = 0x3372b, aliasId = 119, faction = 0x4e1e1;
+  f.owner->SetPropertyValueDump(QuestJournal::kEnabled,
+    R"(["3372b:Skyrim.esm"])", false, false);
+  const auto record = GetEspmLoader().GetBrowser().LookupById(mq101);
+  const auto data = espm::QuestAliasData::Read(
+    record.rec, f.server.worldState.GetEspmCache());
+  const auto* alias = data.Find(aliasId);
+  REQUIRE(alias);
+  REQUIRE(QuestJournal::Apply(*f.owner, {{"quest", mq101}, {"op", "start"}}));
+  const auto before = QuestJournal::Snapshot(*f.owner);
+  const auto descriptor = FormDesc::FromFormId(faction, f.server.worldState.espmFiles);
+  auto apply = [&] {
+    QuestJournal::GrantPlayerAliasFactions(*f.guest, mq101, aliasId);
+    REQUIRE(CampaignFactionApi::IsMember(*f.guest, *f.owner, faction));
+    REQUIRE(CampaignFactionApi::GetRank(*f.guest, *f.owner, faction) == 0);
+    std::vector<CampaignInventoryApi::Event> events;
+    CampaignInventoryApi::AddPlayerAliasItems(*f.guest, record, *alias,
+      [&](auto event) { events.push_back(event); }, {});
+    REQUIRE(events.size() == 3);
+    for (auto& event : events) {
+      REQUIRE(event.target == 0x14);
+      REQUIRE(event.added);
+      REQUIRE(event.count == 1);
+    }
+  };
+  // A later blocked alias/package may fail after these effects were staged.
+  REQUIRE_THROWS(QuestJournal::Atomic(*f.guest, [&] {
+    apply();
+    throw std::runtime_error("later alias failed");
+  }));
+  REQUIRE(QuestJournal::Snapshot(*f.owner) == before);
+  REQUIRE(f.owner->GetInventory().GetItemCount(0x3ca00) == 0);
+  QuestJournal::Atomic(*f.guest, apply);
+  REQUIRE(f.synchronized);
+  const auto containsFaction = [&](MpActor& target) {
+    CreateActorMessage message;
+    target.VisitProperties(message, VisitPropertiesMode::All);
+    for (const auto& property : message.customPropsJsonDumps) {
+      if (property.propName != "campaignFactions") continue;
+      const auto projection = nlohmann::json::parse(property.propValueJsonDump);
+      return std::any_of(projection.begin(), projection.end(), [&](const auto& row) {
+        return row.at("factionId") == faction && row.at("isMember") == true;
+      });
+    }
+    throw std::runtime_error("Missing faction projection");
+  };
+  REQUIRE(containsFaction(*f.owner));
+  REQUIRE_FALSE(containsFaction(*f.guest));
+  REQUIRE(f.owner->GetChangeForm().factions->empty());
+  f.server.worldState.Tick();
+  PartOne restarted;
+  restarted.AttachEspm(&GetEspmLoader());
+  restarted.AttachSaveStorage(f.storage);
+  auto& restored = restarted.worldState.GetFormAt<MpActor>(f.owner->GetFormId());
+  REQUIRE(containsFaction(restored));
+  REQUIRE(restored.GetChangeForm().factions->empty());
+  REQUIRE(restored.GetInventory().GetItemCount(0x3ca00) == 1);
+  SECTION("later permanent rank survives stop") {
+    QuestJournal::Atomic(*f.guest, [&] {
+      QuestJournal::EditFactions(*f.guest, *f.owner, [&](auto& entries) {
+        entries.push_back({descriptor, 4});
+      });
+    });
+    REQUIRE(QuestJournal::Apply(*f.guest, {{"quest", mq101}, {"op","stop"}}));
+    REQUIRE(containsFaction(*f.owner));
+    REQUIRE(f.owner->GetChangeForm().factions->at(0).rank == 4);
+  }
+  SECTION("reset removes temporary membership") {
+    REQUIRE(QuestJournal::Apply(*f.guest, {{"quest", mq101}, {"op","reset"}}));
+    REQUIRE_FALSE(containsFaction(*f.owner));
+  }
+  for (const auto item : {0x3ca00u, 0x3c9feu, 0x10e039u}) {
+    REQUIRE(f.owner->GetInventory().GetItemCount(item) == 1);
+    REQUIRE(f.guest->GetInventory().GetItemCount(item) == 0);
   }
 }

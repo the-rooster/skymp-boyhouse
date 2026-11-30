@@ -3,6 +3,7 @@
 #include <functional>
 
 class MpActor;
+namespace espm { struct LookupResult; struct QuestAliasDefinition; }
 class CampaignInventoryApi
 {
 public:
@@ -15,6 +16,11 @@ public:
   };
   // Accept only winning carryable inventory bases, including keys.
   static uint32_t RequireBaseItem(MpActor& actor, uint32_t id);
+  static void AddPlayerAliasItems(
+    MpActor& actor, const espm::LookupResult& quest,
+    const espm::QuestAliasDefinition& alias,
+    const std::function<void(Event)>& queueEvent,
+    const std::function<float(uint32_t)>& readGlobal);
   static void AddDeathItems(MpActor& actor, MpActor& corpse, uint32_t original,
                             const std::function<void(Event)>& queueEvent,
                             const std::function<float(uint32_t)>& readGlobal);
