@@ -1,7 +1,7 @@
 import struct
 import unittest
 
-from helgen_wagon import WORLD, keep_door, patrol_chain
+from helgen_wagon import WORLD, check_ride_role, keep_door, patrol_chain, scene_actions
 
 
 def marker(*links, world=WORLD, base=0x34, flags=0):
@@ -11,6 +11,16 @@ def marker(*links, world=WORLD, base=0x34, flags=0):
 
 
 class PatrolTests(unittest.TestCase):
+    def test_only_prisoners_without_wagon_actions_can_lend_their_seats(self):
+        alias = (b"ALID", struct.pack("<I", 42))
+        declaration = [alias]
+        action = [(b"ANAM", struct.pack("<H", 0)), alias, (b"ANAM", b"")]
+        check_ride_role(42, [scene_actions(declaration)])
+        with self.assertRaisesRegex(ValueError, "performs an action"):
+            check_ride_role(42, [[], scene_actions(declaration + action)])
+        with self.assertRaisesRegex(ValueError, "Unterminated"):
+            scene_actions(declaration + action[:-1])
+
     def test_keep_door_cannot_land_at_the_other_companions_entrance(self):
         outer, hadvar, ralof, base, parent = 0x25FB2, 0x909D2, 0x5DF95, 0x31897, 0xF8214
         resolve = lambda value: value

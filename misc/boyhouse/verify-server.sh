@@ -23,6 +23,7 @@ node misc/boyhouse/protocol-smoke.cjs --projection
 node misc/boyhouse/protocol-smoke.cjs --projection --campaign-lobby
 node misc/boyhouse/protocol-smoke.cjs --projection --helgen-wagon
 node misc/boyhouse/protocol-smoke.cjs --projection --helgen-cart-motion
+node misc/boyhouse/protocol-smoke.cjs --projection --helgen-seat-stages
 node misc/boyhouse/protocol-smoke.cjs --projection --automatic-doors
 node misc/boyhouse/protocol-smoke.cjs --projection --changed-interiors
 node misc/boyhouse/protocol-smoke.cjs --projection --player-dialogue

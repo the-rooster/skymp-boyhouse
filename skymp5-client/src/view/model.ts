@@ -8,6 +8,8 @@ import { CreateActorMessageMainProps, CreateActorMessageAdditionalProps } from "
 
 // Own properties (not inherited) are being assigned locally
 export interface FormModel extends CreateActorMessageAdditionalProps, CreateActorMessageMainProps{
+  // A server-assigned cart seat currently owns this actor's rendered movement and idle.
+  helgenSeat?: true;
   campaignFactions?: CampaignFactionRank[];
   idx?: number;
   movement?: Movement;

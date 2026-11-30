@@ -6,7 +6,8 @@ param(
     [Parameter(Mandatory)][string]$Evidence,
     [string]$AddressArchive,
     [string]$SkseArchive,
-    [string]$OrganizerArchive
+    [string]$OrganizerArchive,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedClientSha
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -31,6 +32,15 @@ function Invoke-Setup([string]$Name, [string]$Target, [string[]]$Extra, [bool]$S
 }
 function Read-State { Get-Content -LiteralPath (Join-Path $profile 'boyhouse-profile.json') -Raw | ConvertFrom-Json }
 function Check([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
+function Test-WagonPayload($State) {
+    $game = Join-Path (Join-Path $profile $State.runtime) 'Game'
+    $plugins = Join-Path $game 'Data/Platform/Plugins'
+    $settings = Get-Content -LiteralPath (Join-Path $plugins 'skymp5-client-settings.txt') -Raw | ConvertFrom-Json
+    Check ($settings.'campaign-helgen-wagon-seats' -is [bool] -and $settings.'campaign-helgen-wagon-seats') 'Missing shared wagon seat support in the multiplayer profile'
+    if ($ExpectedClientSha) {
+        Check ((Get-FileHash -LiteralPath (Join-Path $plugins 'skymp5-client.js')).Hash -eq $ExpectedClientSha) 'Installed client differs from the verified build'
+    }
+}
 function Test-Launcher($Root, $State) {
     # A Windows PowerShell Start-Process -Wait job prevents MO2 from spawning
     # its child. Check the packaged entry point without starting a game.
@@ -79,6 +89,7 @@ function Test-Launcher($Root, $State) {
 try {
     Invoke-Setup 'fresh-install' $profile @() $true
     $before = Read-State
+    Test-WagonPayload $before
     $oldRuntime = Join-Path $profile $before.runtime
     Check ($before.serverHost -eq '' -and $before.profileId -gt 0) 'Expected an unconfigured server with a persistent player identity'
     $playerData = Join-Path $profile 'Player/profiles/Boyhouse/saves'
@@ -86,6 +97,7 @@ try {
     [IO.File]::WriteAllText($sentinel, $testId)
     Invoke-Setup 'repair-install' $profile @('/SERVER=friend.example.invalid','/PORT=17777') $true
     $after = Read-State
+    Test-WagonPayload $after
     Test-Launcher $profile $after
     Check ($after.profileId -eq $before.profileId -and $after.owner -eq $before.owner) 'Repair changed the player identity'
     Check ([IO.File]::ReadAllText($sentinel) -eq $testId) 'Repair changed player data'

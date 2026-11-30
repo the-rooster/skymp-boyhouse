@@ -466,6 +466,11 @@ function engineFixture(options = {}) {
       getPositionX() { valid(); return state.x || 0; }, getPositionY() { valid(); return state.y || 0; },
       clearLookAt() { valid(); calls.push(['clear-look', id]); },
       getCombatTarget() { valid(); return null; },
+      getSitState() { valid(); return 0; }, isOnMount() { valid(); return false; },
+      getFurnitureReference() { valid(); return null; }, clearKeepOffsetFromActor() { valid(); },
+      setVehicle(vehicle) { valid(); state.vehicle = vehicle?.getFormID() ?? 0; },
+      playIdle(idle) { valid(); if (state.refuseIdle) return false; state.idle=idle.getFormID(); return true; },
+      waitForAnimationEvent(name) { valid(); assert.equal(name,'ExitCartEnd'); return Promise.resolve(true); },
       setHeadTracking(on) { valid(); calls.push(['track', id, on]); },
       setLookAt(other, pathing) { valid(); calls.push(['look', id, other.getFormID(), pathing]); },
       say(topic, speakAs, inHead) { valid(); calls.push(['say', id, topic.getFormID(), speakAs, inHead]); },
@@ -476,6 +481,11 @@ function engineFixture(options = {}) {
   };
   const sp = { settings: {'skymp5-client':{}}, storage: options.storage || {}, ObjectReference: { from: value => value },
     Actor: { from: value => value?.actor ? value : null },
+    Idle: { from: value => value?.kind === 'IDLE' ? value : null },
+    Debug: { sendAnimationEvent: (actor,name) => calls.push(['animation', actor.getFormID(), name]) },
+    NetImmerse: {hasNode: () => true,
+      getNodeScale: npc => forms.get(npc.getFormID()).scale ?? 1,
+      setNodeScale: (npc,_node,scale) => {forms.get(npc.getFormID()).scale=scale;} },
     Scene: { from: value => value?.kind === 'SCEN' ? value : null }, Topic: { from: value => value?.kind === 'DIAL' ? value : null },
     getReferenceHandle: id => forms.get(id)?.deleted ? 0 : forms.get(id)?.handle || 0,
     TESModPlatform: { setWeaponDrawnMode() {} }, Game: { getPlayer: () => reference(0x14), getFormEx: reference,
@@ -491,6 +501,8 @@ function engineFixture(options = {}) {
   const factions = { blocksGameplayInput: false, readiness: { ready: true }, drained: { ready: true }, prepareDisposal: () => true };
   const dependencies = {
     './clientListener': { ClientListener: class {} }, '../../logging': { logError: (...args) => errors.push(args) },
+    '../../campaign/helgenSeats': load('campaign/helgenSeats.ts',{}),
+    '../../sync/animation': {allowPrisonerCartIdles(id,letter) {calls.push(['allow-idles',id,letter]);}},
     skyrimPlatform: {MotionType:{Dynamic:1,Keyframed:4}},
     '../../campaign/nativeReferenceOperations': { NativeReferenceOperations },
     '../../campaign/ownedReferenceLifetime': { OwnedReferenceLifetime, ordinarySceneYaw },
@@ -547,36 +559,63 @@ function engineFixture(options = {}) {
   };
 }
 
-test('private cart host and guest leases scope native work to real handles and restore keyframed poses', async () => {
+async function helgenSeatFixture(isHost, production = false) {
   const originalIds = [0xb9df3,0xbb970], epoch = 'a'.repeat(32);
+  const f = engineFixture(), copies = [0xff000120,0xff000121], locals = [0xff006070,0xff006071];
+  const owner = isHost ? actor : actor+1;
+  Object.assign(f.projection,{campaignOwner:owner,instance:'campaign:'+owner+(production ? ':helgen' : ':helgen_cart_test'),
+    references:originalIds.map((original,i) => ({original,copy:copies[i],kind:'object',
+      baseId:0x75c16,disabled:false,deleted:false}))});
+  for (const [i,id] of originalIds.entries()) f.forms.set(id,{handle:50+i,base:0x75c16,loaded:true,world:60});
+  const other=actor+1, otherLocal=0xff006072, prisoner=0xff006073, prisonerCopy=0xff002019;
+  const seats=[{actor:owner,slot:1},{actor:isHost?other:actor,slot:2}];
+  const peers = new Map([[other,otherLocal],[prisonerCopy,prisoner],...copies.map((c,i) => [c,locals[i]])]);
+  f.projection.references.push({original:0x654f0,baseId:0xcd6bd,kind:'actor',copy:prisonerCopy,disabled:false,deleted:false},
+    {original:0x654ef,baseId:0x1098a1,kind:'actor',copy:prisonerCopy+1,disabled:true,deleted:false});
+  for (const [id,base] of [[0x654f0,0xcd6bd],[0x654ef,0x1098a1]])
+    f.forms.set(id,{handle:id,base,actor:true,loaded:true,world:60});
+  for (const id of [0x106ae4,0x106ae6,0x7592c,0x7592e,0xb8c51,0xb8c52,0xb8c4f,0x7592d]) f.forms.set(id,{handle:id,kind:'IDLE'});
+  f.sp.settings['skymp5-client'][production ? 'campaign-helgen-wagon-seats' : 'campaign-helgen-cart-test'] = true;
+  f.view.getProjectedLocalRefrId = original => original===0x654f0 ? prisoner : locals[originalIds.indexOf(original)];
+  f.view.getRemoteRefrId = local => [...peers].find(entry=>entry[1]===local)?.[0];
+  f.view.getLocalRefrId = remote => peers.get(remote);
+  f.begin(); f.playerReady(); f.viewsReady(); await f.drain(); f.engine.release();
+  for (const [i,id] of locals.entries()) {
+    f.forms.set(id,{handle:100+i,loaded:true,base:0x75c16,world:60,motion:4,x:i,y:20,z:30});
+    f.owned.references.claim(id);
+    f.remote.getWorldModel().forms.push({refrId:copies[i],movement:{worldOrCell:60}});
+  }
+  f.forms.set(otherLocal,{handle:115,base:7,actor:true,world:60,loaded:true});
+  f.forms.set(prisoner,{handle:119,base:0xcd6bd,actor:true,world:60,loaded:true,scale:1.12});
+  Object.assign(f.forms.get(0x14),{world:60,loaded:true});
+  f.owned.references.claim(otherLocal); f.owned.references.claim(prisoner);
+  const world=f.remote.getWorldModel();
+  world.forms[0].movement={worldOrCell:60}; world.playerCharacterRefrId=actor;
+  world.forms.push({refrId:other,movement:{worldOrCell:60}});
+  const {HelgenCartRenderer} = load('campaign/helgenCartRenderer.ts',{});
+  const clock = {now:1000};
+  const sent = [], renderer = new HelgenCartRenderer((...args) => f.engine.acquireHelgenCarts(...args),
+    p => sent.push(p),() => clock.now);
+  const packet = (op,fields={}) => renderer.packet({customPacketType:'boyhouse.helgenCart',version:2,
+    epoch,run:'b'.repeat(32),op,...fields},epoch);
+  return {f,owner,world,seats,copies,locals,prisoner,otherLocal,epoch,renderer,clock,packet,sent,peers};
+}
+
+test('private cart host and guest leases scope native work to real handles and restore keyframed poses', async () => {
   for (const isHost of [true,false]) {
-    const f = engineFixture(), copies = [0xff000120,0xff000121], locals = [0xff006070,0xff006071];
-    const owner = isHost ? actor : actor+1;
-    Object.assign(f.projection,{campaignOwner:owner,instance:'campaign:'+owner+':helgen_cart_test',
-      references:originalIds.map((original,i) => ({original,copy:copies[i],kind:'object',
-        baseId:0x75c16,disabled:false,deleted:false}))});
-    for (const [i,id] of originalIds.entries()) f.forms.set(id,{handle:50+i,base:0x75c16,loaded:true,world:60});
-    f.sp.settings['skymp5-client']['campaign-helgen-cart-test'] = true;
-    f.view.getProjectedLocalRefrId = original => locals[originalIds.indexOf(original)];
-    f.view.getRemoteRefrId = local => copies[locals.indexOf(local)];
-    f.begin(); f.playerReady(); f.viewsReady(); await f.drain(); f.engine.release();
-    for (const [i,id] of locals.entries()) {
-      f.forms.set(id,{handle:100+i,loaded:true,base:0x75c16,world:60,motion:4,x:i,y:20,z:30});
-      f.owned.references.claim(id);
-      f.remote.getWorldModel().forms.push({refrId:copies[i],movement:{worldOrCell:60}});
-    }
-    const {HelgenCartRenderer} = load('campaign/helgenCartRenderer.ts',{});
-    let now = 1000;
-    const sent = [], renderer = new HelgenCartRenderer((...args) => f.engine.acquireHelgenCarts(...args),
-      p => sent.push(p),() => now);
-    const packet = (op,fields={}) => renderer.packet({customPacketType:'boyhouse.helgenCart',version:1,
-      epoch,run:'b'.repeat(32),op,...fields},epoch);
+    const {f,owner,world,seats,copies,locals,prisoner,otherLocal,epoch,renderer,clock,packet,sent} =
+      await helgenSeatFixture(isHost);
     assert.equal(f.engine.acquireHelgenCarts(owner,copies,'c'.repeat(32)),undefined);
     assert.equal(f.engine.acquireHelgenCarts(owner,[copies[1],copies[0]],epoch),undefined);
-    packet('begin',{owner,copies}); await f.drain(); renderer.tick(epoch);
+    packet('begin',{owner,copies,seats:[seats[0],seats[0]]}); assert.equal(sent.at(-1).op,'failed');
+    packet('begin',{owner,copies,seats}); await f.drain(); renderer.tick(epoch); renderer.tick(epoch);
+    assert.equal(f.forms.get(prisoner).scale,0);
+    assert.equal(f.forms.get(0x14).vehicle,locals[0]); assert.equal(f.forms.get(otherLocal).vehicle,locals[0]);
+    assert.equal(f.forms.get(0x14).idle,isHost ? 0x106ae4 : 0x106ae6);
+    assert.ok(world.forms[0].helgenSeat); assert.equal(f.flags[0],false);
     assert.equal(sent.at(-1).op,'ready');
     if (isHost) {
-      packet('drive'); await f.drain(); now += 150; renderer.tick(epoch);
+      packet('drive'); await f.drain(); clock.now += 150; renderer.tick(epoch);
       assert.equal(sent.at(-1).op,'sample');
       assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1).poses[0])),[[0,20,30],[0,0,0]]);
       assert.deepEqual(locals.map(id => f.forms.get(id).motion),[1,1]);
@@ -590,13 +629,101 @@ test('private cart host and guest leases scope native work to real handles and r
       renderer.tick(epoch); await f.drain();
       assert.equal(f.forms.get(locals[0]).x,100);
     }
-    if (isHost) packet('stop'); else { now += 5000; renderer.tick(epoch); }
+    if(isHost) {
+      packet('halt'); renderer.tick(epoch);
+      assert.equal(f.forms.get(0x14).idle,0xb8c51); assert.equal(f.forms.get(otherLocal).idle,0xb8c52);
+      assert.equal(f.forms.get(0x14).vehicle,locals[0]);
+      packet('halt'); renderer.tick(epoch);
+    }
+    if (isHost) packet('stop',{reason:'arrived'}); else { clock.now += 5000; renderer.tick(epoch); }
     await f.drain();
     assert.deepEqual(locals.map(id => f.forms.get(id).motion),[4,4]);
     assert.deepEqual(locals.map(id => f.forms.get(id).x),[0,1]);
-    assert.deepEqual(locals.map(id => f.forms.get(id).yaw),[0,0]);
+    assert.deepEqual(locals.map(id => f.forms.get(id).yaw ?? 0),[0,0]);
     assert.ok(locals.every(id => !f.owned.references.state.references.get(id).cartMotion));
+    assert.equal(f.forms.get(0x14).vehicle,0); assert.equal(f.forms.get(otherLocal).vehicle,0);
+    assert.equal(f.sp.storage.boyhouseMountedPlayer,undefined); assert.equal(f.forms.get(prisoner).scale,1.12);
+    assert.equal(world.forms[0].helgenSeat,undefined); assert.equal(f.flags[0],true);
+    if (isHost) assert.equal(f.forms.get(0x14).idle,0x7592c);
     assert.equal(f.errors.length,0);
+  }
+});
+
+test('authorized boarding waits for late guest 3D and discards pending work on revocation, new epoch or expiry', async()=>{
+  for(const outcome of ['load','stop','epoch','timeout']) {
+    const {f,owner,seats,copies,locals,otherLocal,epoch,renderer,clock,packet,sent}=await helgenSeatFixture(true,true);
+    f.forms.get(otherLocal).loaded=false;
+    packet('begin',{owner,copies,seats}); renderer.tick(epoch);
+    assert.equal(sent.length,0); assert.equal(f.forms.get(0x14).vehicle,undefined);
+    if(outcome==='stop') packet('stop',{reason:'cancelled'});
+    if(outcome==='epoch') renderer.tick('f'.repeat(32));
+    f.forms.get(otherLocal).loaded=true; clock.now+=outcome==='timeout'?9000:120;
+    renderer.tick(epoch); await f.drain(); renderer.tick(epoch); renderer.tick(epoch);
+    if(outcome==='load') {
+      assert.equal(sent.at(-1).op,'ready');
+      assert.equal(f.forms.get(otherLocal).vehicle,locals[0]);
+    } else {
+      assert.equal(f.forms.get(0x14).vehicle,undefined);
+      assert.deepEqual(sent.map(p=>p.op),outcome==='timeout'?['failed']:[]);
+    }
+  }
+});
+
+test('solo stays in the original second cart and overflow or an unexpected seat is refused before mounting',async()=>{
+  const {f,owner,copies,locals,epoch,renderer,sent,packet}=await helgenSeatFixture(true,true);
+  packet('begin',{owner,copies,seats:[0,1,2,3,4].map((slot,i)=>({actor:owner+i,slot}))});
+  assert.equal(sent.at(-1).op,'failed');
+  packet('begin',{owner,copies,seats:[{actor:owner,slot:1}]});
+  assert.equal(sent.at(-1).op,'failed'); assert.equal(f.forms.get(0x14).vehicle,undefined);
+  packet('begin',{owner,copies,seats:[{actor:owner,slot:0}]}); await f.drain(); renderer.tick(epoch);
+  assert.equal(sent.at(-1).op,'ready'); assert.equal(f.forms.get(0x14).vehicle,locals[1]);
+  assert.equal(f.forms.get(0x14).idle,0xb8c4f);
+  packet('stop',{reason:'arrived'}); await f.drain();
+  assert.equal(f.forms.get(0x14).vehicle,0); assert.equal(f.forms.get(0x14).idle,0x7592d);
+});
+
+test('refused peer idle rolls back mounted self and restores the exact previously visible prisoner', async () => {
+  const {f,owner,world,seats,copies,prisoner,otherLocal,epoch,renderer,packet,sent} = await helgenSeatFixture(true,true);
+  f.forms.get(otherLocal).refuseIdle=true;
+  packet('begin',{owner,copies,seats});
+  await f.drain(); renderer.tick(epoch); renderer.tick(epoch);
+  assert.equal(sent.at(-1).op,'failed');
+  await f.drain();
+  assert.equal(f.forms.get(prisoner).scale,1.12);
+  assert.deepEqual([f.forms.get(0x14).vehicle,f.forms.get(otherLocal).vehicle],[0,0]);
+  assert.equal(f.flags[0],true); assert.equal(world.forms[0].helgenSeat,undefined);
+});
+
+test('a previously unloaded prisoner is hidden when it streams in and a recycled native handle is never restored', async () => {
+  const {f,owner,seats,copies,prisoner,epoch,renderer,packet,sent} = await helgenSeatFixture(false,true);
+  const project=f.view.getProjectedLocalRefrId;
+  let streamed=false;
+  f.view.getProjectedLocalRefrId=id=>id===0x654f0 && !streamed ? undefined : project(id);
+  packet('begin',{owner,copies,seats});
+  await f.drain(); renderer.tick(epoch); assert.equal(sent.at(-1).op,'ready');
+  assert.equal(f.forms.get(prisoner).scale,1.12);
+  streamed=true; renderer.tick(epoch); assert.equal(f.forms.get(prisoner).scale,0);
+  f.forms.get(prisoner).handle++; f.forms.get(prisoner).scale=0.37;
+  renderer.tick(epoch); await f.drain();
+  assert.equal(sent.at(-1).op,'failed');
+  assert.equal(f.forms.get(prisoner).scale,0.37);
+  assert.equal(f.forms.get(0x14).vehicle,0);
+});
+
+test('a failed load detaches the same PlayerRef; a loaded replacement never receives the old seat cleanup',async()=>{
+  for(const replaced of [false,true]) {
+    const {f,owner,seats,copies,epoch,renderer,packet}=await helgenSeatFixture(true,true);
+    packet('begin',{owner,copies,seats}); await f.drain(); renderer.tick(epoch); renderer.tick(epoch);
+    assert.ok(f.forms.get(0x14).vehicle);
+    f.events.emit('preLoadGame'); renderer.reset(); f.update();
+    assert.ok(f.forms.get(0x14).vehicle);
+    if(replaced) {
+      f.forms.get(0x14).handle++; f.forms.get(0x14).vehicle=123;
+      f.emitter.emit('gameLoad');
+    } else f.events.emit('postLoadGame',{success:false});
+    await f.drain();
+    assert.equal(f.forms.get(0x14).vehicle,replaced?123:0);
+    assert.equal(f.sp.storage.boyhouseMountedPlayer,undefined);
   }
 });
 

@@ -1,8 +1,52 @@
 "use strict";
 
 const { randomBytes } = require("node:crypto");
-const originals = Object.freeze([0xb9df3, 0xbb970]);
-const cartBase = 0x75c16;
+const carts = [
+  {original:0xb9df3, baseId:0x75c16, kind:"object"},
+  {original:0xbb970, baseId:0x75c16, kind:"object"},
+];
+// MQ101 stage 12 seats these three unnamed prisoners in the first cart. Alias
+// 38 performs in the ride scene. Its seat and both drivers remain reserved.
+const prisoners = [
+  {original:0x654f0, baseId:0xcd6bd, marker:0xaa7b7, kind:"actor"}, // alias 42, seat B
+  {original:0x654ef, baseId:0x1098a1, marker:0xaa7b6, kind:"actor"}, // alias 43, seat D
+  {original:0x654ee, baseId:0xcd6bc, marker:0xaa7c0, kind:"actor"}, // alias 44, seat A
+];
+const seatReferences = Object.freeze([...carts, ...prisoners].map(ref => ref.original));
+// The five-master MQ101 cast also includes two draught horses, two escorts,
+// Ulfric, Ralof, Lokir, the execution-scene prisoner and both possible drivers.
+// The two driver aliases draw from the same pool; only MQ101 assigns their roles.
+const openingReferences = Object.freeze([
+  ...seatReferences, 0xb9df2, 0xbb971, 0x654e1, 0xa9de7,
+  0x1b131, 0x2bf9e, 0x654fb, 0x654ed, 0x654f5, 0x654f6,
+]);
+const dynamicId = id => Number.isInteger(id) && id >= 0xff000000 && id <= 0xffffffff;
+
+function seatsForParty(owner, state) {
+  const members = state.leader === null && state.members.length === 0 ? [owner] : state.members;
+  if ((state.leader !== null ? state.leader !== owner : state.members.length !== 0) || !members.includes(owner) ||
+      !members.every(dynamicId) || new Set(members).size !== members.length)
+    throw Error("A carriage run requires the current party leader");
+  if (members.length > prisoners.length + 1) throw Error("Helgen has seats for at most four players");
+  const actors = [owner, ...members.filter(actor => actor !== owner)];
+  // Solo keeps PlayerRef's original seat. Put smaller groups in the same cart.
+  // For four, reserve PlayerRef for the host and all three prisoner seats for guests.
+  const first = actors.length === 1 || actors.length === prisoners.length + 1 ? 0 : 1;
+  return actors.map((actor, index) => ({actor, slot:first + index}));
+}
+
+function privateBindings(manifest, required) {
+  const copies = required.map(ref => {
+    const matches = manifest.references.filter(entry => entry.original === ref.original);
+    const mapped = matches[0];
+    if (matches.length !== 1 || mapped.kind !== ref.kind || mapped.baseId !== ref.baseId ||
+        mapped.disabled || mapped.deleted || !dynamicId(mapped.copy))
+      throw Error("Missing enabled private carriage or prisoner");
+    return mapped.copy;
+  });
+  if (new Set(copies).size !== copies.length) throw Error("Overlapping private wagon bindings");
+  return copies;
+}
 const vector = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
 const distance = (a,b) => Math.hypot(...a.map((n,i) => n - b[i]));
 const channel = "boyhouse.helgenCart";
@@ -19,80 +63,152 @@ class HelgenCartMotion {
     this.participants = new Map();
   }
 
+  active(owner) {
+    return this.participants.get(owner)?.owner === owner;
+  }
+
   begin(owner) {
-    const state = this.authority.snapshot(owner);
-    if (state.leader !== owner || state.members.length < 2 || state.members.length > 32)
-      throw Error("Cart test requires a party leader and at least one party guest");
-    const instance = "campaign:" + owner + ":helgen_cart_test";
-    const run = {id:randomBytes(16).toString("hex"), owner, viewers:[], copies:[],
+    const seats = seatsForParty(owner, this.authority.snapshot(owner));
+    if (this.api.hasArrived(owner)) throw Error("The Helgen wagon has already arrived");
+    const required = [...carts, ...seats.filter(seat => seat.slot > 0).map(seat => prisoners[seat.slot-1])];
+    const area = this.api.area(owner);
+    if (area !== "helgen_cart_test" && area !== "helgen") throw Error("Party is outside the Helgen carriage area");
+    if (area === "helgen") {
+      const stage = this.api.activeStage(owner);
+      if (stage === null || stage < 12 || stage >= 39) throw Error("MQ101 is outside the wagon boarding stages");
+    }
+    const instance = "campaign:" + owner + ":" + area;
+    const run = {id:randomBytes(16).toString("hex"), owner, seats, area, instance, required, viewers:[], bindings:[], halted:false,
       created:this.now(), lastTime:0, sequence:0, positions:[], stopped:false};
-    for (const actor of state.members) {
+    for (const {actor} of seats) {
       if (this.participants.has(actor) || !this.authority.canObserveScene(actor,owner))
-        throw Error("Cart test requires all members in the private test area");
+        throw Error("All riders must be in the same private Helgen instance");
       const user = this.api.user(actor);
       const view = this.projection.releasedProjection(user);
       const m = view?.manifest;
       if (!m || m.actor !== actor || m.campaignOwner !== owner || m.instance !== instance ||
-          !/^[a-f0-9]{32}$/.test(m.identity) || view.release.helgenCartVersion !== 1)
-        throw Error("Each rider needs a released, compatible private test projection");
-      const copies = originals.map(original => {
-        const mapped = m.references.find(r => r.original === original);
-        if (!mapped || mapped.kind !== "object" || mapped.baseId !== cartBase || mapped.disabled ||
-            mapped.deleted || !Number.isInteger(mapped.copy) || mapped.copy < 0xff000000 || mapped.copy > 0xffffffff)
-          throw Error("Missing enabled private prisoner carriage");
-        return mapped.copy;
-      });
-      if (copies[0] === copies[1] || (run.viewers.length && (m.identity !== run.identity ||
-          copies.some((copy,i) => copy !== run.copies[i]))))
-        throw Error("Party carriage bindings differ");
+          !/^[a-f0-9]{32}$/.test(m.identity) || view.release.helgenCartVersion !== 2)
+        throw Error("Each rider needs a released, seat-compatible private projection");
+      const bindings = privateBindings(m, required);
+      if (bindings.some(copy => seats.some(seat => seat.actor === copy)) ||
+          (run.viewers.length && (m.identity !== run.identity || bindings.some((copy,i) => copy !== run.bindings[i]))))
+        throw Error("Party carriage or prisoner bindings differ");
       const memberCurrent = actor === owner ? () => true : this.authority.captureGuestPickup(actor,owner);
       if (!memberCurrent) throw Error("Guest party membership is not live");
       run.identity = m.identity;
-      run.copies = copies;
+      run.bindings = bindings;
       run.viewers.push({actor,user,release:view.release,memberCurrent,ready:false});
     }
-    if (!run.viewers.some(v => v.actor === owner)) throw Error("Cart party has no owner");
-    run.origin = run.copies.map(copy => this.api.position(copy));
+    const copies = run.bindings.slice(0,carts.length);
+    run.origin = copies.map(copy => this.api.position(copy));
     if (!run.origin.every(vector)) throw Error("Missing carriage placement");
     run.positions = run.origin;
     this.runs.set(run.id,run);
     for (const v of run.viewers) this.participants.set(v.actor,run);
     try {
       if (!this.current(run)) throw Error("Cart party or bindings changed during admission");
-      for (const v of run.viewers) this.send(run,v,"begin",{owner,copies:run.copies});
+      for (const v of run.viewers) this.send(run,v,"begin",{owner,copies,seats});
     } catch (error) { this.stop(run); throw error; }
-    return {cancel:() => this.stop(run)};
+    return {cancel:() => this.stop(run), arrive:() => this.arrive(run)};
   }
 
-  current(run) {
-    if (run.stopped || this.now()-run.created > 5*60*1000) return false;
+  current(run, refreshQuest = false) {
+    const now = this.now();
+    if (run.stopped || (run.area === "helgen_cart_test" && now-run.created > 5*60*1000)) return false;
+    // The real quest can take as long as its actors need. Refresh its journal
+    // on the server tick; incoming samples between ticks share this check.
+    if (run.area === "helgen" && (refreshQuest || !run.nextQuestCheck || now >= run.nextQuestCheck)) {
+      const stage = this.api.activeStage(run.owner);
+      run.questCurrent = stage !== null && stage >= 12 && (stage <= 50 || this.api.hasArrived(run.owner));
+      run.nextQuestCheck = now + 250;
+    }
+    if (run.area === "helgen" && !run.questCurrent) return false;
+    const currentSeats = seatsForParty(run.owner, this.authority.snapshot(run.owner));
+    if (currentSeats.length !== run.seats.length ||
+        currentSeats.some((seat,i) => seat.actor !== run.seats[i].actor || seat.slot !== run.seats[i].slot))
+      return false;
     return run.viewers.every(v => v.memberCurrent() && this.projection.isReleased(v.user,v.release) &&
       this.authority.canObserveScene(v.actor,run.owner)) &&
-      run.copies.every((copy,i) => this.api.enabledPrivateCart(copy,run.owner,run.identity,originals[i]));
+      run.bindings.every((copy,i) => this.api.enabledPrivateReference(copy,run.owner,run.identity,run.required[i],run.instance));
   }
 
   send(run,v,op,extra = {}) {
     if (op !== "stop" && (run.stopped || !this.projection.isReleased(v.user,v.release) ||
         !v.memberCurrent() || !this.authority.canObserveScene(v.actor,run.owner))) throw Error("Cart viewer changed");
-    this.api.send(v.user,{customPacketType:channel,version:1,op,run:run.id,epoch:v.release.token,...extra});
+    this.api.send(v.user,{customPacketType:channel,version:2,op,run:run.id,epoch:v.release.token,...extra});
   }
 
-  stop(run) {
+  haltIfStopped(run) {
+    if (run.area !== "helgen" || run.halted || !run.viewers.every(v => v.ready) ||
+        !this.api.hasHalted(run.owner)) return;
+    run.halted = true;
+    for (const viewer of run.viewers) this.send(run,viewer,"halt");
+  }
+
+  arrive(run) {
+    if (!this.current(run,true) || !run.viewers.every(v => v.ready)) return false;
+    if (run.area === "helgen") {
+      // Stage 50 runs ExitCart on the original prisoner aliases. Return control
+      // to that script; changing their authoritative positions would skip it.
+      if (!this.api.hasArrived(run.owner)) return false;
+      this.haltIfStopped(run);
+    } else {
+      if (run.sequence === 0) return false;
+      try { this.landTestPrisoners(run); }
+      catch (error) { this.stop(run); throw error; }
+    }
+    this.stop(run,"arrived");
+    return true;
+  }
+
+  landTestPrisoners(run) {
+    // Only the trusted, disposable cart test simulates the end of the original
+    // exit packages. Read every marker and check every copy before the first write.
+    const moves = run.required.slice(carts.length).map((ref,i) => {
+      const copy = run.bindings[carts.length+i];
+      const before = this.api.location(copy);
+      const after = this.api.markerLocation(ref.marker);
+      if (![before,after].every(loc => loc?.cellOrWorldDesc === "3c:Skyrim.esm" && vector(loc.pos) && vector(loc.rot)))
+        throw Error("Invalid private prisoner or Helgen arrival marker");
+      return {ref,copy,before,after};
+    });
+    const edits = [];
+    const isBound = move => this.api.enabledPrivateReference(move.copy,run.owner,run.identity,move.ref,run.instance);
+    try {
+      for (const move of moves) {
+        if (!isBound(move)) throw Error("Private prisoner changed during arrival");
+        edits.push(move);
+        this.api.setLocation(move.copy,move.after);
+      }
+    } catch (failure) {
+      const errors = [failure];
+      for (const move of edits.reverse()) {
+        try {
+          if (!isBound(move)) throw Error("Private prisoner changed during arrival rollback");
+          this.api.setLocation(move.copy,move.before);
+        } catch (error) { errors.push(error); }
+      }
+      if (errors.length > 1) throw new AggregateError(errors,"Unable to restore disposable prisoner placement");
+      throw failure;
+    }
+  }
+
+  stop(run,reason = "cancelled") {
     if (run.stopped) return;
     run.stopped = true;
     this.runs.delete(run.id);
+    for (const v of run.viewers) this.participants.delete(v.actor);
     for (const v of run.viewers) {
-      this.participants.delete(v.actor);
-      if (this.projection.isReleased(v.user,v.release)) {
-        try { this.send(run,v,"stop"); } catch { /* The local watchdog also releases the run. */ }
-      }
+      try {
+        if (this.projection.isReleased(v.user,v.release)) this.send(run,v,"stop",{reason});
+      } catch { /* The local watchdog also releases the run. */ }
     }
   }
 
   packet(user,p) {
     const run = this.runs.get(p?.run);
     const v = run?.viewers.find(viewer => viewer.user === user);
-    if (!v || p.version !== 1 || p.epoch !== v.release.token) return;
+    if (!v || p.version !== 2 || p.epoch !== v.release.token) return;
     try {
       if (!this.current(run)) { this.stop(run); return; }
       if (p.op === "failed") { this.stop(run); return; }
@@ -100,8 +216,10 @@ class HelgenCartMotion {
         if (v.ready) return;
         v.ready = true;
         if (run.viewers.every(viewer => viewer.ready)) {
+          if (run.area === "helgen" && this.api.hasArrived(run.owner)) { this.stop(run); return; }
           run.lastTime = this.now();
           this.send(run,run.viewers.find(viewer => viewer.actor === run.owner),"drive");
+          this.haltIfStopped(run);
         }
         return;
       }
@@ -126,10 +244,13 @@ class HelgenCartMotion {
   poll() {
     for (const run of this.runs.values()) {
       try {
-        if (!this.current(run) || (run.lastTime ? this.now()-run.lastTime > 3000 : this.now()-run.created > 10000))
-          this.stop(run);
+        if (!this.current(run,true)) this.stop(run);
+        else if (run.area === "helgen" && this.api.hasArrived(run.owner)) {
+          if (!this.arrive(run)) this.stop(run);
+        } else if (run.lastTime ? this.now()-run.lastTime > 3000 : this.now()-run.created > 10000) this.stop(run);
+        else this.haltIfStopped(run);
       } catch { this.stop(run); }
     }
   }
 }
-module.exports = {HelgenCartMotion, helgenCartOriginals:originals};
+module.exports = {HelgenCartMotion, helgenSeatCapacity:prisoners.length + 1, helgenCartOriginals:seatReferences, helgenOpeningOriginals:openingReferences};

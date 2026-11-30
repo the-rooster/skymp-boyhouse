@@ -39,16 +39,23 @@ class CampaignLobby {
     this.broadcast();
   }
 
+  openingReason(partySize) {
+    if (!this.adapter.openingAvailable()) return "The Helgen wagon opening is still in development.";
+    if (this.adapter.openingCapacity && partySize > this.adapter.openingCapacity)
+      return `The Helgen wagons seat up to ${this.adapter.openingCapacity} players. Everyone can enter the shared world together.`;
+    return "";
+  }
+
   send(member, error) {
     if (!this.adapter.connected(member.user)) return;
     const invitation = this.parties.invites.get(member.id);
+    const openingReason = this.openingReason(this.parties.snapshot(member.id).members.length || 1);
     this.adapter.send(member.user, { ...envelope, op:"state", self:member.id,
       players:[...this.byId.values()].map(m => ({
         id:m.id, name:m.name, ready:m.ready, leader:this.parties.membership.get(m.id) ?? null,
       })),
       inviteFrom:invitation && invitation.expires > this.now() ? invitation.leader : null,
-      openingAvailable:this.adapter.openingAvailable(),
-      openingReason:this.adapter.openingAvailable() ? "" : "The Helgen wagon opening is still in development.",
+      openingAvailable:!openingReason, openingReason,
       ...(error ? {error} : {}),
     });
   }
@@ -141,8 +148,10 @@ class CampaignLobby {
           const group = (leader === null ? [id] : members).map(key => this.byId.get(key));
           if (!group.every(m => m && m.ready && this.adapter.connected(m.user)))
             throw Error("Every party member must be connected and ready.");
-          if (packet.action === "start" && !this.adapter.openingAvailable())
-            throw Error("The Helgen wagon opening is still in development.");
+          if (packet.action === "start") {
+            const reason = this.openingReason(group.length);
+            if (reason) throw Error(reason);
+          }
           this.adapter.launch(group, packet.action === "start");
           for (const m of group) this.remove(m);
           for (const m of group) {

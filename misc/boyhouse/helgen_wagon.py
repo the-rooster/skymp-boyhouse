@@ -22,6 +22,17 @@ ENTRANCES = (
     ("Hadvar", 98, 0x25FB2, 0x909D2, 0x103AF4, 0x4203A, 210, 1),
     ("Ralof", 99, 0x25FAE, 0x5DF95, 0x103AF5, 0x439C4, 220, 2),
 )
+# Cart 1 prisoners without ride-scene actions. Each keeps a quest alias and
+# participates in the Helgen execution after their original exit animation.
+# alias, location ref type, placed actor, actor base, seat, exit argument,
+# stageOnExit, arrival scene package and package destination
+GUEST_PRISONERS = (
+    (42, 0x654F2, 0x654F0, 0xCD6BD, "B", 2, 52, 0xAA7C3, 0xAA7B7),
+    (43, 0x654F3, 0x654EF, 0x1098A1, "D", 3, 60, 0xAA7C4, 0xAA7B6),
+    (44, 0x654F4, 0x654EE, 0xCD6BC, "A", 1, 52, 0xAA7C5, 0xAA7C0),
+)
+RIDE_SCENES = (0xBECD4, 0x4679B)
+ARRIVAL_SCENE = 0xCD68E
 # All placed projectile/hazard records can carry enable-parent links as well.
 PLACED = {"REFR", "ACHR", "PGRE", "PMIS", "PHZD", "PARW", "PBEA", "PFLA", "PCON", "PBAR"}
 TYPES = [t.encode() for t in PLACED] + [b"WRLD", b"CELL", b"DOOR", b"STAT", b"NPC_", b"ACTI", b"IDLE"]
@@ -48,8 +59,11 @@ def edid(fields):
 
 def collect(data):
     records, parents = {}, {}
+    prisoner_types = {entry[1] for entry in GUEST_PRISONERS}
     required = {QUEST, WORLD, HORSE_BASE, CART_BASE, *HORSES, *CARTS, *MARKERS,
-                KEEP, TRIGGER_BASE, 0x31897, 0xF8214, 0xF8236}
+                KEEP, TRIGGER_BASE, 0x31897, 0xF8214, 0xF8236, *RIDE_SCENES, ARRIVAL_SCENE}
+    for _, _, actor, base, _, _, _, package, marker in GUEST_PRISONERS:
+        required.update((actor, base, package, marker))
     for _, _, outer, inner, trigger, base, _, _ in ENTRANCES:
         required.update((outer, inner, trigger, base))
     for name in MASTERS:
@@ -62,7 +76,7 @@ def collect(data):
                     def resolve(value, origins=origins):
                         return (MASTERS.index(origins[value >> 24]) << 24) | (value & 0xffffff)
                     continue
-                if typ not in PLACED and typ not in ("QUST", "PACK", "WRLD", "CELL", "DOOR", "STAT", "NPC_", "ACTI", "IDLE"):
+                if typ not in PLACED and typ not in ("QUST", "SCEN", "PACK", "WRLD", "CELL", "DOOR", "STAT", "NPC_", "ACTI", "IDLE"):
                     continue
                 key = resolve(raw)
                 selected = key in records or key in required
@@ -76,6 +90,9 @@ def collect(data):
                         selected |= resolve(parent) == HORSES[0]
                 if typ == "PACK":
                     selected |= dict(fields).get(b"EDID", b"").startswith(b"MQ101CartHorse")
+                if typ == "ACHR":
+                    selected |= any(resolve(raw_type) in prisoner_types for tag, value in fields if tag == b"XLRT"
+                                    for raw_type, in struct.iter_unpack("<I", value))
                 if typ == "IDLE":
                     selected |= dict(fields).get(b"EDID", b"").lower().startswith(b"idlecart")
                 world = next((resolve(label) for kind, label in groups if kind == 1), None)
@@ -221,6 +238,117 @@ def read_function(obj, name, state=""):
     rows = [f for f in obj["functions"] if f["name"] == name and f["state"] == state and f["flags"] == 0]
     require(len(rows) == 1, f"Missing original PEX function {name}")
     return rows[0]
+
+
+def scene_actions(fields):
+    """Only actor actions count. An ALID in the scene's cast list is a declaration."""
+    result, action = [], None
+    for tag, value in fields:
+        if tag == b"ANAM":
+            if action is None:
+                require(len(value) == 2, "Malformed scene action start")
+                action = [(tag, value)]
+            else:
+                require(not value, "Unterminated scene action")
+                result.append((uint(one(action, b"ALID")), int.from_bytes(action[0][1], "little"), action))
+                action = None
+        elif action is not None:
+            action.append((tag, value))
+    require(action is None, "Unterminated scene action")
+    return result
+
+
+def check_ride_role(alias, scenes):
+    require(all(all(actor != alias for actor, _, _ in actions) for actions in scenes),
+            f"Alias {alias} performs an action during the wagon ride")
+
+
+def ride_substitutions(records, parents, aq, metadata, resolve, seats, objects):
+    q = "qf_mq101_0003372b"
+    quest_props = {p["name"].lower(): p for s in metadata["scripts"] if s["name"] == "mq101questscript"
+                   for p in s["properties"]}
+
+    def fragment(stage):
+        row, = [f for f in metadata["fragments"] if f["stage"] == stage and f["log"] == 0]
+        require(row["script"] == q, "Unexpected MQ101 dismount fragment")
+        return read_function(objects[q], row["function"])["instructions"]
+
+    def scene(key):
+        _, _, fields, _, resolve_scene = record(records, key, "SCEN")
+        # The owner PNAM follows the action records (packages also carry PNAM).
+        require(resolve_scene(uint([v for k, v in fields if k == b"PNAM"][-1])) == QUEST,
+                "Wrong parent on MQ101 scene")
+        return scene_actions(fields)
+
+    def idle(key, name):
+        fields = record(records, key, "IDLE")[2]
+        require(edid(fields) == name and one(fields, b"ENAM").rstrip(b"\0").decode() == name,
+                "Unexpected cart idle or animation event")
+        return key
+
+    ride = [scene(key) for key in RIDE_SCENES]
+    arrival = scene(ARRIVAL_SCENE)
+    stopped, dismount = fragment(40), fragment(50)
+    exit_code = read_function(objects["mq101questscript"], "exitcart")["instructions"]
+    require(any(op == 23 and args[0] == (1, "registerforanimationevent") and parms[-1:] == [(2, "exitcartend")]
+                for op, args, parms in exit_code), "Missing original exit animation registration")
+    role_table = {row["alias"]: row for row in seats[116]}
+    helgen = resolve(uint(one(aq[63], b"ALFL")))
+    result = []
+    for alias, loc_type, actor, base, seat, number, exit_stage, package, marker in GUEST_PRISONERS:
+        row = role_table[alias]
+        check_ride_role(alias, ride)
+        source = aq[alias]
+        require(uint(one(source, b"ALFA")) == 63 and resolve(uint(one(source, b"ALRT"))) == loc_type,
+                "Unexpected prisoner alias source")
+        candidates = []
+        for key, (typ, flags, fields, _, resolve_placed) in records.items():
+            if typ != "ACHR" or flags & 0x20 or not any(k == b"XLCN" and resolve_placed(uint(v)) == helgen for k,v in fields):
+                continue
+            if any(resolve_placed(raw_type) == loc_type for k,v in fields if k == b"XLRT"
+                   for raw_type, in struct.iter_unpack("<I", v)):
+                candidates.append(key)
+        require(candidates == [actor] and actor not in parents and not records[actor][1] & 0x800,
+                "Prisoner alias requires one initially enabled original actor")
+        placed(records, actor, "ACHR", {base})
+        acbs = one(record(records, base, "NPC_")[2], b"ACBS")
+        require(not uint(acbs[:4]) & 2 and not any(k == b"TPLT" for k, _ in records[base][2]),
+                "Prisoner base became essential or template-dependent")
+        role_variable = (1, objects[q]["properties"]["alias_" + row["role"].lower()]["backing"])
+        stop_prop = f"idlecartpassenger{seat.lower()}idle"
+        stop_id, = quest_props[stop_prop]["references"]
+        require(any(get[0] == 23 and get[1][:2] == [(1, "getactorref"), role_variable] and
+                    prop[0] == 28 and prop[1][:2] == [(1, stop_prop), (1, "kmyquest")] and
+                    play[0] == 23 and play[1][:2] == [(1, "playidle"), get[1][2]] and play[2] == [prop[1][2]]
+                    for get, prop, play in zip(stopped, stopped[1:], stopped[2:])), "Wrong stopped passenger idle")
+        require(any(op == 23 and args[:2] == [(1, "exitcart"), (1, "kmyquest")] and
+                    parms == [role_variable, (3, number)] for op, args, parms in dismount),
+                "Stage 50 no longer dismounts the original passenger")
+        exit_prop = f"idlecartpassenger{seat.lower()}exit"
+        exit_id, = quest_props[exit_prop]["references"]
+        exit_var = (1, objects["mq101questscript"]["properties"][exit_prop]["backing"])
+        require(any(eq[0] == 15 and eq[1][1:] == [(1,"seat"),(3,number)] and
+                    jump[0] == 22 and jump[1] == [eq[1][0], (3,3)] and
+                    play[0] == 23 and play[1][:2] == [(1,"playidle"),(1,"cartactor")] and play[2] == [exit_var]
+                    for eq,jump,play in zip(exit_code,exit_code[1:],exit_code[2:])), "Wrong exit animation")
+        require(stop_id["alias"] == exit_id["alias"] == 0xffff, "Seat idles must be original forms")
+        alias_scripts, = [a["scripts"] for a in metadata["aliases"] if a["object"]["alias"] == alias and
+                          resolve(a["object"]["form"]) == QUEST]
+        stage_binding, = [p for s in alias_scripts if s["name"] == "mq101cartriderscript" for p in s["properties"]
+                          if p["name"].lower() == "stageonexit"]
+        require(stage_binding.get("integer") == exit_stage, "Changed prisoner's exit contribution")
+        assigned = [dict(action)[b"PNAM"] for actor_id, kind, action in arrival if actor_id == alias and kind == 1]
+        require([records[ARRIVAL_SCENE][4](uint(v)) for v in assigned] == [package], "Wrong arrival package")
+        pack_fields, resolve_pack = records[package][2], record(records, package, "PACK")[4]
+        mode, dest, radius = struct.unpack("<III", one(pack_fields, b"PLDT"))
+        require(mode == radius == 0 and resolve_pack(dest) == marker, "Wrong post-dismount arrival marker")
+        result.append({"alias": alias, "cart": CARTS[0], "original": actor, "base": base,
+                       "swayIdle": idle(row["idle"], f"IdleCartPrisoner{seat}Sway"),
+                       "stoppedIdle": idle(resolve(stop_id["form"]), f"IdleCartPrisoner{seat}Idle"),
+                       "exitIdle": idle(resolve(exit_id["form"]), f"IdleCartPrisoner{seat}Exit"),
+                       "exitSeatNumber": number, "stageOnExit": exit_stage, "arrivalPackage": package,
+                       "arrivalMarker": placed(records, marker, "REFR", MARKERS)})
+    return result
 
 
 def keep_door(records, parents, original, destination, frame, base, parent):
@@ -378,7 +506,8 @@ def verify(data):
                 "Unexpected MQ101 patrol intervals")
         wagons.append({"cart": placed(records, cart, "REFR", {CART_BASE}),
                        "horse": placed(records, horse, "ACHR", {HORSE_BASE}), "patrol": route})
-    fragments = [stage10, stage12, *end_events, *branches]
+    dismount = [row for row in metadata["fragments"] if row["stage"] in (40, 50) and row["log"] == 0]
+    fragments = [stage10, stage12, *end_events, *branches, *dismount]
     needed = {s["script"] for s in fragments} | {TRIGGER_SCRIPT, "mq101questscript"}
     objects = {}
     archive = data / "Skyrim - Misc.bsa"
@@ -386,7 +515,7 @@ def verify(data):
         name = filename[:-4]
         require(name not in objects, f"Duplicate script {name}")
         objects[name] = pex(payload, stage_sources=True,
-                            instruction_functions={"ontriggerenter", *(r["function"] for r in fragments)})[name]
+                            instruction_functions={"ontriggerenter", "exitcart", *(r["function"] for r in fragments)})[name]
     require(needed == objects.keys(), "Missing authored Helgen scripts")
     startup = objects[stage10["script"]]
     root_alias, = [p for p in bindings[stage10["script"]] if p["name"].lower() == "alias_carthorse1"]
@@ -411,7 +540,8 @@ def verify(data):
                 b[:2] == [(1,"setstage"),a[2]] and p2 == [(3,stage)], "Unexpected MQ101 package-end stage")
         w["completionStage"], w["seats"] = stage, seats[116+i]
     return {"quest": QUEST, "enableStage": 10, "seatingStage": 12, "enableRoot": HORSES[0], "enableChildren": sorted(direct),
-            "wagons": wagons, "keepEscape": keep_entrances(records, parents, aq, resolve, branches, objects)}
+            "wagons": wagons, "rideSubstitutions": ride_substitutions(records, parents, aq, metadata, resolve, seats, objects),
+            "keepEscape": keep_entrances(records, parents, aq, resolve, branches, objects)}
 
 
 if __name__ == "__main__":

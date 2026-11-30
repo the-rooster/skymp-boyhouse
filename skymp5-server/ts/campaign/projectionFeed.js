@@ -300,7 +300,7 @@ class ProjectionFeed {
         if (state.session) return; // Reliable transport; repeats cannot extend the deadline.
         state.scenePhaseVersion = packet.scenePhaseVersion === 2 ? 2 : 0;
         state.sceneFacingVersion = state.scenePhaseVersion === 2 && packet.sceneFacingVersion === 1 ? 1 : 0;
-        state.helgenCartVersion = packet.helgenCartVersion === 1 ? 1 : 0;
+        state.helgenCartVersion = packet.helgenCartVersion === 2 ? 2 : 0;
         state.playerDialogueVersion = packet.playerDialogueVersion === 2 ? 2 : 0;
         state.sharedDialogueVersion = packet.sharedDialogueVersion === 1 ? 1 : 0;
         state.linkedDialogueVersion = state.playerDialogueVersion === 2 && packet.linkedDialogueVersion === 1 ? 1 : 0;

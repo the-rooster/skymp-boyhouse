@@ -143,3 +143,20 @@ test("a full 32-player party refuses its remaining invitation and launches all c
   assert.deepEqual(f.launches[0].profiles,Array.from({length:32},(_,i)=>1000+i));
   assert.equal(f.state(32).players.length,1);
 });
+
+test("exceeding the wagon seat count leaves the whole party free to explore", () => {
+  const f = fixture();
+  f.adapter.openingAvailable = () => true;
+  f.adapter.openingCapacity = 4;
+  const ids = Array.from({length:5}, (_,i) => f.join(i));
+  for (let i = 1; i < ids.length; ++i) {
+    f.act(0,"invite",{target:ids[i]});
+    f.act(i,"accept",{target:ids[0]});
+  }
+  for (let i = 0; i < ids.length; ++i) f.act(i,"ready",{ready:true});
+  assert.equal(f.state(0).openingAvailable,false);
+  assert.match(f.state(1).openingReason,/up to 4/);
+  assert.match(f.act(0,"start").error,/up to 4/);
+  f.act(0,"explore");
+  assert.deepEqual(f.launches,[{opening:false,profiles:ids.map((_,i) => 1000+i)}]);
+});

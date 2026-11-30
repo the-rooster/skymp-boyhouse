@@ -3,7 +3,9 @@ import { ProjectedReference, WorldBaseline, WorldProjection } from '../../campai
 import type { FormModel } from '../../view/model';
 import { MotionType } from 'skyrimPlatform';
 import type { Actor, ObjectReference } from 'skyrimPlatform';
-import type { CartControl, CartPose } from '../../campaign/helgenCartRenderer';
+import { HelgenSeats } from '../../campaign/helgenSeats';
+import { allowPrisonerCartIdles } from '../../sync/animation';
+import type { CartControl, CartPose, CartSeat, SeatControl } from '../../campaign/helgenCartRenderer';
 import { ordinarySceneYaw } from '../../campaign/ownedReferenceLifetime';
 import type { OwnedReference } from '../../campaign/ownedReferenceLifetime';
 import type { SceneDialogueCue, ScenePhaseCue } from './campaignProjectionService';
@@ -26,7 +28,8 @@ interface ControlLease { version: 1; enabled?: boolean[]; }
 // only retire/reset models or dispatch baselines; native work runs on update.
 export class NativeWorldProjectionService extends ClientListener implements ProjectionEngine {
     get supportsHelgenCart(): boolean {
-        return this.sp.settings['skymp5-client']['campaign-helgen-cart-test'] === true;
+        const settings = this.sp.settings['skymp5-client'];
+        return settings['campaign-helgen-cart-test'] === true || settings['campaign-helgen-wagon-seats'] === true;
     }
 
     get supportsSharedDialogue(): boolean {
@@ -53,18 +56,20 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     private loading = false;
     private error?: string;
     private controls: ControlLease;
+    private seats: HelgenSeats;
 
     constructor(private sp: Sp, private controller: CombinedController) {
         super();
+        this.seats = new HelgenSeats(sp, allowPrisonerCartIdles);
         const key = 'boyhouseProjectionControls';
         const stored = sp.storage[key] as ControlLease | undefined;
         this.controls = stored?.version === 1 ? stored : { version: 1 };
         sp.storage[key] = this.controls;
-        controller.on('preLoadGame', () => { this.loading = true; });
+        controller.on('preLoadGame', () => { this.loading = true; this.seats.preLoad(); });
         controller.on('postLoadGame', (event?: { success: boolean }) => {
-            if (event?.success === false) this.loading = false;
+            if (event?.success === false) { this.loading = false; this.seats.postLoad(false); }
         });
-        controller.emitter.on('gameLoad', () => { this.loading = false; });
+        controller.emitter.on('gameLoad', () => { this.loading = false; this.seats.postLoad(true); });
         controller.on('update', () => this.update());
     }
 
@@ -78,6 +83,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     cancel(): void {
         // This runs in a network callback. All of these private forms are
         // retired below; their native disposal runs on the next engine update.
+        this.seats.cancel();
         this.sceneActors?.forEach(ref => { delete ref.sceneLook; });
         this.sceneActors = undefined;
         this.pendingSceneRestore.clear();
@@ -98,7 +104,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         const suppressionError = this.restoreIds.map(id => this.suppression.error(id)).find(Boolean);
         const factions = this.factions.drained;
         const error = this.error || ownedError || nativeError || suppressionError || factions.error;
-        return { ready: !error && !this.owned.hasRetiringReferences() && !this.operations.isBusy() &&
+        return { ready: !error && !this.seats.occupied && !this.owned.hasRetiringReferences() && !this.operations.isBusy() &&
             this.suppression.isSettled(this.restoreIds) && factions.ready, error };
     }
 
@@ -164,16 +170,41 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         this.reconcileControls();
     }
 
-    acquireHelgenCarts(owner: number, copies: number[], epoch: string): {host: boolean; controls: CartControl[]} | undefined {
+    acquireHelgenCarts(owner: number, copies: number[], epoch: string, plan: CartSeat[]):
+        {host: boolean; controls: CartControl[]; seats: SeatControl} | 'pending' | undefined {
         const target = this.target;
-        if (!this.supportsHelgenCart || this.blocked || this.loading || !this.installed ||
-            !target?.identity || target.campaignOwner !== owner || target.instance !== 'campaign:'+owner+':helgen_cart_test' ||
+        const settings = this.sp.settings['skymp5-client'];
+        const area = target?.instance;
+        const allowed = (area === 'campaign:'+owner+':helgen_cart_test' && settings['campaign-helgen-cart-test'] === true) ||
+            (area === 'campaign:'+owner+':helgen' && settings['campaign-helgen-wagon-seats'] === true);
+        if (!allowed || this.blocked || this.loading || !this.installed ||
+            !target?.identity || target.campaignOwner !== owner ||
             epoch !== this.packetEpoch || copies.length !== 2) return;
         const model = this.controller.lookupListener(RemoteServer).getWorldModel();
-        if (!this.view.getSpawnReadiness(model).ready) return;
+        if (!Array.isArray(plan) || !plan.some(s => s.actor === target.actor) ||
+            plan.some(s => this.copies.has(s.actor))) return;
+        const originals = [0xb9df3,0xbb970];
+        if (copies.some((copy,i) => {
+            const ref = this.copies.get(copy);
+            return !ref || ref.original !== originals[i] || ref.baseId !== 0x75c16 || ref.kind !== 'object' ||
+                ref.disabled || ref.deleted;
+        })) return;
+        const needed = new Set([...copies,...plan.map(s => s.actor)]);
+        const ready = this.view.getSpawnReadiness(model);
+        if (ready.failed.some(f => needed.has(f.remoteId))) return;
+        if (ready.pending?.some(id => needed.has(id))) return 'pending';
+        for (const id of Array.from(needed)) {
+            const form = model.forms.find(f => f?.refrId === id);
+            if (!form?.movement) return 'pending';
+            if (form.movement.worldOrCell !== 0x3c || form.isDead) return;
+            const local = id === target.actor ? 0x14 : this.view.getLocalRefrId(id);
+            const ref = local && this.sp.ObjectReference.from(this.sp.Game.getFormEx(local));
+            if (!ref || !ref.is3DLoaded()) return 'pending';
+        }
         const controls: CartControl[] = [];
         const acquire: (() => void)[] = [];
-        const originals = [0xb9df3,0xbb970];
+        const vehicles: (() => ObjectReference | undefined)[] = [];
+        let seats: SeatControl;
         try {
             for (let i = 0; i < originals.length; ++i) {
                 const original = originals[i], copy = copies[i], binding = this.copies.get(copy);
@@ -193,6 +224,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
                     if (ref && ref.getBaseObject()?.getFormID() === 0x75c16 && !ref.isDisabled() && !ref.isDeleted() &&
                         ref.is3DLoaded() && ref.getWorldSpace()?.getFormID() === 0x3c) return ref;
                 };
+                vehicles.push(resolve);
                 const sample = (): CartPose => {
                     const ref = resolve();
                     if (!ref) throw Error('Carriage handle changed');
@@ -221,7 +253,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
                         job(ref => { ref.stopTranslation(); return ref.setAngle(...pose[1]); });
                         job(ref => ref.setPosition(...pose[0]),() => { busy = false; });
                     },
-                    release: () => {
+                    release: arrived => {
                         if (!active) return;
                         active = false;
                         // Retired handles are already being disposed. Same-epoch stops
@@ -241,7 +273,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
                                 ref.stopTranslation();
                                 return ref.setMotionType(MotionType.Keyframed,true);
                             },() => {
-                                if (applied && step === 2) delete owned.cartMotion;
+                                if (applied && (arrived || step === 2)) delete owned.cartMotion;
                                 else restore(applied ? step+1 : step);
                             });
                         };
@@ -255,9 +287,11 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
                     job(ref => ref.stopTranslation(),() => { busy = false; });
                 });
             }
+            seats = this.seats.prepare(plan,target,model,this.view,this.owned,vehicles);
         } catch { return; }
-        for (const start of acquire) start();
-        return {host:target.actor === owner,controls};
+        try { for (const start of acquire) start(); }
+        catch { seats.release(false); for (const control of controls) control.release(false); return; }
+        return {host:target.actor === owner,controls,seats};
     }
 
     private sceneActor(copy: number, epoch: string): Actor | 'missing' | 'unloaded' | 'ineligible' {
@@ -487,6 +521,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     }
 
     private update(): void {
+        this.seats.update();
         if (!this.loading && this.pendingSceneRestore.size)
             this.pendingSceneRestore.forEach(ref => this.restoreSceneFacing(ref));
         if (this.loading || (!this.blocked && !this.controls.enabled && !this.target &&
@@ -534,7 +569,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     private reconcileControls(): void {
         if (!this.sp.Game.getPlayer()) return;
         const creationBlocked = this.loadout.blocksGameplayInput;
-        const blocking = this.blocked || creationBlocked || this.factions.blocksGameplayInput;
+        const blocking = this.blocked || creationBlocked || this.factions.blocksGameplayInput || this.seats.blocksControls;
         if (blocking && !this.controls.enabled) {
             const flags = this.controlFlags();
             // Camera/looking remain available. Only flags changed by this lease

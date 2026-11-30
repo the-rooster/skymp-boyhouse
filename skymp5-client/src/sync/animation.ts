@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-empty-function */
 import {
   ObjectReference,
+  getReferenceHandle,
   Debug,
   hooks,
   Actor,
@@ -31,6 +32,13 @@ export interface AnimationApplyState {
 
 const allowedIdles = new Array<[number, string]>();
 const refsWithDefaultAnimsDisabled = new Set<number>();
+const prisonerCartIdles = new Map<number, { handle: number; events: string[] }>();
+
+export function allowPrisonerCartIdles(id: number, letter?: string): void {
+  if (!letter) { prisonerCartIdles.delete(id); return; }
+  prisonerCartIdles.set(id, {handle: getReferenceHandle(id), events:
+    ['Sway','Idle','Exit'].map(action => 'IdleCartPrisoner' + letter + action)});
+}
 const allowedAnims = new Set<string>();
 
 const actorSitAnimsLowerCase = [
@@ -328,6 +336,8 @@ export const setupHooks = (): void => {
         return;
       }
       if (isIdle(ctx.animEventName)) {
+        const rider = prisonerCartIdles.get(ctx.selfId);
+        if (rider && rider.handle === getReferenceHandle(ctx.selfId) && rider.events.includes(ctx.animEventName)) return;
         const i = allowedIdles.findIndex((pair) => {
           return pair[0] === ctx.selfId && pair[1] === ctx.animEventName;
         });

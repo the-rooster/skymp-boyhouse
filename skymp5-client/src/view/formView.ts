@@ -456,7 +456,7 @@ export class FormView {
       Actor.from(refr)?.clearKeepOffsetFromActor();
     }
 
-    if (model.movement && !this.ownedReference?.cartMotion) {
+    if (model.movement && !model.helgenSeat && !this.ownedReference?.cartMotion) {
       let ac = Actor.from(refr);
       if (
         this.movState.lastApply &&
@@ -529,7 +529,7 @@ export class FormView {
     }
 
     if (refr.is3DLoaded()) {
-      if (model.animation) {
+      if (model.animation && !model.helgenSeat) {
         applyAnimation(refr, model.animation, this.animState);
       }
       // Use them only once, for spawning actors with correct animations

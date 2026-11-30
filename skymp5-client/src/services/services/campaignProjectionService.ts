@@ -356,7 +356,7 @@ export class CampaignProjectionService extends ClientListener {
         this.enabled = sp.settings['skymp5-client']['campaign-projection'] === true;
         const network = () => controller.lookupListener(NetworkingService);
         const cartPackets: Record<string,unknown>[] = [];
-        const carts = new HelgenCartRenderer((owner,copies,epoch) => engine.acquireHelgenCarts(owner,copies,epoch),
+        const carts = new HelgenCartRenderer((owner,copies,epoch,seats) => engine.acquireHelgenCarts(owner,copies,epoch,seats),
             packet => controller.emitter.emit('sendMessage',{message:{
                 t:MsgType.CustomPacket,contentJsonDump:JSON.stringify(packet),
             }, reliability:'reliable'}));

@@ -6,13 +6,15 @@ import { loadSceneTimingIndex } from "../campaign/sceneTimingIndex";
 import { playTimedScene } from "../campaign/sceneDialogueClock";
 import { CampaignSceneDialogue } from "../campaign/sceneDialogue";
 import { PlayerDialogue } from "../campaign/playerDialogue";
-import { HelgenCartMotion, helgenCartOriginals } from "../campaign/helgenCartMotion";
+import { HelgenWagonStages } from "../campaign/helgenWagonStages";
+import { HelgenCartMotion, helgenSeatCapacity, helgenCartOriginals, helgenOpeningOriginals } from "../campaign/helgenCartMotion";
 import { ProjectionFeed } from "../campaign/projectionFeed";
 
 export class CampaignInstances implements System {
   systemName = "CampaignInstances";
   private authority: PartyInstances | undefined;
   private lobby?: CampaignLobby;
+  private helgenStages?: InstanceType<typeof HelgenWagonStages>;
   private helgenCart?: InstanceType<typeof HelgenCartMotion>;
   private projection: ProjectionFeed | undefined;
   private playerDialogue?: PlayerDialogue;
@@ -21,7 +23,9 @@ export class CampaignInstances implements System {
   async initAsync(ctx: SystemContext): Promise<void> {
     const settings = await Settings.get();
     const config = settings.allSettings?.boyhouseInstances as
-      { experimental?: boolean; projection?: boolean; campaignLobby?: boolean; helgenCartMotionTest?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: unknown[] } | undefined;
+      { experimental?: boolean; projection?: boolean; campaignLobby?: boolean; helgenCartMotionTest?: boolean; helgenWagonSeats?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: unknown[] } | undefined;
+    if (config?.helgenWagonSeats === true && (config.experimental !== true || config.projection !== true))
+      throw Error("Helgen wagon seats require experimental instances and projection");
     if (config?.campaignLobby === true && (config.experimental !== true || config.projection !== true))
       throw Error("The pre-campaign lobby requires experimental instances and projection.");
     if (config?.experimental !== true) return;
@@ -34,10 +38,12 @@ export class CampaignInstances implements System {
       },
       getInstance: (id: number) => api.get(id, "worldInstance"),
       prepareInstance: (id: number, area: { id: string; worldOrCell: number; center: number[]; radius: number; encounterLevel: number; changedInterior?: boolean }) => {
-        // This disposable exterior spans moving carriages. Allocate only the
-        // known vehicles instead of importing the entire surrounding landscape.
-        if (config.helgenCartMotionTest === true && area.id === "helgen_cart_test") {
-          api.set(id, "campaignReferences", {instanceArea:area.id, references:helgenCartOriginals, encounterLevel:1});
+        // Both ride areas span many exterior cells. Ensure adds only missing
+        // private copies; the quest keeps every previously materialized alias.
+        if ((config.helgenCartMotionTest === true && area.id === "helgen_cart_test") ||
+            (config.helgenWagonSeats === true && area.id === "helgen")) {
+          const references = area.id === "helgen" ? helgenOpeningOriginals : helgenCartOriginals;
+          api.set(id, "campaignReferences", {instanceArea:area.id, references, encounterLevel:area.encounterLevel});
           return;
         }
         // A discovered area already owns its persisted copies. Only an
@@ -139,19 +145,50 @@ export class CampaignInstances implements System {
     });
     if (this.projection) {
       const projection = this.projection;
-      if (config.helgenCartMotionTest === true) {
+      if (config.helgenCartMotionTest === true || config.helgenWagonSeats === true) {
         const carts = this.helgenCart = new HelgenCartMotion(projection, this.authority, {
           user: (actor: number) => ctx.svr.getUserByActor(actor),
           position: (copy: number) => api.get(copy, "pos"),
-          enabledPrivateCart: (copy: number, owner: number, identity: string, original: number) => {
+          area: (owner: number) => {
+            const instance = api.get(owner,"worldInstance");
+            if (config.helgenWagonSeats === true && instance === `campaign:${owner}:helgen`) return "helgen";
+            if (config.helgenCartMotionTest === true && instance === `campaign:${owner}:helgen_cart_test`) return "helgen_cart_test";
+            return null;
+          },
+          location: (copy: number) => api.get(copy,"locationalData"),
+          setLocation: (copy: number, location: unknown) => api.set(copy,"locationalData",location),
+          markerLocation: (original: number) => {
+            const lookup = api.lookupEspmRecordById(original), record = lookup?.record;
+            // The disposable fixture uses the unmodified Skyrim markers verified
+            // by helgen_wagon.py. Never infer a worldspace from an override.
+            if (lookup?.fileIndex !== 0 || record?.type !== "REFR" || (record.flags & 0x20)) return;
+            const fields = record.fields.filter((field: {type:string}) => field.type === "DATA");
+            if (fields.length !== 1 || fields[0].data.length !== 24) return;
+            const data = Buffer.from(fields[0].data);
+            return {cellOrWorldDesc:"3c:Skyrim.esm", pos:[0,4,8].map(i => data.readFloatLE(i)),
+              rot:[12,16,20].map(i => data.readFloatLE(i)*180/Math.PI)};
+          },
+          activeStage: (owner: number) => {
+            const quest = api.get(owner,"questJournal")?.quests?.["3372b:Skyrim.esm"];
+            return quest?.running && !quest.completed && Array.isArray(quest.stages) && quest.stages.includes(12) &&
+              Number.isInteger(quest.stage) ? quest.stage : null;
+          },
+          hasHalted: (owner: number) => ctx.svr.hasPersonalCampaignStage(owner,0x3372b,40),
+          hasArrived: (owner: number) => ctx.svr.hasPersonalCampaignStage(owner,0x3372b,50),
+          enabledPrivateReference: (copy: number, owner: number, identity: string,
+            ref: {original:number; baseId:number; kind:string}, instance: string) => {
             const binding = api.get(copy, "private.indexed.boyhouse.campaignReference");
             return binding?.identity === identity && binding.owner === api.getDescFromId(owner) &&
-              binding.original === api.getDescFromId(original) && !api.get(copy, "isDisabled") &&
-              api.get(copy, "worldInstance") === `campaign:${owner}:helgen_cart_test` &&
-              api.get(copy, "baseDesc") === "75c16:Skyrim.esm" && api.get(copy, "worldOrCellDesc") === "3c:Skyrim.esm";
+              binding.original === api.getDescFromId(ref.original) && !api.get(copy, "isDisabled") &&
+              api.get(copy, "worldInstance") === instance &&
+              api.get(copy, "baseDesc") === api.getDescFromId(ref.baseId) && api.get(copy, "worldOrCellDesc") === "3c:Skyrim.esm" &&
+              (ref.kind !== "actor" || !api.get(copy,"isDead"));
           },
           send: (user: number, packet: unknown) => ctx.svr.sendCustomPacket(user, JSON.stringify(packet)),
         });
+        if (config.helgenWagonSeats === true)
+          this.helgenStages = new HelgenWagonStages(this.authority, carts,
+            (owner: number) => api.get(owner,"questJournal"));
         api.beginHelgenCartMotion = (owner: number) => carts.begin(owner);
       }
       if (config.campaignLobby === true) {
@@ -164,6 +201,7 @@ export class CampaignInstances implements System {
             console.error("Lobby packet delivery failed", user, error);
             if (ctx.svr.isConnected(user)) ctx.svr.kick(user);
           },
+          openingCapacity: config.helgenWagonSeats === true ? helgenSeatCapacity : undefined,
           openingAvailable: () => typeof ctx.startCampaignOpening === "function",
           launch: (group: {user:number; spawn:() => number}[], opening: boolean) =>
             launchLobbyParty(group, authority, ctx.svr, opening ? ctx.startCampaignOpening : undefined),
@@ -282,6 +320,7 @@ export class CampaignInstances implements System {
     this.projection?.poll();
     this.lobby?.poll();
     this.helgenCart?.poll();
+    this.helgenStages?.poll();
     this.playerDialogue?.poll();
   }
 

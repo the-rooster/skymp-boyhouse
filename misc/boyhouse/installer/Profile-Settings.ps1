@@ -58,6 +58,7 @@ function Write-ClientSettings([string]$Path, $State) {
         'server-port' = [int]$State.serverPort
         'server-info-ignore' = $true
         'campaign-projection' = $true
+        'campaign-helgen-wagon-seats' = $true
         'campaign-scene-body-facing' = $true
         'gameData' = @{ profileId = [int]$State.profileId }
     }

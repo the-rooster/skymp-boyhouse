@@ -6,7 +6,7 @@ Experimental work on personal campaigns in a shared Skyrim world. Upstream basel
 
 On servers with `boyhouseInstances.experimental`, `projection` and `campaignLobby` enabled, the client opens an in-game roster after authentication. Each player can invite a friend, accept an invitation, or ready up alone. Members ready up before the leader selects **Enter shared world**. The server assigns characters on departure and carries membership into the existing party and private-location system. Returning explorers resume at their individual saved locations.
 
-**Start Helgen** is reserved for the original shared MQ101 opening. Its availability depends on an installed server-side opening implementation. The current playtest offers shared-world exploration. The intended opening keeps the party in one host campaign through the wagon ride and escape. Both original carts have five assigned riders. The original player occupies one seat. A guest needs an additional attachment and animation that preserve the original cast.
+**Start Helgen** is reserved for the original shared MQ101 opening. Its availability depends on an installed server-side opening implementation. The current playtest offers shared-world exploration. The intended opening keeps the party in one host campaign through the wagon ride and escape. The party can borrow three original prisoner seats. With two or three players, everyone takes a seat on the lead wagon. With four, the host takes the original player seat on the second wagon. Larger groups exceed this opening's seating capacity.
 
 In the native verification container, run `node misc/boyhouse/protocol-smoke.cjs --projection --campaign-lobby` with the five original masters mounted at `/game-data`. The test checks the lobby, the Helgen refusal before spawn, two character baselines, the in-world party and an unrelated player who remains queued.
 
@@ -14,16 +14,20 @@ In the native verification container, run `node misc/boyhouse/protocol-smoke.cjs
 
 The original stage 10 fragment enables the lead horse. Both carts and three other horses follow it. Stage 12 tethers each cart to its horse and assigns ten riders. Each horse follows five authored patrol packages. The final package callbacks advance MQ101 to stages 41 and 39 respectively.
 
-Two isolated checks exercise different parts of that opening using the installed masters.
+Three isolated checks exercise different parts of that opening using the installed masters.
 
 - `node misc/boyhouse/protocol-smoke.cjs --projection --helgen-wagon` reads the original scripts, routes and seat assignments. A disposable quest exercises the lead horse's enable group for an owner, a guest and an outsider.
 - `node misc/boyhouse/protocol-smoke.cjs --projection --helgen-cart-motion` tests host-to-guest movement for both private carts. A trusted test gamemode starts the session after both clients acknowledge their private world. Removing the guest ends it.
 
-The combined development build passed 992 native tests (538,608 assertions), all 486 JavaScript tests and 71 Python tests. The pre-spawn lobby, wagon visibility and party-only cart motion each passed a three-client native transport test with the same server addon. A rendered shared ride and escape remain unverified.
+- `node misc/boyhouse/protocol-smoke.cjs --projection --helgen-seat-stages` exercises the original quest journal in a disposable server. It records the wagon stages directly and checks both authenticated riders receive the same seat assignments and dismount. Running the original opening fragments and animations is a separate engine test.
+
+In a registered private `helgen` area, `boyhouseInstances.helgenWagonSeats` lets an already running MQ101 seat a party once stage 12 has been recorded. The Windows client supports this with `campaign-helgen-wagon-seats`. Aliases 42, 43 and 44 have no actions in either of the two verified moving-wagon scenes. Each client hides only a borrowed prisoner's private model during the ride. The server keeps the original actor and alias for the stage 50 exit events and execution scene. Ralof, Ulfric, Lokir, the drivers and the prisoner with a wagon scene action keep their seats.
+
+The previous combined development build passed 992 native tests (538,608 assertions), all 486 JavaScript tests and 71 Python tests. The pre-spawn lobby, wagon visibility and party-only cart motion each passed a three-client native transport test with the same server addon. A rendered shared ride and escape remain unverified.
 
 The two escape routes enter the same Helgen Keep interior (CELL `0x5DE24`). Hadvar's door leads to the stage 210 trigger and sets `FactionPath = 1`. Ralof's leads to the stage 220 trigger and sets `FactionPath = 2`. Both fragments call stage 200. Party travel needs to preserve that choice across the door crossing and commit the interior trigger once in the host campaign. The current private-door router refuses these conditional entrances.
 
-The startup probe currently reaches Hadvar's alias. His private copy exists, but startup still needs to reserve it, apply its temporary faction and run its AI packages. Guest seating, horse tethering, the execution scene, Alduin's attack and the escape still need a continuous two-client playthrough before **Start Helgen** can open.
+The startup probe currently reaches Hadvar's alias. His private copy exists, but startup still needs to reserve it, apply its temporary faction and run its AI packages. Guest seating needs validation on two Skyrim clients. Horse travel and tethering, the execution scene, Alduin's attack and the escape also need runtime integration and a continuous two-client playthrough before **Start Helgen** can open.
 
 ## Implemented boundary prototype
 
