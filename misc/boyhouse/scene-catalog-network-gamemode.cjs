@@ -199,6 +199,7 @@ module.exports = async ({ server, sleep, login, acknowledge, command, finishCrea
     assert.deepEqual(framed(player), [], "Unexpected trailing scene cues");
   }
   const turns = scenes.reduce((sum, scene) => sum + (scene.turns ?? 0), 0);
-  fs.writeSync(1, JSON.stringify({ ...(legacy ? {hostTurns:turns, guestTurns:turns, v2GuestCues:0} : {}), kind: "scene-network-group", scenes, hostCues: cues,
+  fs.writeSync(1, JSON.stringify({ kind: "scene-network-group", scenes, hostCues: cues,
+    ...(legacy ? {hostTurns:turns, guestTurns:turns, v2GuestCues:0} : {}),
     guestCues: cues, outsideCues: 0, ...(group.directed ? {hostStops:stops, guestStops:stops, hostLooks:looks, guestLooks:looks} : {}) }) + "\n");
 };

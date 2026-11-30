@@ -3099,6 +3099,16 @@ struct RuntimeIntegrationStorage
   }
 };
 
+struct RuntimeReceiptStorage : RuntimeIntegrationStorage
+{
+  bool SupportsUpsertResults() const noexcept override { return true; }
+  void UpsertWithResult(std::vector<std::optional<MpChangeForm>>&& forms,
+                        const UpsertResultCallback& complete) override
+  {
+    Upsert(std::move(forms), [&] { complete(nullptr); });
+  }
+};
+
 FunctionInfo RuntimeWorldHandler(bool disabled)
 {
   auto handler = InteractionHandler();
@@ -4185,8 +4195,7 @@ TEST_CASE("Actor dialogue resolves an exterior occurrence from all three live po
 
   SECTION("Trusted submission rejects a cross-owner copy or split grid before scheduling")
   {
-    auto storage = std::make_shared<RuntimeIntegrationStorage>();
-    server.AttachSaveStorage(storage);
+    server.AttachSaveStorage(std::make_shared<RuntimeReceiptStorage>());
     auto& live = addOwner(0xff006220, 42);
     auto& liveFirst = addNpc(live, 0x1a66e, 0x13ba3, 0xff006221);
     auto& liveSecond = addNpc(live, 0x1a671, 0x1a670, 0xff006222);
@@ -4566,18 +4575,9 @@ TEST_CASE(
   "The Dragonsreach ADIA start dispatches its original inherited Quest event",
   "[Quest][StoryDialogueDispatch][espm]")
 {
-  struct Storage : RuntimeIntegrationStorage
-  {
-    bool SupportsUpsertResults() const noexcept override { return true; }
-    void UpsertWithResult(std::vector<std::optional<MpChangeForm>>&& forms,
-                          const UpsertResultCallback& complete) override
-    {
-      Upsert(std::move(forms), [&] { complete(nullptr); });
-    }
-  };
   PartOne server;
   server.AttachEspm(&GetEspmLoader());
-  server.AttachSaveStorage(std::make_shared<Storage>());
+  server.AttachSaveStorage(std::make_shared<RuntimeReceiptStorage>());
   auto& world = server.worldState;
   world.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
     (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa")
