@@ -36,6 +36,9 @@ public:
   const std::vector<uint32_t>& PlayerDialogueRoots(uint32_t npcBase) const;
   uint32_t SoleTopicInfo(uint32_t topic) const;
 
+  // Skyrim represents Player with NPC_ 0x7 in authored RELA records.
+  int GetPlayerRelationshipRank(uint32_t npcBase) const;
+
   // Winning exterior CELL for an authored grid position in a given worldspace.
   LookupResult LookupExteriorCell(uint32_t world, int32_t x, int32_t y) const;
 
@@ -75,6 +78,9 @@ private:
   mutable std::once_flag buildTopicInfos;
   mutable std::map<uint32_t, std::vector<uint32_t>> dialogueRoots;
   mutable std::map<uint32_t, uint32_t> soleTopicInfo;
+
+  mutable std::once_flag buildPlayerRelations;
+  mutable std::map<uint32_t, int> playerRelations;
   mutable std::once_flag buildExteriorCells;
   mutable std::map<CellGrid, uint32_t> exteriorCells;
   std::shared_ptr<Impl> pImpl;

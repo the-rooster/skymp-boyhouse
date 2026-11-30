@@ -1622,6 +1622,98 @@ Json QuestScriptRuntime::ProbeActorDialogueSelection(
 }
 
 namespace {
+bool EndsWithSelfStop(const FunctionInfo& function)
+{
+  if (function.code.instructions.empty() ||
+      Lower(function.returnType) != "none")
+    return false;
+  const auto& call = function.code.instructions.back();
+  const auto identifier = [](const VarValue& arg, const char* name) {
+    return arg.GetType() == VarValue::kType_Identifier &&
+      Lower(static_cast<const char*>(arg)) == name;
+  };
+  return call.op == FunctionCode::kOp_CallMethod && call.args.size() == 4 &&
+    identifier(call.args[0], "stop") && identifier(call.args[1], "self") &&
+    call.args[3].GetType() == VarValue::kType_Integer &&
+    static_cast<int>(call.args[3]) == 0;
+}
+
+void StopActiveQuest(MpActor& actor, uint32_t targetId, uint16_t targetStage,
+                     const espm::QuestScriptData& data,
+                     const QuestLife& lifecycleData,
+                     const espm::QuestAliasData& aliases, QuestVmState& state,
+                     const QuestJobState::Job* job)
+{
+  auto& world = *actor.GetParent();
+  const auto target = world.GetEspm().GetBrowser().LookupById(targetId);
+  const auto allowed = (kStartupFlags & ~QuestLife::AllowRepeatedStages) |
+    QuestLife::StartGameEnabled | QuestLife::StartsEnabled;
+  if (lifecycleData.event || !lifecycleData.unknownFields.empty() ||
+      (lifecycleData.flags & ~allowed))
+    throw std::runtime_error(
+      "Quest shutdown requires unsupported lifecycle metadata");
+  for (const auto& [id, pending] : QuestJournal::JobState(actor).live)
+    if (!job || id != job->id || pending.dispatch || pending.handler ||
+        !pending.children.empty())
+      throw std::runtime_error(
+        "Quest shutdown has pending durable event or stage work");
+  if (espm::QuestStartSceneIndex(world.GetEspm().GetBrowser())
+        .HasAuthoredScene(targetId))
+    throw std::runtime_error(
+      "Quest shutdown requires authored scene termination");
+  std::optional<uint16_t> shutdown;
+  for (const auto& stage : lifecycleData.stages) {
+    if (stage.flags & QuestLife::Stage::KeepInstanceData) {
+      const auto visited = QuestJournal::Get(actor, targetId).at("stages");
+      if (std::find(visited.begin(), visited.end(), stage.index) != visited.end())
+        throw std::runtime_error("Quest shutdown requires retained instance data");
+    }
+    if (!(stage.flags & QuestLife::Stage::ShutDown))
+      continue;
+    if (shutdown || stage.flags != QuestLife::Stage::ShutDown)
+      throw std::runtime_error(
+        "Quest shutdown requires authored stage ordering");
+    shutdown = stage.index;
+  }
+  if (shutdown && *shutdown != targetStage) {
+    const auto entries = ReadLogs(target, *shutdown, world);
+    if (std::count_if(
+          lifecycleData.stages.begin(), lifecycleData.stages.end(),
+          [&](const auto& entry) { return entry.index == *shutdown; }) != 1 ||
+        std::any_of(entries.begin(), entries.end(),
+                    [](const auto& entry) {
+                      return !entry.conditions.empty() || entry.flags != 0;
+                    }) ||
+        std::any_of(
+          data.fragments.begin(), data.fragments.end(),
+          [&](const auto& fragment) { return fragment.stage == *shutdown; }))
+      throw std::runtime_error(
+        "Quest shutdown requires an executable shutdown stage");
+    QuestJournal::Apply(
+      actor,
+      { { "quest", targetId }, { "op", "setStage" }, { "index", *shutdown } });
+  }
+  std::vector<uint32_t> aliasIds;
+  for (const auto& alias : aliases.aliases) {
+    // New startup support can attach packages, factions or other physical
+    // effects. Releasing just the saved identity cannot withdraw those.
+    for (const auto& [tag, fields] : alias.fields)
+      if (tag != "ALID" && tag != "FNAM" && tag != "ALFR" &&
+          tag != "ALUA" && tag != "ALFL" && tag != "VTCK" &&
+          tag != "COCT" && tag != "KSIZ")
+        throw std::runtime_error("Quest shutdown requires alias effect withdrawal: " + tag);
+    try {
+      CheckStartupAlias(alias, target, false, true);
+    } catch (const StartupBlocked& block) {
+      throw std::runtime_error("Quest shutdown requires " + block.code);
+    }
+    aliasIds.push_back(alias.id);
+  }
+  state.ReleaseQuestAliases(
+    FormDesc::FromFormId(targetId, world.espmFiles).ToString(), aliasIds);
+  QuestJournal::Apply(actor, { { "quest", targetId }, { "op", "stop" } });
+}
+
 bool ValidateStorySceneEnd(const espm::CombineBrowser& browser,
                            uint32_t sceneId, uint32_t questId,
                            const espm::LookupResult& record,
@@ -2871,7 +2963,7 @@ bool QuestScriptRuntime::Execute(
     auto policy = std::make_shared<HeuristicPolicy>(&world);
     PapyrusQuest questApi;
     questApi.Register(vm, policy);
-    for (const auto* name : { "Start", "Stop", "Reset" }) {
+    for (const auto* name : { "Start", "Reset" }) {
       vm.RegisterFunction(
         "Quest", name, FunctionType::Method,
         [](VarValue, std::vector<VarValue>) -> VarValue {
@@ -3140,6 +3232,46 @@ bool QuestScriptRuntime::Execute(
     CampaignReferenceQueryApi::Register(vm, actor, formId, resolve);
     CampaignWorldStateApi::Register(vm, actor, formId);
     CampaignFactionApi::Register(vm, actor, formId);
+    for (const bool write : { false, true }) {
+      vm.RegisterFunction(
+        "Actor", write ? "SetRelationshipRank" : "GetRelationshipRank",
+        FunctionType::Method,
+        [&, write](VarValue self, std::vector<VarValue> args) {
+          if (args.size() != (write ? 2u : 1u))
+            throw std::invalid_argument("Invalid relationship arguments");
+          const auto selfId = formId(self), other = formId(args[0]);
+          if ((selfId == 0x14) == (other == 0x14))
+            throw std::runtime_error("Expected a private NPC and PlayerRef");
+          const auto original = selfId == 0x14 ? other : selfId;
+          auto& copy = CampaignReferenceBinding::Resolve(actor, original);
+          QuestJournal::ReadReference(
+            actor, copy); // Track the private actor through commit.
+          const auto base =
+            world.GetEspm().GetBrowser().LookupById(copy.GetBaseId());
+          if (!copy.AsActor() || !base.rec || base.rec->IsDeleted() ||
+              base.rec->GetType() != "NPC_")
+            throw std::runtime_error("Expected a private actor relationship");
+          const auto npc =
+            espm::Convert<espm::NPC_>(base.rec)->GetData(world.GetEspmCache());
+          if (!npc.isUnique || npc.baseTemplate)
+            throw std::runtime_error(
+              "Relationship requires a unique non-templated NPC");
+          const auto key =
+            FormDesc::FromFormId(copy.GetBaseId(), world.espmFiles).ToString();
+          if (write) {
+            if (args[1].GetType() != VarValue::kType_Integer)
+              throw std::invalid_argument(
+                "Relationship rank must be an integer");
+            state.SetPlayerRelationship(key, static_cast<int32_t>(args[1]));
+            return VarValue::None();
+          }
+          const auto saved = state.GetPlayerRelationship(key);
+          return VarValue(static_cast<int32_t>(
+            saved ? *saved
+                  : world.GetEspm().GetBrowser().GetPlayerRelationshipRank(
+                      copy.GetBaseId())));
+        });
+    }
     vm.RegisterFunction("Form", "GetFormID", FunctionType::Method,
                         [&](VarValue self, std::vector<VarValue> args) {
                           if (!args.empty())
@@ -3607,6 +3739,31 @@ bool QuestScriptRuntime::Execute(
     size_t depth = 0;
     std::set<std::pair<uint32_t, uint16_t>> activeStages;
     std::function<bool(uint32_t, uint16_t, bool)> execute;
+    struct TerminalStop
+    {
+      uint32_t quest;
+      std::optional<uint32_t> instruction;
+    };
+    TerminalStop* stopFrame = nullptr;
+    vm.RegisterFunction(
+      "Quest", "Stop", FunctionType::Method,
+      [&](VarValue self, std::vector<VarValue> arguments) {
+        const auto* source = self.GetType() == VarValue::kType_Object
+          ? dynamic_cast<CampaignQuestObject*>(static_cast<IGameObject*>(self))
+          : nullptr;
+        if (!source || source->OwnerId() != owner || !stopFrame ||
+            source->record.ToGlobalId(source->record.rec->GetId()) !=
+              stopFrame->quest ||
+            !arguments.empty() || stopFrame->instruction)
+          throw std::runtime_error(
+            "Nested quest lifecycle change requires a lifecycle adapter");
+        // Stop is the last instruction in the winning fragment. Check the
+        // actual strict VM counter on return too; an earlier helper cannot
+        // borrow this authorization or publish effects after requesting
+        // shutdown.
+        stopFrame->instruction = vm.GetExecutedInstructions();
+        return VarValue::None();
+      });
     for (const auto* name : { "SetStage", "SetCurrentStageID" }) {
       vm.RegisterFunction(
         "Quest", name, FunctionType::Method,
@@ -3796,6 +3953,8 @@ bool QuestScriptRuntime::Execute(
           throw std::runtime_error(
             "Invalid or duplicate quest fragment log binding");
       }
+      const bool runningBeforeFragment = !startup && !seen.empty() &&
+        QuestJournal::Get(actor, targetId).at("running") == true;
       const auto identity = std::make_pair(targetId, targetStage);
       if (!(managed && work->cursor == "waiting") &&
           !QuestJournal::Apply(actor,
@@ -3867,6 +4026,16 @@ bool QuestScriptRuntime::Execute(
                Lower(function.returnType) != "none"))
             throw std::runtime_error(
               "New-game startup fragment contains executable code");
+          TerminalStop candidate{ targetId, {} };
+          const bool mayStop = runningBeforeFragment && !resuming &&
+            logIndex + 1 == logs.size() && EndsWithSelfStop(function);
+          struct RestoreStopFrame
+          {
+            TerminalStop*& slot;
+            TerminalStop* previous;
+            ~RestoreStopFrame() { slot = previous; }
+          } restoreStop{ stopFrame, stopFrame };
+          stopFrame = mayStop ? &candidate : nullptr;
           std::vector<VarValue> args;
           VarValue result;
           try {
@@ -3878,6 +4047,9 @@ bool QuestScriptRuntime::Execute(
               const auto execution =
                 managedCall(script, "", fragment.function, {});
               if (execution.continuation) {
+                if (candidate.instruction)
+                  throw std::runtime_error(
+                    "Quest shutdown cannot suspend its calling fragment");
                 work->log = static_cast<uint32_t>(logIndex);
                 return true;
               }
@@ -3901,6 +4073,13 @@ bool QuestScriptRuntime::Execute(
           if (result.promise)
             throw std::runtime_error(
               "Latent quest fragment requires durable continuation support");
+          if (candidate.instruction) {
+            if (*candidate.instruction != vm.GetExecutedInstructions())
+              throw std::runtime_error(
+                "Quest shutdown was not the final executed instruction");
+            StopActiveQuest(actor, targetId, targetStage, data, lifecycleData,
+                            definitions(targetId), state, job);
+          }
         }
         if (resuming && !foundFragment)
           throw std::runtime_error("Saved quest fragment binding disappeared");

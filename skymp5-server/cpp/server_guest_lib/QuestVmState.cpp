@@ -229,6 +229,16 @@ void QuestVmState::Validate(const Json& saved)
           !std::isfinite(static_cast<float>(value.get<double>())))
         throw std::runtime_error("Invalid saved campaign global");
   }
+  if (saved.contains("playerRelationships")) {
+    const auto& ranks = saved.at("playerRelationships");
+    if (!ranks.is_object() || ranks.size() > 100000)
+      throw std::runtime_error("Invalid saved player relationships");
+    for (const auto& [key, rank] : ranks.items()) {
+      if (key.empty() || key.size() > 300 || !rank.is_number_integer() ||
+          rank < -4 || rank > 4)
+        throw std::runtime_error("Invalid saved player relationship");
+    }
+  }
   if (!saved.at("aliases").is_object() || saved["aliases"].size() > 100000)
     throw std::runtime_error("Invalid campaign alias bindings");
   for (const auto& [key, value] : saved["aliases"].items())
@@ -520,12 +530,18 @@ void QuestVmState::ReleaseStoryAliases(
   const std::string& quest, const std::vector<uint32_t>& authoredIds)
 {
   const auto prefix = quest + "/";
-  if (!state.at("continuations").empty())
-    throw std::runtime_error("Story shutdown has pending Papyrus work");
   for (const auto& [key, value] : state.at("scripts").items())
     if (key.starts_with(prefix))
       throw std::runtime_error("Story shutdown has saved quest script state");
+  ReleaseQuestAliases(quest, authoredIds);
+}
 
+void QuestVmState::ReleaseQuestAliases(
+  const std::string& quest, const std::vector<uint32_t>& authoredIds)
+{
+  const auto prefix = quest + "/";
+  if (!state.at("continuations").empty())
+    throw std::runtime_error("Quest shutdown has pending Papyrus work");
   std::set<std::string> expected, found;
   for (auto id : authoredIds)
     if (!expected.emplace(prefix + "alias:" + std::to_string(id)).second)
@@ -535,7 +551,7 @@ void QuestVmState::ReleaseStoryAliases(
     if (key.starts_with(prefix))
       found.insert(key);
   if (found != expected)
-    throw std::runtime_error("Story shutdown alias bindings have changed");
+    throw std::runtime_error("Quest shutdown alias bindings have changed");
   for (const auto& key : found)
     bindings.erase(key);
 }
@@ -678,6 +694,22 @@ PapyrusFrame QuestVmState::DecodeFrame(const Json& value)
     result.locals.emplace_back(local.at("name").get<std::string>(), decoded);
   }
   return result;
+}
+
+std::optional<int> QuestVmState::GetPlayerRelationship(
+  const std::string& key) const
+{
+  const auto ranks = state.find("playerRelationships");
+  if (ranks == state.end() || !ranks->contains(key))
+    return std::nullopt;
+  return ranks->at(key).get<int>();
+}
+
+void QuestVmState::SetPlayerRelationship(const std::string& key, int rank)
+{
+  if (key.empty() || key.size() > 300 || rank < -4 || rank > 4)
+    throw std::invalid_argument("Invalid player relationship rank");
+  state["playerRelationships"][key] = rank;
 }
 
 std::optional<float> QuestVmState::GetGlobal(const std::string& key) const

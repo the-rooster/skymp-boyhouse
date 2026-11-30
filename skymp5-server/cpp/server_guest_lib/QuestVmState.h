@@ -20,6 +20,8 @@ public:
   Json Encode(const VarValue& value);
   VarValue Decode(const Json& value);
   Json Save();
+  std::optional<int> GetPlayerRelationship(const std::string& key) const;
+  void SetPlayerRelationship(const std::string& key, int rank);
   std::optional<float> GetGlobal(const std::string& key) const;
   void SetGlobal(const std::string& key, double value);
   const Json& AliasBindings() const { return state.at("aliases"); }
@@ -33,6 +35,10 @@ public:
                                        const std::string& token);
   // A scriptless story quest releases exactly the aliases filled at startup.
   void ReleaseStoryAliases(const std::string& quest,
+                           const std::vector<uint32_t>& authoredIds);
+  // Release exactly the live bindings of a stopped quest. Its surviving
+  // quest/alias script variables retain their stable object identities.
+  void ReleaseQuestAliases(const std::string& quest,
                            const std::vector<uint32_t>& authoredIds);
   static void ResetQuest(Json& saved, const std::string& prefix);
 

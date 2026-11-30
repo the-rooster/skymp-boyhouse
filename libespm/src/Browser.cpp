@@ -49,7 +49,7 @@ struct Browser::Impl
   std::vector<const RecordHeader*> constructibleObjects;
   std::vector<const RecordHeader*> keywords;
   std::vector<const RecordHeader*> locations;
-  std::vector<const RecordHeader*> factions;
+  std::vector<const RecordHeader*> factions, relationships;
   std::vector<const RecordHeader*> quests;
   std::vector<const RecordHeader*> scenes;
   std::once_flag collectTopicInfos;
@@ -138,6 +138,8 @@ const std::vector<const RecordHeader*>& Browser::GetRecordsByType(
   if (!std::strcmp(type, espm::LCTN::kType)) {
     return pImpl->locations;
   }
+  if (!std::strcmp(type, "RELA"))
+    return pImpl->relationships;
   if (!std::strcmp(type, espm::FACT::kType)) {
     return pImpl->factions;
   }
@@ -188,7 +190,7 @@ const std::vector<const RecordHeader*>& Browser::GetRecordsByType(
     return pImpl->leveledSpells;
   throw std::runtime_error(
     "GetRecordsByType currently supports only REFR, ACHR, "
-    "COBJ, KYWD, LCTN, FACT, QUST, SCEN, INFO, DLBR, SMEN, SMBN, SMQN, WRLD, "
+    "COBJ, KYWD, LCTN, FACT, RELA, QUST, SCEN, INFO, DLBR, SMEN, SMBN, SMQN, WRLD, "
     "CELL, LVLI, LVLN and LVSP "
     "records");
 }
@@ -336,6 +338,8 @@ bool Browser::ReadAny(const GroupStack* parentGrStack)
 
     if (t == "DLBR")
       pImpl->dialogueBranches.push_back(recHeader);
+    if (t == "RELA")
+      pImpl->relationships.push_back(recHeader);
     if (t == "SMEN")
       pImpl->storyEvents.push_back(recHeader);
     if (t == "SMBN")

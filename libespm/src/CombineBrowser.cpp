@@ -7,6 +7,7 @@
 #include "libespm/RecordHeaderAccess.h"
 #include "libespm/Utils.h"
 #include <array>
+#include <cstring>
 #include <fmt/format.h>
 #include <memory>
 #include <optional>
@@ -195,6 +196,55 @@ uint32_t CombineBrowser::SoleTopicInfo(uint32_t topic) const
   IndexTopicInfos();
   const auto at = soleTopicInfo.find(topic);
   return at != soleTopicInfo.end() ? at->second : 0;
+}
+
+int CombineBrowser::GetPlayerRelationshipRank(uint32_t npcBase) const
+{
+  constexpr int ambiguousRank = 5; // Authored ranks range from -4 through 4.
+  std::call_once(buildPlayerRelations, [&] {
+    std::map<uint32_t, int> ranks;
+    for (const auto& rel : GetDistinctRecordsByType("RELA")) {
+      if (rel.rec->IsDeleted() ||
+          LookupById(rel.ToGlobalId(rel.rec->GetId())).rec != rel.rec)
+        continue;
+      bool found = false;
+      RecordHeaderAccess::IterateFields(
+        rel.rec,
+        [&](const char* tag, uint32_t size, const char* data) {
+          if (std::memcmp(tag, "DATA", 4))
+            return;
+          if (found || size != 16)
+            throw std::runtime_error("Invalid RELA data");
+          found = true;
+          uint32_t first, second;
+          uint16_t level;
+          std::memcpy(&first, data, 4);
+          std::memcpy(&second, data + 4, 4);
+          std::memcpy(&level, data + 8, 2);
+          first = rel.ToGlobalId(first);
+          second = rel.ToGlobalId(second);
+          if (first != 7 && second != 7)
+            return;
+          const auto npc = first == 7 ? second : first;
+          if (!npc || level > 8)
+            throw std::runtime_error("Invalid player relationship");
+          const int rank = 4 - static_cast<int>(level);
+          const auto [it, inserted] = ranks.emplace(npc, rank);
+          if (!inserted && it->second != rank)
+            it->second = ambiguousRank;
+        },
+        pImpl->cache);
+      if (!found)
+        throw std::runtime_error("Missing RELA data");
+    }
+    playerRelations.swap(ranks);
+  });
+  const auto it = playerRelations.find(npcBase);
+  if (it == playerRelations.end())
+    return 0;
+  if (it->second == ambiguousRank)
+    throw std::runtime_error("Ambiguous authored player relationship");
+  return it->second;
 }
 
 LookupResult CombineBrowser::LookupExteriorCell(uint32_t world, int32_t x,
