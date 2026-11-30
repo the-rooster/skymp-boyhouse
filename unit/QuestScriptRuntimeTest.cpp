@@ -2593,7 +2593,7 @@ TEST_CASE(
   code.push_back(
     { FunctionCode::kOp_CallMethod,
       { VarValue("RemoveItem"), Id("target"), Id("temp"), VarValue(4),
-        Id("gold"), VarValue(20), VarValue(true), Id("destination") } });
+        Id("item"), VarValue(20), VarValue(true), Id("destination") } });
   code.push_back({ FunctionCode::kOp_Return, { VarValue::None() } });
   REQUIRE(f.Run(owner));
   REQUIRE(owner.GetInventory().IsEmpty());
