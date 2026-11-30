@@ -22,6 +22,8 @@ test('party panel works in the packaged game document and preserves the underlyi
       {id:2, name:userName, ready:false, leader:null}], inviteFrom:2, openingAvailable:false};
     // External scripts match executeJavaScript semantics, including names with HTML syntax.
     fs.writeFileSync(path.join(temp, 'render.js'), lobbyPanelScript(state, 7));
+    fs.writeFileSync(path.join(temp, 'wagon.js'), lobbyPanelScript({...state, wagonRehearsal:true,
+      players:[{id:1,name:'Hero',ready:true,leader:null}], inviteFrom:null},7));
     fs.writeFileSync(path.join(temp, 'close.js'), lobbyPanelScript());
     const page = fs.readFileSync(path.join(__dirname, 'installer/index.html'),'utf8')
       .replace('<head>', `<head><script>const messages=[];
@@ -48,6 +50,10 @@ test('party panel works in the packaged game document and preserves the underlyi
       </script><script src="render.js"></script><script>
         check(document.body.dataset.checked==='opened' && document.querySelector('input').value==='Unsaved name');
         document.body.dataset.checked='redrawn';
+      </script><script src="wagon.js"></script><script>
+        check(document.querySelector('dialog h1').textContent === 'Helgen wagon rehearsal');
+        clicked('Board wagon','explore',0);
+        check(![...document.querySelectorAll('dialog button')].some(b => b.textContent === 'Start Helgen'));
       </script><script src="close.js"></script><script>
         check(document.body.dataset.checked==='redrawn' && !document.querySelector('dialog'));
         check(document.querySelector('#widgets h2').textContent==='Previous widget');

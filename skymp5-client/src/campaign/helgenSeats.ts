@@ -54,11 +54,17 @@ export class HelgenSeats {
     private worldLoaded = true;
     constructor(private sp: Sp, private allowIdle: (id: number, letter?: string) => void) {}
 
+    // Skyrim Platform returns a callable placeholder for an absent storage key.
+    private get mountedPlayerHandle(): number | undefined {
+        const value = this.sp.storage.boyhouseMountedPlayer;
+        return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+    }
+
     get blocksControls() {
-        return !!this.sp.storage.boyhouseMountedPlayer ||
+        return !!this.mountedPlayerHandle ||
             (!!this.ride && (this.ride.arrived === undefined || this.ride.riders.some(r => r.mounted)));
     }
-    get occupied() { return !!this.ride || !!this.sp.storage.boyhouseMountedPlayer; }
+    get occupied() { return !!this.ride || !!this.mountedPlayerHandle; }
 
     prepare(plan: CartSeat[], target: WorldProjection, model: WorldModel, view: SeatView,
             owned: OwnedReferenceLifetime, cart: Ride['cart']): SeatControl {
@@ -189,7 +195,7 @@ export class HelgenSeats {
         if (!this.worldLoaded) return;
         const ride = this.ride;
         if (!ride) {
-            const handle = this.sp.storage.boyhouseMountedPlayer;
+            const handle = this.mountedPlayerHandle;
             if (!handle) return;
             const self = this.sp.Game.getPlayer();
             if (!self) return;

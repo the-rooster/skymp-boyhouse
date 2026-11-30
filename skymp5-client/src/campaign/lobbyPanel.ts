@@ -64,7 +64,7 @@ export function lobbyPanelScript(state?: LobbyState, generation = 0): string {
             @media(max-width:640px){ #bh-lobby { padding:15px } #bh-lobby .bh-cols { display:block } #bh-lobby section+section { margin-top:18px } }
         \`);
         dialog.appendChild(style);
-        const title = el('h1', 'Campaign lobby'); title.id = 'bh-lobby-title'; dialog.appendChild(title);
+        const title = el('h1', model.wagonRehearsal ? 'Helgen wagon rehearsal' : 'Campaign lobby'); title.id = 'bh-lobby-title'; dialog.appendChild(title);
         const form = el('form'), label = el('label', 'Lobby name'), input = el('input'), save = el('button','Save');
         label.htmlFor = input.id = 'bh-lobby-name'; input.dataset.key = 'nameInput'; input.maxLength = 40;
         input.defaultValue = self.name; input.value = draft; save.type = 'submit'; save.dataset.key = 'saveName';
@@ -104,7 +104,9 @@ export function lobbyPanelScript(state?: LobbyState, generation = 0): string {
         const ready = button(self.ready ? 'Cancel ready' : 'Ready up','ready',!self.ready);
         if (!self.ready) ready.className = 'bh-on';
         actions.appendChild(ready);
-        if (leading) {
+        if (leading && model.wagonRehearsal) {
+            actions.appendChild(button('Board wagon','explore',0,missing));
+        } else if (leading) {
             actions.append(button('Start Helgen','start',0,missing || !model.openingAvailable),
                 button('Enter shared world','explore',0,missing));
         }
@@ -113,7 +115,7 @@ export function lobbyPanelScript(state?: LobbyState, generation = 0): string {
         dialog.appendChild(actions);
         if (missing) dialog.appendChild(el('p', missing === 1 && !self.ready ? 'Ready up when you want to begin.' : 'Waiting for ' + missing + (missing === 1 ? ' player.' : ' players.')));
         else if (!leading) dialog.appendChild(el('p','Waiting for the party leader to start.'));
-        if (!model.openingAvailable) dialog.appendChild(el('p',model.openingReason || 'The Helgen opening is unavailable on this server.'));
+        if (!model.wagonRehearsal && !model.openingAvailable) dialog.appendChild(el('p',model.openingReason || 'The Helgen opening is unavailable on this server.'));
         if (model.error) {
             const error = el('p', model.error); error.setAttribute('role','alert'); dialog.appendChild(error);
         }

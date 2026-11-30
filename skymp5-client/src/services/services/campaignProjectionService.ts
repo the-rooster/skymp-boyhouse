@@ -351,6 +351,30 @@ export class CampaignProjectionService extends ClientListener {
         this.phase = undefined; this.presented = undefined; this.run = undefined;
     }
 
+    private reportTransition(text: string): void {
+        try { this.sp.writeLogs('BoyhouseProjection', String(Date.now()), text); }
+        catch (error) { logError(this,'Writing the campaign diagnostic failed',error); }
+    }
+
+    private showTransitionIssue(message: string): void {
+        this.reportTransition(message);
+        // The main menu has CEF and tick events but no gameplay updates for Papyrus HUD calls.
+        try {
+            this.sp.browser.executeJavaScript(`(function(message) {
+            if (!document.body) return;
+            const previous = document.getElementById('boyhouse-connection-notice');
+            if (previous) previous.remove();
+            const notice = document.createElement('aside');
+            notice.id = 'boyhouse-connection-notice'; notice.setAttribute('role','alert');
+            notice.style.cssText = 'position:fixed;top:5%;left:50%;transform:translateX(-50%);max-width:74%;z-index:2147483647;background:#192327;color:white;padding:14px 22px;border:1px solid #9dadae;font:18px Segoe UI,sans-serif;pointer-events:none';
+            notice.textContent = message;
+            document.body.appendChild(notice);
+            setTimeout(() => notice.remove(), 18000);
+            })(${JSON.stringify(message)})`);
+            this.sp.browser.setVisible(true);
+        } catch (error) { logError(this,'Displaying the campaign diagnostic failed',error); }
+    }
+
     constructor(private sp: Sp, private controller: CombinedController, engine: NativeWorldProjectionService) {
         super();
         this.enabled = sp.settings['skymp5-client']['campaign-projection'] === true;
@@ -359,7 +383,7 @@ export class CampaignProjectionService extends ClientListener {
         const carts = new HelgenCartRenderer((owner,copies,epoch,seats,version) => engine.acquireHelgenCarts(owner,copies,epoch,seats,version),
             packet => controller.emitter.emit('sendMessage',{message:{
                 t:MsgType.CustomPacket,contentJsonDump:JSON.stringify(packet),
-            }, reliability:'reliable'}));
+            }, reliability:'reliable'}), () => Date.now(), reason => this.showTransitionIssue('Wagon boarding ended. '+reason));
         this.coordinator = new WorldProjectionCoordinator(engine, {
             block: epoch => {
                 cartPackets.length = 0; carts.reset();
@@ -374,6 +398,7 @@ export class CampaignProjectionService extends ClientListener {
             release: epoch => network().releasePacketEpoch(epoch),
             close: error => {
                 logError(this, 'Campaign transition failed', error);
+                this.showTransitionIssue('Disconnected from the campaign. '+error);
                 const coordinatorGeneration = this.coordinator.status;
                 // Never destroy the native network client from its own packet
                 // callback. A newer session invalidates this deferred close.
@@ -391,7 +416,12 @@ export class CampaignProjectionService extends ClientListener {
         controller.emitter.on('connectionAccepted', () => this.coordinator.connect(
             `${Date.now()}_${Math.random().toString(36).slice(2)}`));
         for (const event of ['connectionDisconnect', 'connectionDenied', 'connectionFailed'] as const)
-            controller.emitter.on(event, () => { cartPackets.length = 0; carts.reset(); this.clearDialogue(); this.coordinator.disconnect(); });
+            controller.emitter.on(event, () => {
+                const {phase,waiting} = this.coordinator.status;
+                if (['draining','applying','awaiting-ready','releasing'].includes(phase))
+                    this.showTransitionIssue('Campaign connection closed during '+phase+(waiting ? ', '+waiting : '')+'.');
+                cartPackets.length = 0; carts.reset(); this.clearDialogue(); this.coordinator.disconnect();
+            });
         controller.on('activate', (event) => {
             const epoch = this.coordinator.replica.packetEpoch;
             if (!epoch || this.coordinator.status.phase !== 'ready' || event.caster?.getFormID() !== 0x14)
@@ -472,7 +502,13 @@ export class CampaignProjectionService extends ClientListener {
         controller.emitter.on('gameLoad', event => {
             if (!event.isCausedBySkyrimPlatform && network().isConnected()) network().close();
         });
-        controller.on('tick', () => this.coordinator.advance(false));
+        let lastProgress = '';
+        controller.on('tick', () => {
+            this.coordinator.advance(false);
+            const {version,phase,waiting} = this.coordinator.status;
+            const progress = 'World transfer '+version+' '+phase+(waiting ? ', '+waiting : '');
+            if (progress !== lastProgress) { this.reportTransition(progress); lastProgress = progress; }
+        });
         controller.on('update', () => {
             const before = this.coordinator.status.phase;
             this.coordinator.advance(true);

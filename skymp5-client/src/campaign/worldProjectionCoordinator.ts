@@ -1,6 +1,6 @@
 import { WorldBaseline, WorldProjection, WorldProjectionReplica } from './worldProjection';
 
-export interface ProjectionProgress { ready: boolean; error?: string; }
+export interface ProjectionProgress { ready: boolean; error?: string; waiting?: string; }
 export interface ProjectionEngine {
     readonly supportsSceneFacing?: boolean;
     readonly supportsSharedDialogue?: boolean;
@@ -30,6 +30,7 @@ export class WorldProjectionCoordinator {
     private deadline = 0;
     private prepared?: { projection: WorldProjection; baseline: WorldBaseline };
     private error?: string;
+    private waiting?: string;
     private engine: ProjectionEngine;
     private transport: ProjectionTransport;
     private now: () => number;
@@ -38,13 +39,13 @@ export class WorldProjectionCoordinator {
         this.engine = engine; this.transport = transport; this.now = now;
     }
 
-    get status(): { phase: Phase; version: number; generation: number; error?: string } {
-        return { phase: this.phase, version: this.replica.version, generation: this.generation, error: this.error };
+    get status(): { phase: Phase; version: number; generation: number; error?: string; waiting?: string } {
+        return { phase: this.phase, version: this.replica.version, generation: this.generation, error: this.error, waiting: this.waiting };
     }
 
     connect(session: string): void {
         ++this.generation; this.replica.begin(session); this.prepared = undefined; this.error = undefined;
-        this.phase = 'receiving'; this.deadline = this.now() + 30000;
+        this.waiting = undefined; this.phase = 'receiving'; this.deadline = this.now() + 30000;
         try {
             this.transport.block(); this.engine.cancel();
             this.transport.send({ customPacketType: 'boyhouse.projection', protocolVersion: 2,
@@ -63,7 +64,7 @@ export class WorldProjectionCoordinator {
     }
 
     disconnect(): void {
-        ++this.generation; this.phase = 'disconnected'; this.prepared = undefined; this.deadline = 0;
+        this.waiting = undefined; ++this.generation; this.phase = 'disconnected'; this.prepared = undefined; this.deadline = 0;
         this.replica.begin('');
         this.engine.disconnect();
     }
@@ -75,7 +76,7 @@ export class WorldProjectionCoordinator {
             if (kind === 'pause' || kind === 'begin') {
                 ++this.generation;
                 if (!this.deadline) this.deadline = this.now() + 30000;
-                this.prepared = undefined; this.phase = 'receiving';
+                this.waiting = undefined; this.prepared = undefined; this.phase = 'receiving';
                 this.transport.block(this.replica.packetEpoch || undefined); this.engine.cancel();
             } else if (kind === 'ready') this.phase = 'releasing';
             if (this.phase === 'receiving') {
@@ -92,11 +93,12 @@ export class WorldProjectionCoordinator {
         const generation = this.generation, version = this.replica.version;
         const current = () => generation === this.generation && version === this.replica.version;
         try {
-            if (this.now() >= this.deadline) throw Error('Campaign projection transition timed out');
+            if (this.now() >= this.deadline) throw Error('Campaign world loading timed out (' + this.phase + (this.waiting ? ', '+this.waiting : '') + ')');
             if (this.phase === 'draining' && this.prepared) {
                 const progress = this.engine.drained();
                 if (!current()) return;
                 if (progress.error) throw Error(progress.error);
+                this.waiting = progress.ready ? undefined : progress.waiting;
                 if (!progress.ready) return;
                 // Dispatch is safe before a gameplay update exists; the self
                 // baseline asks PlayerSpawnService to bootstrap a generated save.
@@ -109,6 +111,7 @@ export class WorldProjectionCoordinator {
                 const progress = this.engine.observe();
                 if (!current()) return;
                 if (progress.error) throw Error(progress.error);
+                this.waiting = progress.ready ? undefined : progress.waiting;
                 if (!progress.ready) return;
                 const ack = this.replica.applied(version);
                 if (!ack) throw Error('Applied projection no longer matches the current transfer');
@@ -121,6 +124,7 @@ export class WorldProjectionCoordinator {
                 const progress = this.engine.observe();
                 if (!current()) return;
                 if (progress.error) throw Error(progress.error);
+                this.waiting = progress.ready ? undefined : progress.waiting;
                 if (!progress.ready) return;
                 const released = this.transport.release(epoch);
                 if (!current()) return;

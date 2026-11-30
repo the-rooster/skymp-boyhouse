@@ -15,6 +15,7 @@ export interface SeatControl {
     ready(): boolean;
     release(arrived: boolean): void;
 }
+type AcquiredCarts = {host:boolean; controls:CartControl[]; seats:SeatControl};
 interface Session {
     id: string; version: CartVersion; epoch: string; host: boolean; controls: CartControl[]; seats: SeatControl;
     ready: boolean; drive: boolean; sequence: number; deadline: number; sent: number;
@@ -52,8 +53,9 @@ export class HelgenCartRenderer {
     private admission?: Admission;
     private session?: Session;
     constructor(private acquire: (owner: number, copies: number[], epoch: string, seats: CartSeat[], version: CartVersion) =>
-        { host: boolean; controls: CartControl[]; seats: SeatControl } | 'pending' | undefined,
-        private send: (packet: Record<string,unknown>) => void, private now = () => Date.now()) {}
+        AcquiredCarts | 'pending' | undefined,
+        private send: (packet: Record<string,unknown>) => void, private now = () => Date.now(),
+        private issue: (reason: string) => void = () => {}) {}
 
     reset(arrived = false): void {
         const s = this.session;
@@ -76,6 +78,7 @@ export class HelgenCartRenderer {
         if (p.op === 'begin') {
             if (s || this.admission) return;
             if (!validCartRoster(p.seats,p.owner,p.copies,p.version)) {
+                this.issue('The server seat assignment did not match the party or wagons.');
                 this.send({customPacketType:'boyhouse.helgenCart',version:p.version,run:p.run,epoch,op:'failed'});
                 return;
             }
@@ -113,10 +116,15 @@ export class HelgenCartRenderer {
         if (a.epoch !== epoch) { this.admission = undefined; return; }
         const now = this.now();
         if (now < a.next) return;
-        const result = now < a.deadline ? this.acquire(a.owner,a.copies,epoch,a.seats,a.version) : undefined;
+        let result: AcquiredCarts | 'pending' | undefined;
+        let reason = now >= a.deadline ? 'The private wagon or a party player did not finish loading in time.' :
+            'The party, private wagon bindings or world changed before boarding.';
+        try { if (now < a.deadline) result = this.acquire(a.owner,a.copies,epoch,a.seats,a.version); }
+        catch (error) { reason = String(error); }
         if (result === 'pending') { a.next = now + 100; return; }
         this.admission = undefined;
         if (!result) {
+            this.issue(reason);
             this.send({customPacketType:'boyhouse.helgenCart',version:a.version,run:a.id,epoch,op:'failed'});
             return;
         }
@@ -143,6 +151,6 @@ export class HelgenCartRenderer {
                 s.next = undefined;
                 s.controls.forEach((control,i) => control.apply(poses[i]));
             }
-        } catch { this.reset(); this.report(s,'failed'); }
+        } catch (error) { this.reset(); this.report(s,'failed'); this.issue(String(error)); }
     }
 }

@@ -105,8 +105,12 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         const suppressionError = this.restoreIds.map(id => this.suppression.error(id)).find(Boolean);
         const factions = this.factions.drained;
         const error = this.error || ownedError || nativeError || suppressionError || factions.error;
-        return { ready: !error && !this.seats.occupied && !this.owned.hasRetiringReferences() && !this.operations.isBusy() &&
-            this.suppression.isSettled(this.restoreIds) && factions.ready, error };
+        if (error) return {ready:false,error};
+        if (this.seats.occupied) return {ready:false,waiting:'releasing the previous wagon seat'};
+        if (this.owned.hasRetiringReferences()) return {ready:false,waiting:'removing previous world objects'};
+        if (this.operations.isBusy()) return {ready:false,waiting:'finishing previous engine operations'};
+        if (!this.suppression.isSettled(this.restoreIds)) return {ready:false,waiting:'restoring world references'};
+        return factions.ready ? {ready:true} : {ready:false,waiting:'restoring actor factions'};
     }
 
     apply(projection: WorldProjection, baseline: WorldBaseline): void {
@@ -144,25 +148,27 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         const error = this.error || this.operations.state.errors[0]?.error;
         if (error) return { ready: false, error };
         const target = this.target;
-        if (!target || this.loading || !this.installed) return { ready: false };
+        if (!target || this.loading) return {ready:false,waiting:'loading the Skyrim world'};
         const player = this.controller.lookupListener(PlayerSpawnService);
         if (player.status?.phase === 'failed') return { ready: false, error: player.status.error || 'Player spawn failed' };
-        if (!player.isReady(this.spawnGeneration)) return { ready: false };
+        if (!player.isReady(this.spawnGeneration)) return {ready:false,waiting:'spawning the player ('+(player.status?.phase ?? 'no spawn')+')'};
+        if (!this.installed) return {ready:false,waiting:'installing world references'};
         const loadout = this.loadout.projectionReadiness;
-        if (!loadout.ready) return loadout;
+        if (!loadout.ready) return {...loadout,waiting:'applying the player inventory'};
         const factions = this.factions.readiness;
-        if (!factions.ready) return factions;
+        if (!factions.ready) return {...factions,waiting:'applying actor factions'};
         const originals = this.controller.lookupListener(RemoteServer).getOriginalApplicationProgress();
-        if (!originals.ready) return originals;
+        if (!originals.ready) return {...originals,waiting:'applying original world objects'};
         const actorValues = this.controller.lookupListener(RemoteServer).getActorValueApplicationProgress();
-        if (!actorValues.ready) return actorValues;
+        if (!actorValues.ready) return {...actorValues,waiting:'applying actor values'};
         const ids = this.references.map(reference => reference.original);
         const suppressionError = ids.map(id => this.suppression.error(id)).find(Boolean);
         if (suppressionError) return { ready: false, error: suppressionError };
         if (!this.suppression.isSettled(ids) || this.operations.isBusy() || this.owned.hasRetiringReferences())
-            return { ready: false };
+            return {ready:false,waiting:'finishing world object changes'};
         const views = this.view.getSpawnReadiness(this.controller.lookupListener(RemoteServer).getWorldModel());
-        return { ready: views.ready, error: views.failed[0]?.error };
+        return views.ready ? {ready:true} : {ready:false,error:views.failed[0]?.error,
+            waiting:views.pending?.length ? 'loading world object 0x'+views.pending[0].toString(16) : 'waiting for the world view'};
     }
 
     release(): void {
@@ -207,7 +213,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         const controls: CartControl[] = [];
         const acquire: (() => void)[] = [];
         const vehicles: (() => ObjectReference | undefined)[] = [];
-        let seats: SeatControl;
+        let seats: SeatControl | undefined;
         try {
             for (let i = 0; i < copies.length; ++i) {
                 const original = originals[i], copy = copies[i];
@@ -298,9 +304,14 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
                 });
             }
             seats = this.seats.prepare(plan,target,model,this.view,this.owned,vehicles);
-        } catch { return; }
-        try { for (const start of acquire) start(); }
-        catch { seats.release(false); for (const control of controls) control.release(false); return; }
+            for (const start of acquire) start();
+        } catch (error) {
+            if (seats) {
+                seats.release(false);
+                for (const control of controls) control.release(false);
+            }
+            throw error;
+        }
         return {host:target.actor === owner,controls,seats};
     }
 

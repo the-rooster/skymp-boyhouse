@@ -10,6 +10,7 @@ export interface LobbyState {
     players: LobbyPlayer[];
     inviteFrom: number | null;
     openingAvailable: boolean;
+    wagonRehearsal?: boolean;
     openingReason?: string;
     error?: string;
 }
@@ -22,6 +23,7 @@ export function isLobbyState(value: unknown): value is LobbyState {
     if (!value || typeof value !== 'object') return false;
     const state = value as Partial<LobbyState>;
     if (!id(state.self) || typeof state.openingAvailable !== 'boolean' ||
+        (state.wagonRehearsal !== undefined && typeof state.wagonRehearsal !== 'boolean') ||
         (state.openingReason !== undefined && !text(state.openingReason, 512)) ||
         (state.error !== undefined && !text(state.error, 512)) ||
         (state.inviteFrom !== null && !id(state.inviteFrom)) ||

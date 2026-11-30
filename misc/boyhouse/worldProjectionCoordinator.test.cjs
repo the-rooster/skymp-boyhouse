@@ -34,7 +34,7 @@ const baseline = epoch => ({ schemaVersion: 1, actor, packetEpoch: epoch, messag
 
 function bindingFixture(enabled = true, initiallyConnected = false) {
   const emitter = new EventEmitter(), events = new EventEmitter(), channel = new CampaignPacketChannel();
-  const packets = [], sent = [], calls = [], storage = {};
+  const packets = [], sent = [], calls = [], diagnostics = [], notices = [], storage = {};
   let now = Date.now();
   let blocked = false;
   let connected = initiallyConnected, nonce = 0, epoch = '', data = manifest(), engineError;
@@ -75,13 +75,15 @@ function bindingFixture(enabled = true, initiallyConnected = false) {
   };
   const { CampaignProjectionService } = load('services/services/campaignProjectionService.ts', dependencies, { Date: { now: () => now } });
   const { CampaignQuestService } = load('services/services/campaignQuestService.ts', dependencies);
-  const sp = { storage, settings: { 'skymp5-client': { 'campaign-projection': enabled } } };
+  const sp = { storage, settings: { 'skymp5-client': { 'campaign-projection': enabled } },
+    writeLogs: (...args)=>diagnostics.push(args),
+    browser:{executeJavaScript(script){notices.push(script);},setVisible(){}} };
   const projection = new CampaignProjectionService(sp, controller, engine);
   const journal = new CampaignQuestService(sp, controller);
   function deliver() {
     while (packets.length) emitter.emit('customPacketMessage', { message: { contentJsonDump: JSON.stringify(packets.shift()) } });
   }
-  return { emitter, events, sent, calls, channel, projection, journal, storage, engine, sp, feed, packets, elapse(ms) { now += ms; },
+  return { emitter, events, sent, calls, diagnostics, notices, channel, projection, journal, storage, engine, sp, feed, packets, elapse(ms) { now += ms; },
     connect() { connected = true; feed.connect(0); emitter.emit('connectionAccepted', {}); },
     deliver, error(value) { engineError = value; },
     release() { deliver(); events.emit('tick'); events.emit('update'); deliver(); events.emit('update'); },
@@ -134,6 +136,18 @@ test('pre-campaign lobby can wait at the main menu and resumes the ordinary proj
   stalled.advance(30001);
   stalled.coordinator.advance(false);
   assert.equal(stalled.coordinator.status.phase, 'failed');
+});
+
+test('a blocked native step is recorded once and is visible when the server disconnects first',()=>{
+  const f=bindingFixture();
+  f.events.emit('tick'); f.connect(); f.deliver();
+  f.engine.drained=()=>({ready:false,waiting:'releasing the previous wagon seat'});
+  for(let i=0;i<40;++i) f.events.emit('tick');
+  const matched=f.diagnostics.filter(entry=>entry[2].includes('previous wagon seat'));
+  assert.equal(matched.length,1); assert.match(matched[0][2],/draining/);
+  f.emitter.emit('connectionDisconnect',{});
+  assert.ok(f.notices.some(text=>text.includes('Campaign connection closed during draining, releasing the previous wagon seat')));
+  assert.equal(f.projection.coordinator.status.phase,'disconnected');
 });
 
 test('party UI starts at authenticated lobby state and ignores old clicks after disconnect or departure', () => {
@@ -559,6 +573,20 @@ function engineFixture(options = {}) {
     actorValues(value) { actorValueProgress = value; },
   };
 }
+
+test('a fresh native Skyrim Platform storage proxy drains, applies its baseline and releases player controls', async()=>{
+  const setup=vm.runInNewContext(fs.readFileSync(path.join(root,'../skyrim-platform/src/platform_se/skyrim_platform/assets/storageProxy.js'),'utf8'));
+  const native={}; setup(native);
+  assert.equal(typeof native.storage.boyhouseMountedPlayer,'function');
+  const f=engineFixture({storage:native.storage});
+  f.begin(); f.playerReady(); f.viewsReady(); await f.drain(); f.engine.release();
+  assert.equal(f.engine.observe().ready,true);
+  assert.equal(f.flags[0],true); assert.equal('boyhouseMountedPlayer' in native.storage,false);
+  native.storage.boyhouseMountedPlayer=f.sp.getReferenceHandle(0x14);
+  f.engine.cancel(); assert.equal(f.engine.drained().ready,false);
+  await f.drain(); assert.equal(f.engine.drained().ready,true);
+  assert.equal('boyhouseMountedPlayer' in native.storage,false);
+});
 
 async function helgenSeatFixture(isHost, production = false, partySize = 2) {
   const originalIds = [0xb9df3,0xbb970], epoch = 'a'.repeat(32);
