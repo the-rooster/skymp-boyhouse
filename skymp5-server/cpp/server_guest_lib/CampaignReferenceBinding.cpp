@@ -12,7 +12,20 @@
 
 namespace {
 constexpr auto kIdentity = "private.boyhouse.campaignIdentity";
-std::string Identity(MpActor& owner, bool create)
+[[noreturn]] void MissingPlacedReference(MpActor& owner, uint32_t original,
+                                         const char* message)
+{
+  auto& world = *owner.GetParent();
+  if (!world.HasEspm())
+    throw std::runtime_error(message);
+  const auto record = world.GetEspm().GetBrowser().LookupById(original);
+  if (!record.rec || record.rec->IsDeleted() ||
+      (record.rec->GetType() != "REFR" && record.rec->GetType() != "ACHR"))
+    throw std::runtime_error("Campaign original is not a live placed reference");
+  throw CampaignReferenceBinding::Missing(original, message);
+}
+
+std::string Identity(MpActor& owner, bool create, uint32_t original = 0)
 {
   if (!owner.GetParent() ||
       owner.GetParent()->LookupFormByIdNoLoad(owner.GetFormId()).get() !=
@@ -20,9 +33,12 @@ std::string Identity(MpActor& owner, bool create)
     throw std::runtime_error("Unregistered campaign owner");
   const auto& saved = owner.GetDynamicFields().GetValueDump(kIdentity);
   if (saved == "null") {
-    if (!create)
-      throw std::runtime_error(
-        "Campaign reference is not materialized for this character");
+    if (!create) {
+      constexpr auto reason = "Campaign reference is not materialized for this character";
+      if (original)
+        MissingPlacedReference(owner, original, reason);
+      throw std::runtime_error(reason);
+    }
     std::random_device random;
     std::ostringstream value;
     value << std::hex << std::setfill('0');
@@ -44,11 +60,11 @@ std::string Identity(MpActor& owner, bool create)
 }
 std::string Key(MpActor& owner, uint32_t original)
 {
-  const auto identity = Identity(owner, false);
-  auto& world = *owner.GetParent();
-  if (original == 0x14 || original >= 0xff000000)
+  if (!original || original == 0x14 || original >= 0xff000000)
     throw std::runtime_error(
       "Campaign copy requires a static non-player original");
+  const auto identity = Identity(owner, false, original);
+  auto& world = *owner.GetParent();
   return nlohmann::json{
     { "identity", identity },
     { "owner",
@@ -168,8 +184,8 @@ MpObjectReference& CampaignReferenceBinding::Resolve(MpActor& actor,
   const auto key = Key(owner, original);
   auto* copy = Find(owner, original, key);
   if (!copy)
-    throw std::runtime_error(
-      "Campaign reference is not materialized in this instance");
+    MissingPlacedReference(owner, original,
+                           "Campaign reference is not materialized in this instance");
   return *copy;
 }
 

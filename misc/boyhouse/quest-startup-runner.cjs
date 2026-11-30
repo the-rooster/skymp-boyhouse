@@ -249,6 +249,7 @@ function probe(server, quest, actor, fixture) {
       ...(dialogue && result.storyAliasBindings !== undefined ? {storyAliasBindings: normalizeStoryAliases(result.storyAliasBindings)} : {}),
       ...(dialogue && result.storyUniqueActorBindings !== undefined
         ? {storyUniqueActorBindings: normalizeUniqueActorAliases(result.storyUniqueActorBindings)} : {}),
+      ...(result.blocker?.requiredReference ? {requiredReference:result.blocker.requiredReference} : {}),
       code: result.blocker?.code ?? "", detail: result.blocker?.detail ?? "" };
   } finally {
     for (const id of actors.reverse()) server.destroyActor(id);

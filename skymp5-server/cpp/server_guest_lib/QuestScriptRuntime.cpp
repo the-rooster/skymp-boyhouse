@@ -503,6 +503,14 @@ namespace {
 struct StartupBlocked
 {
   std::string code, detail;
+  uint32_t requiredReference = 0;
+  Json Describe() const
+  {
+    Json result = { { "code", code }, { "detail", detail } };
+    if (requiredReference)
+      result["requiredReference"] = requiredReference;
+    return result;
+  }
 };
 struct StartupExercised
 {
@@ -1417,9 +1425,7 @@ struct QuestScriptRuntime::StartupProbe
              { "steps", steps },
              { "stages", stages },
              { "blocker",
-               blocked ? Json{ { "code", blocked->code },
-                               { "detail", blocked->detail } }
-                       : Json(nullptr) } };
+               blocked ? blocked->Describe() : Json(nullptr) } };
     if (sequenceRegistration)
       result["sequenceRegistration"] = { { "plugin", sequenceRegistration->plugin },
                                          { "rawId", sequenceRegistration->rawId },
@@ -1607,7 +1613,7 @@ QuestScriptRuntime::StoryStart QuestScriptRuntime::StartActorDialogue(
     return { std::move(result), std::move(receipt) };
   } catch (const StartupBlocked& e) {
     result["status"] = "blocked";
-    result["blocker"] = { { "code", e.code }, { "detail", e.detail } };
+    result["blocker"] = e.Describe();
     return { std::move(result), {} };
   }
 }
@@ -3128,6 +3134,12 @@ bool QuestScriptRuntime::Execute(
           } catch (StartupBlocked& block) {
             block.detail =
               fragment.script + "." + fragment.function + ": " + block.detail;
+            throw;
+          } catch (const CampaignReferenceBinding::Missing& missing) {
+            if (startup)
+              throw StartupBlocked{ "reference.materialization",
+                                    fragment.script + "." + fragment.function +
+                                      ": " + missing.what(), missing.original };
             throw;
           } catch (const std::exception& error) {
             throw std::runtime_error(fragment.script + "." +

@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -13,6 +14,16 @@ class MpChangeFormREFR;
 class CampaignReferenceBinding
 {
 public:
+  struct Missing : std::runtime_error
+  {
+    Missing(uint32_t id, const char* message)
+      : std::runtime_error(message)
+      , original(id)
+    {
+    }
+    uint32_t original;
+  };
+
   static constexpr auto kProperty =
     "private.indexed.boyhouse.campaignReference";
   static void Bind(MpActor& owner, uint32_t original, MpObjectReference& copy);
