@@ -4726,7 +4726,28 @@ TEST_CASE("An authenticated High Gate scroll pickup runs the original stage "
   REQUIRE(owner.GetInventory() == inventory);
   REQUIRE_FALSE(copy.IsHarvested());
   owner.SetPos(copy.GetPos());
+  REQUIRE_THROWS_WITH(activate(), Catch::Matchers::ContainsSubstring("projection barrier"));
+  REQUIRE_FALSE(copy.IsHarvested());
+  REQUIRE(owner.GetInventory() == inventory);
+  REQUIRE(QuestJournal::Get(owner, quest).at("stages").empty());
+  int prepared = 0, committed = 0;
+  world.SetCampaignVisibilityCallbacks(
+    [&](MpActor& participant) {
+      REQUIRE(&participant == &owner);
+      REQUIRE_FALSE(copy.IsDisabled());
+      REQUIRE(owner.GetInventory() == inventory);
+      ++prepared;
+    },
+    [&](MpActor& participant, bool synchronized) {
+      REQUIRE(&participant == &owner);
+      REQUIRE(synchronized);
+      REQUIRE(copy.IsDisabled());
+      REQUIRE(copy.IsHarvested());
+      ++committed;
+    });
   activate();
+  CHECK(prepared == 1);
+  CHECK(committed == 1);
   const auto progress = QuestJournal::Get(owner, quest);
   INFO(progress.dump());
   CHECK(progress.at("stages") == nlohmann::json::array({ 90 }));
