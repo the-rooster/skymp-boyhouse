@@ -1327,6 +1327,48 @@ TEST_CASE(
     "19189:Skyrim.esm");
 }
 
+TEST_CASE("Authored location reservations follow their running campaign",
+          "[Quest][QuestAliases][LocationReservation]")
+{
+  Fixture f;
+  auto& actor = f.Add(0xff006151);
+  auto& other = f.Add(0xff006152);
+  const bool helgen = GENERATE(false, true);
+  // MQ101 and MQReserved both allow another claim on Helgen. C04 and
+  // CR13 reserve the same Glenmoril Coven location without Allow Reserved.
+  const uint32_t reader = helgen ? 0x3372b : 0xe3163;
+  const uint32_t claimant = helgen ? 0x1bc95 : 0x1cef5;
+  const uint32_t location = helgen ? 0x18a4a : 0x19189;
+  const auto text = [&](uint32_t id) {
+    return FormDesc::FromFormId(id, f.server.worldState.espmFiles).ToString();
+  };
+  AliasProperty(f, reader, helgen ? 63 : 4);
+  f.fixture->objectTable[0].variables[1].typeName = "LocationAlias";
+  f.fixture->objectTable[0].variables[2].typeName = "Location";
+  f.Fragment().code.instructions[0].args[0] = VarValue("GetLocation");
+  for (auto player : { &actor, &other }) {
+    player->SetPropertyValueDump(QuestJournal::kEnabled,
+      nlohmann::json::array({ text(kQuest), text(reader), text(claimant) }).dump(),
+      false, false);
+    REQUIRE(QuestJournal::Apply(*player, { { "quest", reader }, { "op", "start" } }));
+  }
+  REQUIRE(QuestJournal::Apply(actor, { { "quest", claimant }, { "op", "start" } }));
+  QuestVmState saved(QuestJournal::ScriptState(actor), {}, {});
+  saved.SetAliasBinding(text(claimant) + (helgen ? "/alias:4" : "/alias:20"),
+                        text(location));
+  QuestJournal::Atomic(actor, [&] { QuestJournal::SetScriptState(actor, saved.Save()); });
+  REQUIRE(f.Run(other));
+  REQUIRE(Counter(other) == location);
+  if (!helgen) {
+    const auto before = QuestJournal::Snapshot(actor);
+    REQUIRE_THROWS(f.Run(actor));
+    REQUIRE(QuestJournal::Snapshot(actor) == before);
+    REQUIRE(QuestJournal::Apply(actor, { { "quest", claimant }, { "op", "stop" } }));
+  }
+  REQUIRE(f.Run(actor));
+  REQUIRE(Counter(actor) == location);
+}
+
 TEST_CASE("Campaign references resolve their owned base records",
           "[Quest][QuestAliases]")
 {

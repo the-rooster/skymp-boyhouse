@@ -965,11 +965,14 @@ std::optional<DialogueMember> CheckStartupAlias(
       block("alias.fill.forced-reference");
   } else if (!alias.Has("ALFL") && !member)
     block("alias.fill.matching-or-script");
-  if (alias.flags & 1)
+  const bool fixedLocation = alias.kind == Kind::Location && alias.Has("ALFL");
+  if ((alias.flags & 1) && !fixedLocation)
     block("alias.reserve");
   // Allow Reserved does not acquire a reservation. This fresh campaign has
   // no existing quests and these event members are explicitly supplied.
   uint32_t allowedFlags = 2;
+  if (fixedLocation)
+    allowedFlags |= 1 | 0x200; // Reserve and Allow Reserved are independent.
   if (member || unique)
     allowedFlags |= 0x200;
   if (unique)
@@ -986,7 +989,7 @@ std::optional<DialogueMember> CheckStartupAlias(
       continue;
     if (member && tag == "CTDA")
       continue;
-    if ((member || unique || fixed) && tag == "VTCK" && alias.Unsigned(tag) == 0)
+    if ((member || unique || fixed || fixedLocation) && tag == "VTCK" && alias.Unsigned(tag) == 0)
       continue; // No voice-type restriction on the candidate.
     if ((tag == "COCT" || tag == "KSIZ") && alias.Unsigned(tag) == 0)
       continue;
@@ -3618,6 +3621,43 @@ bool QuestScriptRuntime::Execute(
                           });
     }
 
+    // A running quest's saved binding is the reservation. Consult the
+    // transaction's current aliases so a failed start rolls back its claims,
+    // and stopping/resetting a quest releases them with its ordinary bindings.
+    auto locationAvailable = [&](const espm::QuestAliasDefinition& def,
+                                 uint32_t id, uint32_t target) {
+      if (def.kind != espm::QuestAliasDefinition::Kind::Location ||
+          (def.flags & 0x200))
+        return true;
+      const auto targetKey = questKey(target);
+      const auto ownKey = questKey(id) + "/alias:" + std::to_string(def.id);
+      for (const auto& [key, bound] : state.AliasBindings().items()) {
+        if (bound != targetKey || key == ownKey)
+          continue;
+        const auto split = key.rfind("/alias:");
+        if (split == std::string::npos)
+          throw std::runtime_error("Invalid bound quest alias identity");
+        const auto quest = key.substr(0, split);
+        const auto claimant = FormDesc::FromString(quest).ToFormId(world.espmFiles);
+        if (QuestJournal::Get(actor, claimant).at("running") != true)
+          continue;
+        for (const auto& claim : definitions(claimant).aliases) {
+          if (claim.kind == espm::QuestAliasDefinition::Kind::Location &&
+              (claim.flags & 1) &&
+              key == quest + "/alias:" + std::to_string(claim.id)) {
+            if (def.flags & 2)
+              return false;
+            const auto detail = "Alias " + std::to_string(def.id) + " (" +
+              def.name + ") cannot fill reserved location " + targetKey;
+            if (startup)
+              throw StartupBlocked{ "alias.location-reserved", detail };
+            throw std::runtime_error(detail);
+          }
+        }
+      }
+      return true;
+    };
+
     std::map<uint32_t, std::shared_ptr<CampaignFormObject>> birthTargets;
     std::set<std::pair<uint32_t, uint32_t>> resolvingAliases;
     std::function<VarValue(CampaignAliasObject&, bool)> readAliasTarget;
@@ -3789,6 +3829,10 @@ bool QuestScriptRuntime::Execute(
       if (!target || !*target) {
         if (!(def.flags & 2))
           throw std::runtime_error("Required alias has no target");
+        state.SetAliasBinding(stateKey, nullptr);
+        return VarValue::None();
+      }
+      if (!locationAvailable(def, id, *target)) {
         state.SetAliasBinding(stateKey, nullptr);
         return VarValue::None();
       }
@@ -4546,7 +4590,7 @@ bool QuestScriptRuntime::Execute(
             questKey(questId) + "/alias:" + std::to_string(def.id);
           if (state.GetAliasBinding(key))
             throw std::logic_error("Fresh event alias already has a binding");
-          if (target)
+          if (target && locationAvailable(def, questId, *target))
             state.SetAliasBinding(key, questKey(*target));
           else
             state.SetAliasBinding(key, nullptr);
