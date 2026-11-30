@@ -810,6 +810,102 @@ TEST_CASE("Original Winterhold Value property updates the campaign reset day",
   CHECK(QuestJournal::Snapshot(owner) == journal);
 }
 
+TEST_CASE("Original TGJarl fragment changes Balgruuf's relationship only for "
+          "its campaign",
+          "[Quest][QuestVM][QuestRelationship][espm]")
+{
+  Fixture f;
+  auto& world = f.server.worldState;
+  world.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+    (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa")
+      .string()
+      .c_str()));
+  auto& owner = f.Add(0xff006972);
+  auto& independent = f.Add(0xff006973);
+  owner.RegisterProfileId(57);
+  owner.SetWorldInstance("campaign:" + std::to_string(owner.GetFormId()) +
+                         ":palace");
+  constexpr uint32_t quest = 0x10e3e9, original = 0x1a677;
+  owner.SetPropertyValueDump(QuestJournal::kEnabled,
+                             R"(["10e3e9:Skyrim.esm"])", false, false);
+  CampaignReferenceFactory::Ensure(owner, { original }, 1);
+  REQUIRE(
+    QuestJournal::Apply(owner, { { "quest", quest }, { "op", "start" } }));
+  QuestVmState vm(QuestJournal::ScriptState(owner), {}, {});
+  vm.SetAliasBinding("10e3e9:Skyrim.esm/alias:0", "1a677:Skyrim.esm");
+  QuestJournal::Atomic(
+    owner, [&] { QuestJournal::SetScriptState(owner, vm.Save()); });
+  REQUIRE(QuestScriptRuntime::ExecuteStage(owner, quest, 10));
+  QuestVmState updated(QuestJournal::ScriptState(owner), {}, {});
+  const auto rank = updated.GetPlayerRelationship("13bbd:Skyrim.esm");
+  REQUIRE(rank.has_value());
+  CHECK(*rank == 2);
+  QuestVmState other(QuestJournal::ScriptState(independent), {}, {});
+  CHECK_FALSE(other.GetPlayerRelationship("13bbd:Skyrim.esm").has_value());
+  REQUIRE_THROWS(updated.SetPlayerRelationship("13bbd:Skyrim.esm", 5));
+  CHECK(world.GetEspm().GetBrowser().GetPlayerRelationshipRank(0x13bbd) == 0);
+  CHECK(world.GetEspm().GetBrowser().GetPlayerRelationshipRank(0x2001f) == 1);
+  CHECK(world.GetEspm().GetBrowser().GetPlayerRelationshipRank(0xa2c8c) == 3);
+}
+
+TEST_CASE(
+  "The campaign player and private NPC read the same relationship rank",
+  "[Quest][QuestVM][QuestRelationship][espm]")
+{
+  Fixture f;
+  auto& world = f.server.worldState;
+  world.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+    (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa")
+      .string()
+      .c_str()));
+  auto& host = f.Add(0xff006974);
+  auto& guest = f.Add(0xff006975);
+  host.RegisterProfileId(58);
+  guest.RegisterProfileId(59);
+  const auto phase =
+    "campaign:" + std::to_string(host.GetFormId()) + ":palace";
+  host.SetWorldInstance(phase);
+  guest.SetWorldInstance(phase);
+  CampaignReferenceFactory::Ensure(host, { 0x1a677 }, 1);
+  for (const auto& [name, id] : std::map<std::string, uint32_t>{
+         { "Player", 0x14 }, { "Jarl", 0x1a677 } }) {
+    espm::QuestScriptValue value;
+    value.type = 1;
+    value.formId = id;
+    f.metadata.scripts[0].properties.push_back({ name, 1, value });
+    f.fixture->objectTable[0].variables.push_back(
+      { "::" + name + "_var", "Actor", 0, VarValue::None() });
+  }
+  auto scripts = QuestScriptRuntime::LoadScripts(world);
+  scripts.push_back(f.Scripts().front());
+  auto& code = f.Fragment().code.instructions;
+  code = { { FunctionCode::kOp_CallMethod,
+             { VarValue("SetRelationshipRank"), Id("::Jarl_var"), Id("temp"),
+               VarValue(2), Id("::Player_var"), VarValue(-2) } },
+           { FunctionCode::kOp_CallMethod,
+             { VarValue("GetRelationshipRank"), Id("::Player_var"),
+               Id("counter"), VarValue(1), Id("::Jarl_var") } },
+           { FunctionCode::kOp_Return, { VarValue::None() } } };
+  const auto run = [&](uint16_t stage) {
+    return QuestScriptRuntime::ExecuteStage(guest, kQuest, stage, f.metadata,
+                                            scripts);
+  };
+  REQUIRE(run(10));
+  const auto saved = QuestJournal::ScriptState(host);
+  CHECK(saved.at("playerRelationships").at("13bbd:Skyrim.esm") == -2);
+  CHECK(saved.at("scripts")
+          .at(kStateKey)
+          .at("values")
+          .at("boyhousefixture/counter")
+          .at("value") == -2);
+  code.front().args.back() = VarValue(5);
+  REQUIRE_THROWS(run(20));
+  CHECK(QuestJournal::ScriptState(host) == saved);
+  guest.SetWorldInstance("");
+  CHECK_FALSE(
+    QuestJournal::ScriptState(guest).contains("playerRelationships"));
+}
+
 TEST_CASE("Global value natives preserve float and integer calling semantics",
           "[Quest][QuestVM][QuestGlobals]")
 {

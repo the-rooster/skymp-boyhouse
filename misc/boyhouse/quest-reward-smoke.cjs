@@ -31,11 +31,11 @@ const beforeInventory = server.get(actor, 'inventory');
 try {
   execute(200);
 } catch (error) {
-  assert.match(error.message, /SetRelationshipRank/);
+  assert.match(error.message, /Nested quest lifecycle change/);
   assert.deepEqual(server.get(actor, 'private.boyhouse.questJournal'), beforeJournal);
   assert.deepEqual(server.get(actor, 'inventory'), beforeInventory);
   assert.equal(progress().stage, 30);
-  console.log('Riften stage 200 reached SetRelationshipRank and rolled back the journal and inventory');
+  console.log('Riften stage 200 reached the terminal Stop and rolled back the journal and inventory');
   process.exit(0);
 }
 assert.ok(progress().stages.includes(200));

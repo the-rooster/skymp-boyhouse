@@ -125,7 +125,9 @@ Json SavedContinuations(const Json& heap)
 void RequireAdmissionHeap(const Json& before, const Json& after)
 {
   if (before.at("continuations") != after.at("continuations") ||
-      before.at("globals") != after.at("globals"))
+      before.at("globals") != after.at("globals") ||
+      before.value("playerRelationships", Json::object()) !=
+        after.value("playerRelationships", Json::object()))
     throw std::runtime_error("Admission changed existing VM work");
   // Recipient discovery may initialize missing scripts/properties and alias
   // bindings, but it cannot write any existing value or shared array node.

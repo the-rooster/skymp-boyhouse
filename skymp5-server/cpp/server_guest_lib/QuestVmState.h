@@ -20,6 +20,8 @@ public:
   Json Encode(const VarValue& value);
   VarValue Decode(const Json& value);
   Json Save();
+  std::optional<int> GetPlayerRelationship(const std::string& key) const;
+  void SetPlayerRelationship(const std::string& key, int rank);
   std::optional<float> GetGlobal(const std::string& key) const;
   void SetGlobal(const std::string& key, double value);
   std::optional<Json> GetAliasBinding(const std::string& key) const;

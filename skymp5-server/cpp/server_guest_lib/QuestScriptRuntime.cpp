@@ -2535,6 +2535,46 @@ bool QuestScriptRuntime::Execute(
     CampaignReferenceQueryApi::Register(vm, actor, formId, resolve);
     CampaignWorldStateApi::Register(vm, actor, formId);
     CampaignFactionApi::Register(vm, actor, formId);
+    for (const bool write : { false, true }) {
+      vm.RegisterFunction(
+        "Actor", write ? "SetRelationshipRank" : "GetRelationshipRank",
+        FunctionType::Method,
+        [&, write](VarValue self, std::vector<VarValue> args) {
+          if (args.size() != (write ? 2u : 1u))
+            throw std::invalid_argument("Invalid relationship arguments");
+          const auto selfId = formId(self), other = formId(args[0]);
+          if ((selfId == 0x14) == (other == 0x14))
+            throw std::runtime_error("Expected a private NPC and PlayerRef");
+          const auto original = selfId == 0x14 ? other : selfId;
+          auto& copy = CampaignReferenceBinding::Resolve(actor, original);
+          QuestJournal::ReadReference(
+            actor, copy); // Track the private actor through commit.
+          const auto base =
+            world.GetEspm().GetBrowser().LookupById(copy.GetBaseId());
+          if (!copy.AsActor() || !base.rec || base.rec->IsDeleted() ||
+              base.rec->GetType() != "NPC_")
+            throw std::runtime_error("Expected a private actor relationship");
+          const auto npc =
+            espm::Convert<espm::NPC_>(base.rec)->GetData(world.GetEspmCache());
+          if (!npc.isUnique || npc.baseTemplate)
+            throw std::runtime_error(
+              "Relationship requires a unique non-templated NPC");
+          const auto key =
+            FormDesc::FromFormId(copy.GetBaseId(), world.espmFiles).ToString();
+          if (write) {
+            if (args[1].GetType() != VarValue::kType_Integer)
+              throw std::invalid_argument(
+                "Relationship rank must be an integer");
+            state.SetPlayerRelationship(key, static_cast<int32_t>(args[1]));
+            return VarValue::None();
+          }
+          const auto saved = state.GetPlayerRelationship(key);
+          return VarValue(static_cast<int32_t>(
+            saved ? *saved
+                  : world.GetEspm().GetBrowser().GetPlayerRelationshipRank(
+                      copy.GetBaseId())));
+        });
+    }
     vm.RegisterFunction("Form", "GetFormID", FunctionType::Method,
                         [&](VarValue self, std::vector<VarValue> args) {
                           if (!args.empty())
