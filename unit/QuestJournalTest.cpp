@@ -511,3 +511,45 @@ TEST_CASE("Quest conditions check the acting campaign instead of granting an "
   REQUIRE(map.GetConditionFunction("GetQuestCompleted")
             ->Execute(guest, kQuest, 0, {}) == 0.f);
 }
+
+TEST_CASE("Quest feed detects committed fields and party context changes",
+          "[Quest][QuestJournalPoll]")
+{
+  Fixture f;
+  auto& host = f.Add(0xff000001);
+  auto& guest = f.Add(0xff000002);
+  auto stamp = [&] { return QuestJournal::SnapshotStamp(guest); };
+  const auto personal = stamp();
+  CHECK(stamp() == personal);
+  const auto phase = "campaign:" + std::to_string(host.GetFormId()) + ":inn";
+  host.SetWorldInstance(phase);
+  guest.SetWorldInstance(phase);
+  const auto visiting = stamp();
+  CHECK(visiting != personal);
+  f.Apply(host, { { "op", "setStage" }, { "index", 10 } });
+  CHECK(stamp() != visiting);
+  host.SetWorldInstance("");
+  REQUIRE_THROWS(stamp());
+  guest.SetWorldInstance("");
+  CHECK(stamp() != personal);
+}
+
+TEST_CASE("Dynamic field identity follows copies, restoration and transaction swaps",
+          "[QuestJournalPoll]")
+{
+  DynamicFields fields;
+  fields.SetValueDump("quest", "1");
+  const auto saved = fields.GetGeneration();
+  auto copy = fields;
+  CHECK(copy.GetGeneration() == saved);
+  copy.SetValueDump("quest", "2");
+  CHECK(copy.GetGeneration() != saved);
+  auto restored = DynamicFields::FromJson(fields.GetAsJson());
+  CHECK(restored.GetGeneration() != saved);
+  fields.Swap(copy);
+  CHECK(copy.GetGeneration() == saved);
+  CHECK(copy.GetValueDump("quest") == "1");
+  auto moved = std::move(copy);
+  CHECK(moved.GetGeneration() == saved);
+  CHECK(copy.GetGeneration() == 0);
+}

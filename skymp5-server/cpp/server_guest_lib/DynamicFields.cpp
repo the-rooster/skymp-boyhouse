@@ -1,12 +1,22 @@
 #include "DynamicFields.h"
 
+#include <atomic>
 #include <unordered_map>
+
+namespace {
+uint64_t NewGeneration()
+{
+  static std::atomic<uint64_t> next{ 1 };
+  return next.fetch_add(1, std::memory_order_relaxed);
+}
+}
 
 void DynamicFields::SetValueDump(const std::string& propName,
                                  const std::string& valueDump)
 {
+  propDumps.insert_or_assign(propName, valueDump);
   jsonCache.reset();
-  propDumps[propName] = valueDump;
+  generation = NewGeneration();
 }
 
 const std::string& DynamicFields::GetValueDump(
@@ -43,6 +53,7 @@ DynamicFields DynamicFields::FromJson(const nlohmann::json& j)
   DynamicFields res;
 
   res.jsonCache = j;
+  res.generation = NewGeneration();
 
   for (auto it = j.begin(); it != j.end(); ++it) {
     res.propDumps[it.key()] = it.value().dump();

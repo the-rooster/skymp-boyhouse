@@ -32,6 +32,7 @@ module.exports = async function community({ server, sleep, packet, scope,
       assert.deepEqual(server.get(p.actor, 'questJournal').quests, reference);
       assert.equal(server.get(p.actor, 'private.boyhouse.questAdapters') ?? null, null);
     }
+    measureJournalPolling(server, players);
     require('node:fs').writeSync(1, JSON.stringify({kind:'new-game-logins', players:players.length,
       initializedPerPlayer:Object.keys(reference).length, elapsedMs:Date.now() - started}) + '\n');
   }
@@ -141,3 +142,32 @@ module.exports = async function community({ server, sleep, packet, scope,
   require("node:fs").writeSync(1, JSON.stringify(result) + "\n");
   return result;
 };
+function measureJournalPolling(server, players) {
+  const { QuestJournalFeed } = require("../../skymp5-server/ts/campaign/questJournalFeed");
+  const { performance } = require("node:perf_hooks");
+  function run(stamp) {
+    let reads = 0;
+    const sent = [];
+    const feed = new QuestJournalFeed({
+      connected: user => server.isConnected(user), actor: user => server.getUserActor(user),
+      read: actor => { reads++; return server.get(actor, "questJournal"); },
+      stamp, send: (user, packet) => sent.push([user, packet]),
+    });
+    for (const player of players)
+      feed.subscribe(player.user, {action:"subscribe", subscriptionId:"poll"});
+    const times = [];
+    for (let i = 0; i < 5; i++) {
+      const start = performance.now();
+      feed.poll();
+      times.push(performance.now() - start);
+    }
+    return {reads, sent, medianMs:times.sort((a, b) => a - b)[2]};
+  }
+  const full = run(), cached = run(actor => server.getQuestJournalStamp(actor));
+  assert.deepEqual(cached.sent, full.sent);
+  assert.equal(full.reads, 6 * players.length);
+  assert.equal(cached.reads, players.length);
+  require("node:fs").writeSync(1, JSON.stringify({kind:"quest-journal-poll",
+    players:players.length, fullMedianMs:full.medianMs, cachedMedianMs:cached.medianMs,
+    idleFullReads:full.reads - players.length, idleCachedReads:cached.reads - players.length}) + "\n");
+}

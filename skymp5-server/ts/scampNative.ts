@@ -87,6 +87,7 @@ export interface ScampServer {
   destroyActor(formId: number): void;
   setUserActor(userId: number, actorFormId: number): void;
   getUserActor(userId: number): number;
+  getQuestJournalStamp?(actorId: number): string;
   getUserGuid(userId: number): string;
   isConnected(userId: number): boolean;
   getActorName(actorId: number): string;

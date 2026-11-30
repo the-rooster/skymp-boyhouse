@@ -14,6 +14,7 @@ export class CampaignQuests implements System {
     this.feed = new QuestJournalFeed({
       connected: (user: number) => ctx.svr.isConnected(user),
       actor: (user: number) => ctx.svr.getUserActor(user),
+      stamp: ctx.svr.getQuestJournalStamp?.bind(ctx.svr),
       read: (actor: number) => api.get(actor, "questJournal"),
       send: (user: number, packet: unknown) => ctx.svr.sendCustomPacket(user, JSON.stringify(packet)),
     });
