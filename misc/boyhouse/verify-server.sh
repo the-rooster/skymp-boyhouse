@@ -30,6 +30,8 @@ node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.j
 node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.json \
   --scenario new-game-sequence --with-private-references \
   --output build/quest-new-game-private.json --markdown build/quest-new-game-private.md
+python3 misc/boyhouse/quest_template_stages.py build/quest-new-game-private.json \
+  --output build/quest-new-game-template-comparison.json
 # Deliver ADIA to an isolated NPC pair and compare the same winning records.
 node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.json \
   --scenario actor-dialogue --contrast build/quest-startup.json \

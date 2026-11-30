@@ -1885,3 +1885,11 @@ To run the original Valga and Narri encounter with an owner, a guest, an outside
 ```sh
 BOYHOUSE_DIALOGUE_TIMINGS=/src/build/voice-timing-final.json node misc/boyhouse/protocol-smoke.cjs --projection --story-phases
 ```
+
+### Registered quests without an authored startup stage
+
+An original SEQ registration can start a quest that has later stages without setting any stage at birth. Its journal reports a current numeric stage of zero and an empty set of visited stages. A quest with an explicitly marked stage zero records zero in its visited set. Private aliases and script roots still require validation before a fresh profile accepts them.
+
+The client tree includes a Skyrim save template. Run `python3 misc/boyhouse/quest_template_stages.py build/quest-new-game-private.json --output build/quest-new-game-template-comparison.json` to compare registered quest records with that existing character. The tool resolves the save's own plugin order and checks the individual stage status bits. All 414 registered quests were present in the original control, and all 161 successful isolated startup probes matched the saved visited stages. The 50 control probes blocked by the implicit-stage check each had saved runtime data and no saved stage changes. Riften and Shor's Stone both had stage 10 set, and DialogueTutorial and the shipwreck had stage zero set. This comparison provides offline evidence for startup behavior. The template is an existing character and cannot establish how a quest will end in multiplayer.
+
+The save reader follows the repository's SFReader and the QUST change record layout documented by [FallrimTools](https://github.com/mdfairch/FallrimTools/blob/main/src/main/java/resaver/ess/ChangeFormQust.java).

@@ -44,6 +44,10 @@ async function run(mode, dir) {
     for (const key of ["dba41:Skyrim.esm", "43bab:Skyrim.esm"])
       assert.deepEqual(born.quests[key]?.stages, [0], "Missing authored objective quest startup " + key);
     assert.ok(selected.every(key => catalog.quests.includes(key) && born.quests[key].running));
+    const dialogue = "e76e1:Skyrim.esm"; // DialogueHighHrothgar has a later stage 10.
+    assert.deepEqual(born.quests[dialogue], {running:true, started:true, completed:false,
+      active:false, stage:0, stages:[], objectives:{}});
+    assert.ok(Object.hasOwn(born.vm.scripts, dialogue + "/qf_dialoguehighhrothgar_000e76e1"));
     assert.ok(!selected.includes("18b4b:Skyrim.esm"), "MS01 requires unresolved scripted aliases");
     if (mode === "bulk") {
       assert.deepEqual(born.quests, profiles[first].quests, "Bulk and individual registration lists differed");

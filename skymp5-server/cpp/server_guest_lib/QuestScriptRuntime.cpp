@@ -1913,7 +1913,9 @@ void QuestScriptRuntime::StartNewGameStage(
   const auto meta = espm::QuestScriptData::Read(record.rec, cache);
   try {
     startup.ValidateStartFlags(true);
-    if (startup.selected != std::vector<uint16_t>{ birth.index } ||
+    const std::vector<uint16_t> selected = birth.index
+      ? std::vector<uint16_t>{ *birth.index } : std::vector<uint16_t>{};
+    if (startup.selected != selected ||
         startup.aliases.aliases.size() != birth.aliases.size())
       throw std::runtime_error("Changed initial quest stage or aliases");
     Execute(owner, questId, 0, meta, scripts, 0, nullptr, 0, nullptr, {},
@@ -3551,7 +3553,10 @@ bool QuestScriptRuntime::Execute(
         vm.SendEventSynchronous(init.front(), "OnInit", {}, stack);
       }
       startup->Next("startup-stages");
-      if (startup->selected.empty() && !startup->life.stages.empty())
+      // Original registered quests can run while all their later stages
+      // remain unset. Only an explicitly flagged stage runs at birth.
+      if (startup->selected.empty() && !startup->life.stages.empty() &&
+          !startup->sequenceRegistration && !startup->birth)
         throw StartupBlocked{
           "quest.implicit-startup-stage",
           "Quest has stages but no explicit startup stage"
