@@ -610,7 +610,7 @@ parents, container UI and other spatial effects are outside this transaction;
 they still need campaign-specific integration. Movement is also outside the
 script transaction. Automatic alias fills, remaining natives and latent handlers
 remain restricted. Controlled script tests do not certify any vanilla quest or
-establish throughput for 16â€“32 players.
+establish throughput for 16–32 players.
 
 ### Creating private reference copies
 
@@ -664,7 +664,7 @@ location playable. Automatic entry, engine-side transition application, cross-ar
 enable-parent change propagation, scale/ownership/lock overlays, NPC auto-calculated
 stats, respawns and durable lifecycle delivery remain unfinished. The factory
 currently copies the relevant world indexes during a batch; this needs measurement
-and optimization before a 16â€“32 player rollout. Requests are bounded to 4,096
+and optimization before a 16–32 player rollout. Requests are bounded to 4,096
 references, a radius of 65,536 units, and a 100,000-entry/8 MiB owner ledger;
 streaming and ledger partitioning are required for a full world.
 
@@ -1321,7 +1321,7 @@ yet. Recovery retains the baseline but refuses movement while restored
 subscriptions are pending: safe publication without replaying load events,
 cross-cell/grid movement, teleport/phase transitions, and general roster changes
 are still required. These restrictions are development gates, not the intended
-final gameplay. No complete quest or 16â€“32-player throughput is certified.
+final gameplay. No complete quest or 16–32-player throughput is certified.
 
 Within one quest transaction, an immutable validated job-state snapshot avoids
 repeated full decoding by runtime guards. Public reads return owned copies;
@@ -1677,7 +1677,7 @@ The SQLite smoke does not certify recovery of the new enrolled movement producer
 restored subscription publication and spatial lifecycle transitions remain gated.
 The hidden occurrence benchmark passed on identical test source before and after
 the transaction snapshot change; the 18 samples per run include fixture manifest
-cost and do not certify production latency or 16â€“32-player throughput.
+cost and do not certify production latency or 16–32-player throughput.
 No complete quest is certified. Skyrim, the installed client and staging were
 not launched, changed or deployed by this verification.
 Attempt-1 retains the initial base/derived pImpl compile error. Attempt-2 retains
