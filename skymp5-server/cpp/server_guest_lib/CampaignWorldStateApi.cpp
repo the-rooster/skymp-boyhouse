@@ -32,6 +32,14 @@ void CampaignWorldStateApi::Register(VirtualMachine& vm, MpActor& actor,
       auto& target = CampaignReferenceBinding::Resolve(actor, formId(self));
       return VarValue(QuestJournal::ReadReference(actor, target).campaignActivationBlocked);
     });
+  vm.RegisterFunction(
+    "ObjectReference", "IsFurnitureInUse", FunctionType::Method,
+    [&, formId](VarValue self, std::vector<VarValue> args) {
+      if (args.size() != 1 || args.front().GetType() != VarValue::kType_Bool)
+        throw std::invalid_argument("IsFurnitureInUse requires one ignore-reserved boolean");
+      auto& target = CampaignReferenceBinding::Resolve(actor, formId(self));
+      return VarValue(QuestJournal::IsFurnitureInUse(actor, target, static_cast<bool>(args.front())));
+    });
   for (const auto& [name, disabled] :
        { std::pair{ "Enable", false }, std::pair{ "Disable", true },
          std::pair{ "EnableNoWait", false },

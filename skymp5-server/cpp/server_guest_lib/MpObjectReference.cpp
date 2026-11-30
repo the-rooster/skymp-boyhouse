@@ -54,6 +54,8 @@
 constexpr uint32_t kPlayerCharacterLevel = 1;
 
 namespace {
+constexpr float kFurnitureReach = 256.f;
+
 struct CampaignDoorRefused : std::runtime_error
 {
   using std::runtime_error::runtime_error;
@@ -3044,9 +3046,7 @@ void MpObjectReference::ProcessActivateNormal(
     activationSource.SendOpenContainer(GetFormId());
   } else if (t == "FURN" && actorActivator) {
 
-    constexpr float kOccupationReach = 256.f;
-
-    if (CheckIfObjectCanStartOccupyThis(activationSource, kOccupationReach)) {
+    if (CheckIfObjectCanStartOccupyThis(activationSource, kFurnitureReach)) {
       if (this->occupant) {
         this->occupant->RemoveEventSink(this->occupantDestroySink);
         this->occupant->RemoveEventSink(this->occupantDisableSink);
@@ -3057,6 +3057,8 @@ void MpObjectReference::ProcessActivateNormal(
       activationSource.SendOpenContainer(GetFormId());
 
       this->occupant = actorActivator;
+      furnitureOccupantEpoch = actorActivator->GetWorldInstanceEpoch();
+      furnitureReferenceEpoch = GetWorldInstanceEpoch();
 
       this->occupantDestroySink.reset(
         new OccupantDestroyEventSink(*GetParent(), this));
@@ -3139,6 +3141,20 @@ void MpObjectReference::ActivateChilds()
   }
 }
 
+uint32_t MpObjectReference::GetCampaignFurnitureUser() const
+{
+  if (baseType != "FURN" ||
+      GetDynamicFields().GetValueDump(CampaignReferenceBinding::kProperty) == "null")
+    throw std::runtime_error("A campaign furniture read requires a bound furniture copy");
+  if (!occupant || occupant->IsDead() || occupant->IsDisabled() ||
+      GetWorldInstanceEpoch() != furnitureReferenceEpoch ||
+      occupant->GetWorldInstanceEpoch() != furnitureOccupantEpoch ||
+      !SharesWorldInstance(*occupant) || GetCellOrWorld() != occupant->GetCellOrWorld() ||
+      (occupant->GetPos() - GetPos()).SqrLength() > kFurnitureReach * kFurnitureReach)
+    return 0;
+  return occupant->GetFormId();
+}
+
 bool MpObjectReference::CheckIfObjectCanStartOccupyThis(
   MpObjectReference& activationSource, float occupationReach)
 {
@@ -3149,6 +3165,9 @@ bool MpObjectReference::CheckIfObjectCanStartOccupyThis(
     return true;
   }
 
+  if (baseType == "FURN" &&
+      GetDynamicFields().GetValueDump(CampaignReferenceBinding::kProperty) != "null")
+    return GetCampaignFurnitureUser() == 0;
   if (this->occupant->IsDisabled() || !SharesWorldInstance(*this->occupant)) {
     spdlog::info("MpObjectReference::ProcessActivate {:x} - occupant is "
                  "disabled (activationSource = {:x})",

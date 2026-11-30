@@ -52,6 +52,7 @@ struct Transaction
     uint64_t epoch;
     std::optional<std::vector<Faction>> factionBaseline;
     bool factionsEdited = false;
+    std::optional<uint32_t> furnitureUser;
   };
   MpActor* owner;
   Json ledger;
@@ -1619,6 +1620,7 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
             edit.reference->GetWorldInstanceEpoch() != edit.epoch ||
             MpChangeForm::ToJson(edit.reference->GetChangeForm()) !=
               edit.serializedInitial ||
+            (edit.furnitureUser && edit.reference->GetCampaignFurnitureUser() != *edit.furnitureUser) ||
             (edit.reference != &owner &&
              CampaignReferenceBinding::Context(*edit.reference).first !=
                &owner))
@@ -1985,6 +1987,19 @@ uint32_t QuestJournal::CollectMiscItem(
     inventory.AddItem(target.GetBaseId(), count);
   });
   return count;
+}
+
+bool QuestJournal::IsFurnitureInUse(MpActor& actor, MpObjectReference& target,
+                                    bool ignoreReserved)
+{
+  auto& edit = ReferenceTarget(actor, target);
+  if (!edit.furnitureUser)
+    edit.furnitureUser = target.GetCampaignFurnitureUser();
+  // A granted activation claims the furniture before the client sits. The
+  // multiplayer protocol has no seated acknowledgement to distinguish them.
+  if (*edit.furnitureUser && ignoreReserved)
+    throw std::runtime_error("A current furniture claim requires confirmed seated state");
+  return *edit.furnitureUser != 0;
 }
 
 void QuestJournal::BlockActivation(MpActor& actor, MpObjectReference& target, bool block)

@@ -125,6 +125,7 @@ public:
   FormCallbacks GetCallbacks() const;
   bool HasScript(const char* name) const;
   bool IsActivationBlocked() const;
+  uint32_t GetCampaignFurnitureUser() const;
   bool GetTeleportFlag() const;
 
   virtual void VisitProperties(CreateActorMessage& message,
@@ -300,6 +301,7 @@ private:
   std::string baseType;
   uint32_t baseId = 0;
   MpActor* occupant = nullptr;
+  uint64_t furnitureOccupantEpoch = 0, furnitureReferenceEpoch = 0;
   std::shared_ptr<OccupantDestroyEventSink> occupantDestroySink;
   std::shared_ptr<OccupantDisableEventSink> occupantDisableSink;
   std::optional<std::chrono::system_clock::duration> relootTimeOverride;

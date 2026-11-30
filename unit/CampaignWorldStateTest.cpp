@@ -555,4 +555,39 @@ TEST_CASE("Blocked private furniture receives OnActivate and suppresses its defa
   copy.events.clear();
   REQUIRE_FALSE(copy.ActivateFromAssignedPlayer(*f.guest, false));
   REQUIRE(copy.events == std::vector<std::string>{ "OnActivate" });
+
+  DoConnect(f.server, 1);
+  f.server.SetUserActor(1, f.guest->GetFormId());
+  VirtualMachine vm(std::vector<PexScript::Lazy>{});
+  CampaignWorldStateApi::Register(vm, *f.guest, [](const VarValue& self) {
+    return dynamic_cast<CampaignFormObject&>(*static_cast<IGameObject*>(self)).FormId();
+  });
+  CampaignFormObject furnitureForm(f.server.worldState.GetEspm().GetBrowser().LookupById(0xed11a),
+                                   f.owner->GetFormId(), 0xed11a);
+  const auto used = vm.GetFunctionImplementation("ObjectReference", "IsFurnitureInUse", false);
+  auto query = [&](bool ignoreReserved) {
+    return static_cast<bool>(used(VarValue(&furnitureForm), { VarValue(ignoreReserved) }));
+  };
+  QuestJournal::Atomic(*f.guest, [&] {
+    REQUIRE_FALSE(query(false));
+    REQUIRE_FALSE(query(true));
+    REQUIRE_THROWS(used(VarValue(&furnitureForm), { VarValue(1) }));
+    REQUIRE_THROWS(QuestJournal::IsFurnitureInUse(*f.guest, *f.copy, false));
+  });
+  // A script can deliberately run the default action on its blocked marker.
+  copy.Activate(*f.guest, true);
+  QuestJournal::Atomic(*f.guest, [&] {
+    REQUIRE(query(false));
+    REQUIRE_THROWS(query(true));
+  });
+  REQUIRE_THROWS_WITH(QuestJournal::Atomic(*f.guest, [&] {
+    REQUIRE(query(false));
+    REQUIRE(copy.ActivateFromAssignedPlayer(*f.guest, true));
+  }), Catch::Matchers::ContainsSubstring("Campaign reference changed"));
+  QuestJournal::Atomic(*f.guest, [&] { REQUIRE_FALSE(query(false)); });
+  copy.Activate(*f.guest, true);
+  const auto phase = f.guest->GetWorldInstance();
+  f.guest->SetWorldInstance("");
+  f.guest->SetWorldInstance(phase);
+  QuestJournal::Atomic(*f.guest, [&] { REQUIRE_FALSE(query(false)); });
 }
