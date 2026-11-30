@@ -946,3 +946,7 @@ Set both `campaign-projection` and `campaign-scene-body-facing` to `true` in the
 The server computes each heading from the private copies' horizontal positions. During a body-directed phase it samples changes every 200 ms. The client applies the heading only to the current temporary actor handle, using CommonLib's `Actor::SetRotationZ`. At phase end the client restores the latest ordinary heading and retains the actor's current position.
 
 Two rendered clients still need to confirm actor turns, headtracking, ordinary movement and audio together, including a moving target, host transfer and a phase transition. The setting defaults off.
+
+### Campaign objective notifications
+
+After the first journal snapshot, the client shows newly displayed, completed, or failed objectives in the HUD. It compares updates within the same character, campaign, instance, and connection epoch. Joining a party, reconnecting, or returning home establishes a fresh baseline. The native client reads authored objective text from the player's installed plugin. For dynamic alias text or older client DLLs, it shows the quest name and objective number when available. Notifications leave quest execution on the server.

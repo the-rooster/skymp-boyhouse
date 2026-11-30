@@ -48,17 +48,25 @@ function validJournal(value: any): value is CampaignJournal {
     return true;
 }
 
+export interface ObjectiveChange {
+    quest: string;
+    index: number;
+    status: "displayed" | "completed" | "failed";
+}
+
 // A projection for our UI, never a call to Skyrim SetStage: that would execute
 // client fragments and duplicate effects outside server authority.
 export class QuestJournalReplica {
     private subscription = "";
     private sequence = 0;
     private journal: CampaignJournal | undefined;
+    private beforeUpdate: CampaignJournal | undefined;
     error = "Not connected";
 
     begin(subscriptionId: string): void {
         this.subscription = subscriptionId;
         this.sequence = 0;
+        this.beforeUpdate = undefined;
         this.journal = undefined;
         this.error = "Waiting for campaign journal";
     }
@@ -72,16 +80,41 @@ export class QuestJournalReplica {
         return this.journal ? JSON.parse(JSON.stringify(this.journal)) : undefined;
     }
 
+    get hasPendingObjectives(): boolean { return !!this.beforeUpdate; }
+
+    takeObjectiveChanges(): ObjectiveChange[] {
+        const before = this.beforeUpdate, current = this.journal;
+        this.beforeUpdate = undefined;
+        if (!before || !current) return [];
+        const changes: ObjectiveChange[] = [];
+        for (const [quest, progress] of Object.entries(current.quests)) {
+            for (const [index, next] of Object.entries(progress.objectives)) {
+                const prior = before.quests[quest]?.objectives[index];
+                if (!next.displayed && !prior?.displayed) continue;
+                let status: ObjectiveChange["status"] | undefined;
+                if (next.failed && !prior?.failed) status = "failed";
+                else if (next.completed && !prior?.completed) status = "completed";
+                else if (next.displayed && !prior?.displayed && !next.failed && !next.completed) status = "displayed";
+                if (status) changes.push({quest, index:Number(index), status});
+            }
+        }
+        return changes;
+    }
+
     accept(packet: any): boolean {
         if (!this.subscription || !object(packet) || packet.customPacketType !== "boyhouse.questJournal" ||
             packet.subscriptionId !== this.subscription || !integer(packet.sequence) || packet.sequence <= this.sequence) return false;
         if (packet.ok === false && typeof packet.error === "string") {
             this.journal = undefined;
+            this.beforeUpdate = undefined;
             this.error = packet.error;
         } else if (packet.ok === true && validJournal(packet.journal)) {
             const previous = this.journal, next = packet.journal;
-            if (previous && previous.actor === next.actor && previous.campaignOwner === next.campaignOwner &&
-                previous.instance === next.instance && previous.contextEpoch === next.contextEpoch && next.revision < previous.revision) return false;
+            const sameCampaign = previous && previous.actor === next.actor && previous.campaignOwner === next.campaignOwner &&
+                previous.instance === next.instance && previous.contextEpoch === next.contextEpoch;
+            if (sameCampaign && next.revision < previous.revision) return false;
+            if (!sameCampaign) this.beforeUpdate = undefined;
+            else if (next.revision > previous.revision) this.beforeUpdate ??= previous;
             this.journal = JSON.parse(JSON.stringify(next));
             this.error = "";
         } else return false;

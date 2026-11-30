@@ -10,6 +10,7 @@ export interface ClientListenerEvents {
 // TODO: use typings from the current codebase, not npm module
 declare module "skyrimPlatform" {
     function setSceneActorYaw(refrFormId: number, handle: number, degrees: number): boolean;
+    function getQuestObjectiveText(questFormId: number, objectiveIndex: number): string | undefined;
     function getReferenceHandle(refrFormId: number): number;
     function setTextsVisibility(visibility: 'inheritBrowser' | 'off' | 'on'): void;
     function getTextsVisibility(): 'inheritBrowser' | 'off' | 'on';

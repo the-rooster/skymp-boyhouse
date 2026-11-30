@@ -169,3 +169,42 @@ test('hosted movement sends ordinary yaw and refuses a stale private actor or mo
   service.sp.getReferenceHandle=()=>7; ref.retired=true; send(copy,model);
   assert.equal(sent.length,1);
 });
+
+test("campaign journal HUD uses local objective text and drops a stale party update", () => {
+  const { CampaignQuestService } = load('campaignQuestService.ts', {
+    '../../campaign/questJournalReplica': require('../../skymp5-client/src/campaign/questJournalReplica.ts'),
+    '../../messages': {MsgType:{CustomPacket:1}}, './networkingService': {},
+    './clientListener': {ClientListener:class {}},
+  });
+  const emitter = new EventEmitter(), frame = new EventEmitter(), notices = [];
+  const sp = {
+    Game:{getFormFromFile:(id, plugin) => {
+      assert.equal(id, 0x53306); assert.equal(plugin, 'Skyrim.esm');
+      return {getFormID:()=>id, getName:()=>'Test quest'};
+    }},
+    getQuestObjectiveText:(_, index)=>index === 10 ? 'Speak to the witness' : 'Return to <Alias=Contact>',
+    Debug:{notification:text=>notices.push(text)},
+  };
+  new CampaignQuestService(sp, {emitter, once:frame.once.bind(frame)});
+  let subscriptionId;
+  emitter.on('sendMessage', e=>{subscriptionId=JSON.parse(e.message.contentJsonDump).subscriptionId;});
+  emitter.emit('campaignProjectionReady');
+  function deliver(revision, objectives) {
+    const journal = {schemaVersion:1, revision, actor:2, campaignOwner:1, instance:'campaign:1:inn',
+      contextEpoch:'4:2', quests:{'53306:Skyrim.esm':{
+        stage:10, stages:[10], running:true, started:true, completed:false, active:true, objectives,
+      }}};
+    emitter.emit('customPacketMessage', {message:{contentJsonDump:JSON.stringify({
+      customPacketType:'boyhouse.questJournal', subscriptionId, sequence:revision, ok:true, journal,
+    })}});
+  }
+  const visible = {displayed:true, completed:false, failed:false};
+  deliver(1, {}); frame.emit('update');
+  assert.deepEqual(notices, []);
+  deliver(2, {10:visible}); frame.emit('update');
+  deliver(3, {10:{...visible, completed:true},20:visible}); frame.emit('update');
+  assert.deepEqual(notices, ['New objective \u2014 Speak to the witness',
+    'Completed \u2014 Speak to the witness', 'New objective \u2014 Test quest (objective 20)']);
+  deliver(4, {20:{...visible,failed:true}}); emitter.emit('campaignProjectionPending'); frame.emit('update');
+  assert.equal(notices.length, 3);
+});

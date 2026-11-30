@@ -19,6 +19,7 @@ export declare function disableCtrlPrtScnHotkey(): void
 export declare function blockPapyrusEvents(block: boolean): void
 // Current-world engine identity; zero for absent/deleted references. Call on update.
 export declare function setSceneActorYaw(refrFormId: number, handle: number, degrees: number): boolean
+export declare function getQuestObjectiveText(questFormId: number, objectiveIndex: number): string | undefined
 export declare function getReferenceHandle(refrFormId: number): number
 export declare function sendIpcMessage(targetSystemName: string, message: ArrayBuffer): void
 export declare function encodeUtf8(text: string): ArrayBuffer
