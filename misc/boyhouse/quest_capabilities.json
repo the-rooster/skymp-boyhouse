@@ -182,7 +182,7 @@
     "skyrim-platform/src/platform_se/skyrim_platform/Sp3NativeValueCasts.cpp": "d6712ae5ee7f2aa0599697aa5203fba3aa84bd4d85218ed8ec174f676d89409b",
     "skyrim-platform/src/platform_se/skyrim_platform/Sp3NativeValueCasts.h": "da06f367627df20b256b5df90750d9775df845efded5a5027012ca5e3b710304",
     "viet/include/Timer.h": "a13a3dabad49eca81e9d7a9ae81019f10b7842d37b4462378a844518f42fb165",
-    "viet/include/save_storages/AsyncSaveStorage.h": "82cfa5bcb23fd40624d95c28b09a1a3167eb426fe1f6de8dad56016a33bae136",
+    "viet/include/save_storages/AsyncSaveStorage.h": "cbafdfedf02377827a801935803d8919f9f0c685f958afce619b36abb9f3e1d0",
     "viet/include/save_storages/ISaveStorage.h": "140c00b9095744b847287682f0a1df95fdf0d44f80dfbe927713f17c95cf40a2",
     "viet/src/Timer.cpp": "b9925143e9d4d770cafe7999eb0ada4bc05cbc0a70b7495f3f849b0467327184"
   },
