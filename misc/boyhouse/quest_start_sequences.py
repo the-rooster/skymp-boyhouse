@@ -44,7 +44,9 @@ def inventory(data_dir):
                 flags_field = flags_fields[0] if flags_fields else b""
                 quests[key] = {"id": key, "editorId": data.get(b"EDID", b"").rstrip(b"\0").decode(),
                                "winningPlugin": plugin, "deleted": bool(flags & 0x20),
-                               "questFlags": int.from_bytes(flags_field[:2], "little")}
+                               "questFlags": int.from_bytes(flags_field[:2], "little"),
+                               "hasStages": any(k == b"INDX" for k, _ in fields),
+                               "hasObjectives": any(k == b"QOBJ" for k, _ in fields)}
     return mappings, quests
 
 

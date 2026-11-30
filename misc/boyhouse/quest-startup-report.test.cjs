@@ -112,3 +112,17 @@ test("story event blockers show which event fixture will reach the most quests",
   const markdown = renderStartupMarkdown(buildStartupReport(rows));
   assert.ok(markdown.includes("| Quest requires story event ADIA | 2 |\n| Quest requires story event SCPT | 1 |"));
 });
+
+test("new-game registrations retain authored objective outcomes separately", () => {
+  const provenance = {mode: "new-game-sequence",
+    newGameSequence: {sequences: [{words: 4}], unresolved: [], flagOnly: []}};
+  const row = (id, status, code, hasStages, hasObjectives) =>
+    quest(id, status, code, {registration: {hasStages, hasObjectives}});
+  const rows = [row(1, "started", "", false, false), row(2, "blocked", "alias.fill", true, true),
+    row(3, "error", "probe.crash", true, true), row(4, "started", "", true, false)];
+  const report = buildStartupReport(rows, {provenance});
+  assert.deepEqual(report.withAuthoredStages, {total: 3, started: 1, blocked: 1, error: 1});
+  assert.deepEqual(report.withAuthoredObjectives, {total: 2, started: 0, blocked: 1, error: 1});
+  assert.match(renderStartupMarkdown(report), /2 contain journal objectives/);
+  assert.throws(() => buildStartupReport([quest(1)], {provenance}), /field evidence/);
+});

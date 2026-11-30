@@ -375,8 +375,8 @@ async function main(args) {
       const quest = byId.get(entry.id);
       assert.ok(quest && entry.winningPlugin === quest.winningPlugin && entry.editorId === quest.editorId,
         `SEQ entry disagrees with winning catalog record: ${entry.id}`);
-      const {plugin, ordinal, rawId, questFlags} = entry;
-      return {...quest, registration: {plugin, ordinal, rawId, questFlags}};
+      const {plugin, ordinal, rawId, questFlags, hasStages, hasObjectives} = entry;
+      return {...quest, registration: {plugin, ordinal, rawId, questFlags, hasStages, hasObjectives}};
     });
   }
   const addon = fs.realpathSync(values.addon || defaultAddon);

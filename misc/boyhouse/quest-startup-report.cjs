@@ -135,6 +135,22 @@ function buildStartupReport(rows, {previous = null, provenance = {}, contrast = 
   for (const quest of quests) summary[quest.status]++;
   const report = {schemaVersion: 1, kind: "quest-startup", provenance: orderedValue(provenance),
     summary, blockers: groupByCause(quests, "blocked"), errors: groupByCause(quests, "error"), quests};
+  if (provenance.mode === "new-game-sequence") {
+    const cohort = key => {
+      const counts = {total: 0, started: 0, blocked: 0, error: 0};
+      for (const quest of quests) {
+        if (typeof quest.registration?.[key] !== "boolean")
+          throw new Error(`Missing winning quest field evidence for ${quest.id}`);
+        if (quest.registration[key]) {
+          counts.total++;
+          counts[quest.status]++;
+        }
+      }
+      return counts;
+    };
+    report.withAuthoredStages = cohort("hasStages");
+    report.withAuthoredObjectives = cohort("hasObjectives");
+  }
   if (provenance.mode === "actor-dialogue") {
     report.fixtures = {};
     for (const name of ["actor-dialogue", "forced-start"])
@@ -165,6 +181,10 @@ function renderStartupMarkdown(report) {
       `Read ${sequences.reduce((n, file) => n + file.words, 0)} words across the five owned SEQ files. ` +
       `${unresolved.length} entries could not select a unique live flagged quest. ` +
       `${flagOnly.length} live flagged quests had no matching registration.`, "",
+      `${report.withAuthoredStages.total} matching quests contain stage records. ` +
+      `${report.withAuthoredObjectives.total} contain journal objectives. Of the latter, ` +
+      `${report.withAuthoredObjectives.started} completed this startup probe, ` +
+      `${report.withAuthoredObjectives.blocked} reached a blocker, and ${report.withAuthoredObjectives.error} returned errors.`, "",
       "Each matching quest runs independently on a disposable owner. Cross-quest ordering and persistent new-character initialization remain unverified.");
   }
   if (report.fixtures) {
