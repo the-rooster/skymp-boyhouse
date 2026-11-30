@@ -26,6 +26,8 @@ module.exports = async function community({ server, sleep, packet, scope,
     assert.ok(reference['10074f:Skyrim.esm'].running && reference['3d47c:Dragonborn.esm'].running);
     assert.deepEqual(reference[ship].stages, [0]);
     assert.deepEqual(reference['dba41:Skyrim.esm'].stages, [0]);
+    for (const key of ['53306:Skyrim.esm', 'e49e7:Skyrim.esm'])
+      assert.deepEqual(reference[key].stages, [10]);
     for (const p of players) {
       assert.deepEqual(server.get(p.actor, 'questJournal').quests, reference);
       assert.equal(server.get(p.actor, 'private.boyhouse.questAdapters') ?? null, null);
