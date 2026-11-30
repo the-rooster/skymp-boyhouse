@@ -26,7 +26,13 @@ std::string Lower(std::string value)
   return value;
 }
 
-std::map<uint32_t, unsigned> ReadRegistrations(
+struct Registrations
+{
+  std::map<uint32_t, unsigned> counts;
+  std::vector<std::vector<uint32_t>> byMaster;
+};
+
+Registrations ReadRegistrations(
   const std::filesystem::path& archive,
   const std::vector<std::filesystem::path>& looseRoots,
   const espm::CombineBrowser& browser)
@@ -61,7 +67,8 @@ std::map<uint32_t, unsigned> ReadRegistrations(
   if (!folder)
     throw std::runtime_error("Original archive is missing its SEQ folder");
   auto files = *folder;
-  std::map<uint32_t, unsigned> result;
+  Registrations result;
+  result.byMaster.resize(masters.size());
   std::set<size_t> seen;
   for (auto& [name, file] : files) {
     const auto source = members.find(Lower(std::string(name.name())));
@@ -80,8 +87,11 @@ std::map<uint32_t, unsigned> ReadRegistrations(
     for (size_t i = 0; i < file.size(); i += 4) {
       const uint32_t raw = uint32_t(bytes[i]) | (uint32_t(bytes[i + 1]) << 8) |
         (uint32_t(bytes[i + 2]) << 16) | (uint32_t(bytes[i + 3]) << 24);
-      if (raw && (*mapping)[raw >> 24] != 0xff)
-        ++result[espm::utils::GetMappedId(raw, *mapping)];
+      if (raw && (*mapping)[raw >> 24] != 0xff) {
+        const auto id = espm::utils::GetMappedId(raw, *mapping);
+        ++result.counts[id];
+        result.byMaster[source->second].push_back(id);
+      }
     }
   }
   if (seen.size() != masters.size())
@@ -139,12 +149,12 @@ QuestNewGameStarts QuestNewGameStarts::Prepare(
   WorldState& world, const std::vector<std::filesystem::path>& plugins,
   const std::filesystem::path& dataDir,
   const std::vector<std::string>& archives,
-  const std::vector<std::string>& requested)
+  std::optional<std::vector<std::string>> requested)
 {
   if (world.espmFiles != masters || plugins.size() != masters.size())
     throw std::runtime_error(
       "Original new-game quests require the five original masters");
-  if (requested.size() > 1024)
+  if (requested && requested->size() > 1024)
     throw std::runtime_error("Too many opted-in new-game quests");
   std::vector<std::filesystem::path> roots{ dataDir };
   for (const auto& plugin : plugins)
@@ -165,18 +175,25 @@ QuestNewGameStarts QuestNewGameStarts::Prepare(
   roots.push_back(archive.parent_path());
   const auto& browser = world.GetEspm().GetBrowser();
   const auto registrations = ReadRegistrations(archive, roots, browser);
+  if (!requested) {
+    requested.emplace();
+    // Preserve each original file's word order within the configured load order.
+    for (const auto& file : registrations.byMaster)
+      for (const auto id : file)
+        requested->push_back(FormDesc::FromFormId(id, world.espmFiles).ToString());
+  }
   const espm::QuestStartSceneIndex scenes(browser);
   QuestNewGameStarts result;
   std::set<std::string> seen;
-  for (const auto& key : requested) {
+  for (const auto& key : *requested) {
     if (!seen.insert(key).second)
       continue;
     try {
       const auto desc = FormDesc::FromString(key);
       const auto id = desc.ToFormId(world.espmFiles);
-      const auto found = registrations.find(id);
+      const auto found = registrations.counts.find(id);
       if (key != FormDesc::FromFormId(id, world.espmFiles).ToString() ||
-          found == registrations.end() || found->second != 1) {
+          found == registrations.counts.end() || found->second != 1) {
         result.skipped[key] = "missing unique original registration";
         continue;
       }

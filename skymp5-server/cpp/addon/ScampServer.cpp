@@ -451,15 +451,22 @@ ScampServer::ScampServer(const Napi::CallbackInfo& info)
     if (campaign != serverSettings.end() && campaign->is_object() &&
         campaign->value("experimental", false) &&
         campaign->contains("newGameQuests")) {
-      const auto requested =
-        campaign->at("newGameQuests").get<std::vector<std::string>>();
-      if (!requested.empty()) {
+      const auto& selection = campaign->at("newGameQuests");
+      const bool allSupported = selection == "all-supported";
+      std::optional<std::vector<std::string>> requested;
+      if (!allSupported)
+        requested = selection.get<std::vector<std::string>>();
+      if (allSupported || !requested->empty()) {
         newGameStarts = QuestNewGameStarts::Prepare(
           partOne->worldState, pluginPaths, dataDir,
           serverSettings.value("archives", std::vector<std::string>{}),
-          requested);
-        for (const auto& [key, reason] : newGameStarts->Skipped())
-          logger->warn("Skipping new-game quest {}: {}", key, reason);
+          std::move(requested));
+        if (allSupported)
+          logger->info("Excluded {} original new-game registrations",
+                       newGameStarts->Skipped().size());
+        else
+          for (const auto& [key, reason] : newGameStarts->Skipped())
+            logger->warn("Skipping new-game quest {}: {}", key, reason);
         logger->info(
           "Prepared {} original new-game quests for fresh campaigns",
           newGameStarts->Started().size());

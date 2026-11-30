@@ -1,6 +1,7 @@
 #pragma once
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,7 +16,7 @@ public:
     WorldState& world, const std::vector<std::filesystem::path>& plugins,
     const std::filesystem::path& dataDir,
     const std::vector<std::string>& archives,
-    const std::vector<std::string>& requested);
+    std::optional<std::vector<std::string>> requested);
   const std::vector<std::string>& Started() const { return started; }
   const std::map<std::string, std::string>& Skipped() const { return skipped; }
 

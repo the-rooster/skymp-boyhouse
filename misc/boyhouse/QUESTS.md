@@ -65,6 +65,14 @@ At server startup, the native loader reads the original archive, remaps each reg
 
 Fresh player creation writes the independent initial quests and the personal Story Manager schedule together in the owner's first private journal. A returning character loads the saved journal, including quests subsequently stopped by gameplay. A revised server list applies on the next character's creation. Run `node misc/boyhouse/new-game-start-smoke.cjs` in the verification container to exercise independent profiles, a skipped scripted quest, a missing registration, and two SQLite restarts.
 
+A server can opt into all registered quests that pass the native birth checks in one setting. Put the following in the server settings. The source is the five installed masters and their original SEQ files.
+
+```json
+{"boyhouseInstances":{"experimental":true,"newGameQuests":"all-supported"}}
+```
+
+The server checks the winning quest definitions once at boot and applies the eligible set when a character is first created. Existing profiles keep their saved history. An explicit list of FormDesc keys selects a smaller set. The bulk regression compares the resulting personal journal with individual enrollment of every independently identified original registration, then opens the same SQLite database after disabling enrollment.
+
 ### Actor dialogue across the five masters
 
 The verification suite also reads the winning quest's `ENAM`. For each `ADIA`

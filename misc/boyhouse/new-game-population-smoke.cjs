@@ -1,0 +1,86 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const {execFileSync} = require("node:child_process");
+const {DatabaseSync} = require("node:sqlite");
+const {setTimeout: delay} = require("node:timers/promises");
+
+const journal = "private.boyhouse.questJournal";
+const first = 0xff005900;
+const file = (dir, name) => path.join(dir, name + ".json");
+const read = (dir, name) => JSON.parse(fs.readFileSync(file(dir, name), "utf8"));
+
+async function run(mode, dir) {
+  const catalog = read(dir, "catalog");
+  const sqlite = path.join(dir, "world.sqlite3");
+  const {ScampServer} = require(path.resolve(__dirname, "../../build/dist/server/scam_native.node"));
+  const selection = mode === "explicit" ? catalog.quests : mode === "bulk" ? "all-supported" : [];
+  const server = new ScampServer(JSON.stringify({
+    port:0, maxPlayers:4, listenHost:"127.0.0.1", offlineMode:true, npcEnabled:false,
+    dataDir:path.join(dir, "data"), loadOrder:catalog.masters, archives:[catalog.archive],
+    databaseDriver:"sqlite", databaseName:sqlite,
+    boyhouseInstances:{experimental:true, newGameQuests:selection}
+  }));
+  server._setSelf(server);
+  server.attachSaveStorage();
+  const profiles = mode === "explicit" ? {} : read(dir, "saved");
+  for (const [key, snapshot] of Object.entries(profiles)) {
+    const actor = Number(key);
+    assert.deepEqual(server.getActorsByProfileId(1700 + actor - first), [actor]);
+    assert.deepEqual(server.get(actor, journal), snapshot, "A restart changed a personal quest journal");
+  }
+  const actor = first + Object.keys(profiles).length;
+  server.createActor(actor, [0,0,0], 0, 0x3c, 1700 + actor - first, true);
+  const born = server.get(actor, journal);
+  const selected = Object.keys(born.quests);
+  assert.equal(born.story.schedule.owner, server.getDescFromId(actor));
+  assert.equal(server.get(actor, "private.boyhouse.questAdapters") ?? null, null);
+  if (mode === "restore") assert.deepEqual(selected, []);
+  else {
+    assert.ok(selected.includes("3d47c:Dragonborn.esm") && selected.includes("10074f:Skyrim.esm"));
+    assert.ok(selected.every(key => catalog.quests.includes(key) && born.quests[key].running));
+    assert.ok(!selected.includes("18b4b:Skyrim.esm"), "MS01 requires unresolved scripted aliases");
+    if (mode === "bulk") {
+      assert.deepEqual(born.quests, profiles[first].quests, "Bulk and individual registration lists differed");
+      assert.deepEqual(born.vm, profiles[first].vm, "Bulk and individual registrations initialized different scripts");
+    }
+  }
+  profiles[actor] = born;
+  const db = new DatabaseSync(sqlite, {readOnly:true});
+  try {
+    const deadline = Date.now() + 15000;
+    for (;;) {
+      server.tick();
+      const row = db.prepare("SELECT body FROM change_forms WHERE form_desc = ?").get((actor & 0xffffff).toString(16));
+      if (row && JSON.stringify(JSON.parse(row.body).dynamicFields[journal]) === JSON.stringify(born)) break;
+      if (Date.now() >= deadline) throw Error("Fresh profile's quest population did not reach SQLite");
+      await delay(20);
+    }
+  } finally { db.close(); }
+  fs.writeFileSync(file(dir, "saved"), JSON.stringify(profiles));
+}
+
+if (process.argv[2]) {
+  run(process.argv[2], process.argv[3]).then(() => process.exit(0), error => { console.error(error); process.exit(1); });
+} else {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quest-population-"));
+  try {
+    fs.mkdirSync(path.join(dir, "data", "scripts"), {recursive:true});
+    const data = process.env.BOYHOUSE_GAME_DATA_DIR || "/game-data";
+    const source = JSON.parse(execFileSync("python3", [path.join(__dirname, "quest_start_sequences.py"), "--data-dir", data]));
+    const quests = source.entries.filter(row => row.status === "registered").map(row => {
+      const [plugin, hex] = row.id.split(":");
+      return parseInt(hex, 16).toString(16) + ":" + plugin;
+    });
+    const paths = source.sources.map(entry => path.resolve(data, entry.file));
+    const masters = paths.slice(0, -1), archive = paths.at(-1);
+    fs.writeFileSync(file(dir, "catalog"), JSON.stringify({quests, archive, masters}));
+    for (const mode of ["explicit", "bulk", "restore"])
+      execFileSync(process.execPath, [__filename, mode, dir], {timeout:120000, stdio:["ignore", "pipe", "pipe"]});
+    const initialized = Object.keys(read(dir, "saved")[first].quests).length;
+    console.log(JSON.stringify({registered:quests.length, initialized, profiles:3, sqliteRestarts:2}));
+  } finally { fs.rmSync(dir, {recursive:true, force:true}); }
+}
