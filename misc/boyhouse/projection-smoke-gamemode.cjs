@@ -105,7 +105,8 @@ async function finishCreation(p) {
   if (process.env.BOYHOUSE_PLAYER_DIALOGUE) {
     const dialogue = await require("./player-dialogue-network-smoke.cjs")({server, sleep, login, acknowledge, command, finishCreation});
     if (process.env.BOYHOUSE_REDBELLY)
-      await require("./redbelly-death-smoke.cjs").run({server, sleep, ...dialogue, acknowledge, command});
+      await require("./redbelly-death-smoke.cjs").run({server, sleep, ...dialogue, acknowledge, prepared,
+        command, useDoor:process.env.BOYHOUSE_REDBELLY_DOOR === "1"});
     process.exit(0);
   }
   if (guestRestart) {

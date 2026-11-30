@@ -18,7 +18,7 @@ function gold(server, actor) {
     .reduce((sum, e) => sum + e.count, 0);
 }
 
-async function run({server, sleep, players, acknowledge, command, turnIn}) {
+async function run({server, sleep, players, acknowledge, prepared, command, turnIn, useDoor}) {
   const [owner, visitor, outsider] = players;
   const initialGold = players.map(p => gold(server, p.actor));
   const corpses = [];
@@ -37,8 +37,12 @@ async function run({server, sleep, players, acknowledge, command, turnIn}) {
       await acknowledge(p);
     }
   }
+  const mineVisit = useDoor && await require("./redbelly-door-smoke.cjs").enterMine({
+    server, sleep, players, acknowledge, prepared, command,
+  });
   for (let i = 0; i < areas.length; ++i) {
-    await travel(cell, areas[i].center, areas[i].id);
+    if (mineVisit) mineVisit.walkToSpider(areas[i].center);
+    else await travel(cell, areas[i].center, areas[i].id);
     const original = 0xd53ff+i;
     const target = server.get(owner.actor, "campaignReferences").references.find(r => r.original === original).copy;
     assert.equal(server.get(target, "isDead"), false);
@@ -73,9 +77,19 @@ async function run({server, sleep, players, acknowledge, command, turnIn}) {
   assert.equal(saved.vm.globals["e49f6:Skyrim.esm"], 1);
   assert.equal(saved.quests[key].objectives["10"].completed, true);
   assert.equal(saved.quests[key].objectives["20"].displayed, true);
-  fs.writeSync(1, JSON.stringify({quest:key, stage:30, corpses, travel:"fixture positioning", guestStage:10, outsiderStage:10}) + "\n");
+  fs.writeSync(1, JSON.stringify({quest:key, stage:30, corpses, travel:mineVisit ? "original mine doors, fixture walking" : "fixture positioning", guestStage:10, outsiderStage:10}) + "\n");
   const route = require("./player-dialogue-smoke.cjs").routes.find(r => r.key === key);
-  await travel(route.cell, route.pos, "fixture");
+  if (mineVisit) {
+    await mineVisit.leave();
+    // Return from the exterior to the existing Filnjar dialogue fixture.
+    for (const p of [owner, visitor]) {
+      server.set(p.actor, "locationalData", {
+        ...server.get(p.actor, "locationalData"), cellOrWorldDesc: server.getDescFromId(route.cell), pos:route.pos,
+      });
+      await command(p, {action:"enter", owner:owner.actor, area:"fixture"});
+      await acknowledge(p);
+    }
+  } else await travel(route.cell, route.pos, "fixture");
   await turnIn();
   const final = ledger(server,owner);
   assert.equal(final.quests[key].stage, 200);

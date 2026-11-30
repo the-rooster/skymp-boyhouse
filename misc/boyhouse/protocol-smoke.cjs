@@ -15,9 +15,12 @@ if (doors && (!projection || process.argv.includes("--dialogue") || process.argv
 const inn = doors ? require("./automatic-door-smoke.cjs").inn : undefined;
 const community = process.argv.includes("--community");
 const playerDialogue = process.argv.includes("--player-dialogue");
-const redbelly = process.argv.includes("--redbelly");
+const redbellyDoor = process.argv.includes("--redbelly-door");
+const redbelly = redbellyDoor || process.argv.includes("--redbelly");
 if (redbelly && (!projection || !playerDialogue || !process.argv.includes("--shors")))
-  throw Error("--redbelly requires --projection --player-dialogue --shors");
+  throw Error("Redbelly requires --projection --player-dialogue --shors");
+const mineAreas = redbellyDoor ? [require("./redbelly-door-smoke.cjs").mine] :
+  redbelly ? require("./redbelly-death-smoke.cjs").areas : [];
 const privateCombat = process.argv.includes("--private-combat");
 if (privateCombat && (!projection || playerDialogue || community || doors || changed))
   throw Error("--private-combat requires a dedicated projection scenario");
@@ -65,7 +68,7 @@ const settings = {
   loadOrder: ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"].map(name => `/game-data/${name}`),
   ...(community || dialogue || doors || changed || privateCombat || playerRoute ? { archives: ["/game-data/Skyrim - Misc.bsa"] } : {}),
   startPoints: [{ pos: start, worldOrCell: "0x" + cell.toString(16), angleZ: 72 }],
-  boyhouseInstances: { experimental: true, projection, ...((playerRoute || newGame || privateCombat) ? {newGameQuests:"all-supported"} : {}), dialogueTimingFile: timingFile, areas: inn ? [inn.area] : [{ id: "fixture", worldOrCell: cell, center: start, radius: widerJail ? 512 : (playerRoute || privateCombat) ? 16 : phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }, ...(redbelly ? require("./redbelly-death-smoke.cjs").areas : [])] }
+  boyhouseInstances: { experimental: true, projection, ...((playerRoute || newGame || privateCombat) ? {newGameQuests:"all-supported"} : {}), dialogueTimingFile: timingFile, areas: inn ? [inn.area] : [{ id: "fixture", worldOrCell: cell, center: start, radius: widerJail ? 512 : (playerRoute || privateCombat) ? 16 : phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }, ...mineAreas] }
 };
 function run(mode) {
   if (changed) {
@@ -80,6 +83,7 @@ function run(mode) {
     env: { ...process.env, BOYHOUSE_CHANGED_INTERIORS: mode, BOYHOUSE_AUTOMATIC_DOORS: doors ? "1" : "0", BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
       BOYHOUSE_BODY_PHASES: bodyPhases ? "1" : "0",
       BOYHOUSE_COMMUNITY_NEW_GAME: newGame ? "1" : "0",
+      BOYHOUSE_REDBELLY_DOOR: redbellyDoor ? "1" : "",
       BOYHOUSE_REDBELLY: redbelly ? "1" : "",
       BOYHOUSE_PRIVATE_COMBAT: privateCombat ? "1" : "",
       BOYHOUSE_PLAYER_DIALOGUE: playerRoute?.key ?? "",
