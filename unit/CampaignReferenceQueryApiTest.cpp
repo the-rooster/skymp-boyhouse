@@ -3,6 +3,7 @@
 #include "CampaignReferenceBinding.h"
 #include "LocationalDataUtils.h"
 #include "QuestJournal.h"
+#include "CampaignConditionNpc.h"
 #include "TestUtils.hpp"
 #include "libespm/GroupUtils.h"
 #include "libespm/LinkedReference.h"
@@ -43,7 +44,8 @@ struct QueryFixture
 {
   PartOne server;
   VirtualMachine vm{ QueryBaseScripts() };
-  MpActor *owner, *guest, *stranger, *npc;
+  MpActor *owner, *guest, *stranger;
+  CampaignConditionNpc* npc;
   std::map<std::pair<uint32_t, uint32_t>,
            std::shared_ptr<CampaignFormObject>> objects;
 
@@ -89,15 +91,15 @@ struct QueryFixture
     return actor;
   }
 
-  MpActor& AddNpc(MpActor& campaign, uint32_t id, const NiPoint3& position,
+  CampaignConditionNpc& AddNpc(MpActor& campaign, uint32_t id, const NiPoint3& position,
                   uint32_t original = kNpc, uint32_t base = 0x13bbd)
   {
     server.worldState.AddForm(
-      std::make_unique<MpActor>(
+      std::make_unique<CampaignConditionNpc>(
         LocationalData{ position, { 15, 25, 35 }, FormDesc::Tamriel() },
         FormCallbacks::DoNothing(), base),
       id);
-    auto& actor = server.worldState.GetFormAt<MpActor>(id);
+    auto& actor = server.worldState.GetFormAt<CampaignConditionNpc>(id);
     actor.SetWorldInstance(campaign.GetWorldInstance());
     actor.SetInventory(Inventory());
     CampaignReferenceBinding::Bind(campaign, original, actor);
@@ -340,9 +342,9 @@ TEST_CASE("Campaign death queries distinguish copies of the same NPC",
 {
   QueryFixture f;
   auto& other = f.AddNpc(*f.stranger, 0xff004011, { 9, 8, 7 });
-  other.SetIsDead(true);
+  other.RestoreCommittedDeath();
   REQUIRE_FALSE(static_cast<bool>(f.Query(kNpc, "IsDead")));
-  f.npc->SetIsDead(true);
+  f.npc->RestoreCommittedDeath();
   REQUIRE(static_cast<bool>(f.Query(kNpc, "IsDead")));
   REQUIRE_FALSE(static_cast<bool>(f.Query(0x14, "IsDead")));
   REQUIRE_FALSE(f.server.worldState.LookupFormByIdNoLoad(kNpc));
@@ -466,7 +468,7 @@ TEST_CASE("A campaign query read conflict rolls back journal and rewards",
   bool externalChanged = false;
   const auto before =
     f.owner->GetDynamicFields().GetValueDump(QuestJournal::kProperty);
-  REQUIRE_THROWS(QuestJournal::Atomic(*f.guest, [&] {
+  REQUIRE_THROWS_WITH(QuestJournal::Atomic(*f.guest, [&] {
     if (death)
       REQUIRE_FALSE(static_cast<bool>(f.Inside(kNpc, "IsDead")));
     else
@@ -482,11 +484,11 @@ TEST_CASE("A campaign query read conflict rolls back journal and rewards",
     // Its side effect is not ours to undo, but the dependent quest write and
     // reward must not commit from the now-stale observation.
     if (death)
-      f.npc->SetIsDead(true);
+      f.npc->RestoreCommittedDeath();
     else
       f.npc->SetPosAndAngleSilent({ 8, 6, 15 }, { 15, 25, 35 });
     externalChanged = true;
-  }));
+  }), "Campaign reference changed during execution");
   REQUIRE(externalChanged);
   REQUIRE(f.owner->GetDynamicFields().GetValueDump(QuestJournal::kProperty) ==
           before);
