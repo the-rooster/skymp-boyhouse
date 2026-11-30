@@ -451,15 +451,6 @@ CallNative::AnySafe CallNative::CallNativeSafe(Arguments& args_)
   if (stackIterator == vmImpl->allRunningStacks.end())
     throw std::runtime_error("Bad stackIterator");
 
-  auto it = vmImpl->objectTypeMap.find(f->GetObjectTypeName());
-  if (it == vmImpl->objectTypeMap.end())
-    throw std::runtime_error("Unable to find owning object type");
-
-  stackIterator->second->top->owningFunction = f;
-  stackIterator->second->top->owningObjectType = it->second;
-  stackIterator->second->top->self = AnySafeToVariable(self);
-  stackIterator->second->top->size = numArgs;
-
   bool isSendAnimEvent = (!stricmp(className.data(), "Debug") &&
                           !stricmp(classFunc.data(), "sendAnimationEvent"));
   if (isSendAnimEvent) {
@@ -602,11 +593,6 @@ CallNative::AnySafe CallNative::CallNativeSafe(Arguments& args_)
 
     marshalledArgs.push_back(ArgumentToVariable(args[i], typeOut));
   }
-  auto topArgs = stackIterator->second->top->args;
-  for (size_t i = 0; i < numArgs; ++i) {
-    topArgs[i] = marshalledArgs[i];
-  }
-
   if (funcInfo->IsLatent()) {
     VmFunctionArguments vmFuncArgs(
       [](void* numArgs) { return (size_t)numArgs; },
@@ -632,6 +618,27 @@ CallNative::AnySafe CallNative::CallNativeSafe(Arguments& args_)
     VmCall::Run(*vmImpl, fsClassName, fsClassFunc, &selfScriptObject,
                 vmFuncArgs, onResult, nullptr);
     return ObjectPtr();
+  }
+
+  auto it = vmImpl->objectTypeMap.find(f->GetObjectTypeName());
+  if (it == vmImpl->objectTypeMap.end())
+    throw std::runtime_error("Unable to find owning object type");
+
+  auto frame = stackIterator->second->top;
+  if (!frame) {
+    throw std::runtime_error("Missing Papyrus call frame");
+  }
+  frame->owningFunction = f;
+  frame->owningObjectType = it->second;
+  frame->self = AnySafeToVariable(self);
+  frame->size = numArgs;
+
+  // Papyrus stack arguments can span pages. Move the validated values into
+  // their slots: CommonLib's copy assignment can release stale scalar bits
+  // as a string or object pointer when a reused slot changes type.
+  const auto page = frame->GetPageForFrame();
+  for (uint32_t i = 0; i < numArgs; ++i) {
+    frame->GetStackFrameVariable(i, page) = std::move(marshalledArgs[i]);
   }
 
   RE::BSScript::IFunction::CallResult callResult =
