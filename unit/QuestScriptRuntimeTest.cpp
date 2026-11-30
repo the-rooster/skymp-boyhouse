@@ -4919,7 +4919,9 @@ TEST_CASE("Startup fragments report only declared operations on their actual "
     { "2b01:Dawnguard.esm", "native.objectreference.placeatme" },
     { "3332b:Dragonborn.esm", "native.cell.reset" },
     { "3bc0:Dawnguard.esm", "property.read.objectreference.x" },
-    { "fff50:Skyrim.esm", "property.write.globalvariable.value" },
+    // GlobalVariable.Value now executes its original accessor. The next
+    // fragment calls Stop on the same quest during its nested stage 200.
+    { "fff50:Skyrim.esm", "quest.nested-lifecycle" },
   };
   const auto sample = samples[GENERATE(0, 1, 2, 3)];
   PartOne server;
@@ -4940,6 +4942,7 @@ TEST_CASE("Startup fragments report only declared operations on their actual "
       .c_str()));
   const auto scripts = QuestScriptRuntime::LoadScripts(world);
   const auto before = QuestJournal::Snapshot(actor);
+  const auto privateBefore = QuestJournal::ScriptState(actor);
   const auto probe = [&] {
     return QuestScriptRuntime::ProbeStartup(actor, quest, 0, scripts);
   };
@@ -4950,6 +4953,7 @@ TEST_CASE("Startup fragments report only declared operations on their actual "
   REQUIRE(result.at("step") == "startup-stages");
   REQUIRE(result.at("blocker").at("code") == sample.blocker);
   REQUIRE(QuestJournal::Snapshot(actor) == before);
+  REQUIRE(QuestJournal::ScriptState(actor) == privateBefore);
 
   // Corrupt only the in-memory PEX declaration used for the diagnostic. A
   // name/arity/access mismatch must stay an execution error, even when the
@@ -4987,6 +4991,7 @@ TEST_CASE("Startup fragments report only declared operations on their actual "
       probe(), Catch::Matchers::ContainsSubstring("Method not found"));
   }
   REQUIRE(QuestJournal::Snapshot(actor) == before);
+  REQUIRE(QuestJournal::ScriptState(actor) == privateBefore);
 }
 
 TEST_CASE("Campaign Debug user logs are bounded and scoped to each VM",
