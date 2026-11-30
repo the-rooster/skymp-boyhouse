@@ -40,6 +40,9 @@ own flags and parent quest. [TES5Edit SCEN definition](https://github.com/TES5Ed
 
 Campaign Papyrus inventory methods and item-count conditions accept winning `KEYM` records. The original Riften stage 200 script grants the key to its chest and then calls `Actor.SetRelationshipRank`. A failed later native rolls back the key and the host journal together. The headless fixture uses the original SEQ and two private actors, then invokes the actual stages 20, 30 and 200. Run it with `node misc/boyhouse/quest-reward-smoke.cjs` in the owned-data verification container.
 
+The campaign VM reads and writes the player's relationship with a unique, non-templated private NPC. A winning RELA record supplies the initial rank when the journal has no override. The original TGJarl stage 10 fragment set Balgruuf's rank to 2, and the owner's saved rank survived a process restart. A second profile kept its own rank. The fixture supplied the running quest and its named alias. In the Riften reward stage, the owner now reaches the final Stop after the key and relationship operations.
+
+
 Campaign `AddItem` expands a winning leveled item list using the visited campaign owner's saved player level. Fresh profiles read their fixed starting level from the winning Player NPC's ACBS stats. Older saves without a recorded level defer leveled rewards. Party guests use the host's level, inventory and private globals. The journal persists the reward seed and roll counter with the inventory change so a failed fragment can retry its draw. Ordinary items, keys and gold remain concrete inventory entries. Leveled actors, spells, special loot and ownership metadata inside reward lists require additional engine support.
 
 In the five official masters, Filnjar's original Shor's Stone reward nests two leveled lists. It grants 500 gold at level 1, 750 at 10, 1,000 at 20, 1,250 at 30 and 1,500 at 40. The reward smoke also runs Shor's original stage 200 after stages 20 and 30 and checks the full journal and inventory when a later call fails. The fixture supplies the two private references explicitly. Character leveling and reaching these stages through normal spoken dialogue need separate verification.
@@ -1912,6 +1915,14 @@ With the five masters mounted at `/game-data` and the native server rebuilt, run
 node misc/boyhouse/story-dialogue-start-smoke.cjs
 BOYHOUSE_DIALOGUE_TIMINGS=/src/build/voice-timing-final.json node misc/boyhouse/protocol-smoke.cjs --projection --dialogue --community --story-parties
 ```
+
+### Terminal Stop in an original quest stage
+
+The campaign VM accepts a terminal `self.Stop()` in the final log of a stage on a previously running quest. It verifies the winning fragment's last instruction and checks the actual execution counter when the fragment returns. An unrelated quest, suspended fragment or earlier helper cannot acquire that authority.
+
+The recorded stage, objective changes, exact alias releases and stopped status share the owner's journal transaction. Released aliases return None. Persisted quest and alias script variables remain available. An inert, unique authored shutdown stage can be recorded in the same transaction. Scene termination, executable shutdown stages, unsupported alias effects and pending event dispatch need further lifecycle support.
+
+The SQLite regression uses the original stage 250 fragments for FreeformRiften02 and FreeformShorsStone01 with aliases filled at character birth. Both fragments fail the displayed objectives and stop the quest. It also executes TGCrownPerk's original shutdown stage 200 and checks that a crafting Story Manager quest stays protected. The test checks another owner, a missing-binding rollback, and replay after restarting the server. It invokes the stage through the trusted server binding.
 
 ### Party headtracking verification
 

@@ -168,7 +168,78 @@ async function exercise(mode, dir) {
       expectedPhases.set(server.getDescFromId(id), server.get(id, "worldInstance"));
     fs.writeFileSync(roleReceipt, JSON.stringify({[first]:own.copy, [second]:other.copy}));
   }
-  const fresh = {legacy:[legacy], birth:[first, second], reconnect:[later], partial:[partial,partialRetry], phase:[]}[mode];
+  if (mode === "shutdown" || mode === "restore-shutdown") {
+    const execute = (actor, key, stage) =>
+      server.set(actor, "questExecuteStage", {quest:server.getIdFromDesc(key), stage});
+    const released = (ledger, key) =>
+      Object.keys(ledger.vm.aliases).every(alias => !alias.startsWith(key + "/alias:"));
+    if (mode === "restore-shutdown") {
+      for (const key of [riften, shors]) {
+        assert.equal(state(first).quests[key].running, false);
+        assert.equal(state(first).quests[key].objectives["10"].failed, true);
+        assert.ok(released(state(first), key));
+        execute(first, key, 250);
+        assert.deepEqual(state(first), snapshots[first], "retry replayed a stopped fragment");
+      }
+      assert.equal(state(second).quests[riften].running, true);
+      assert.equal(state(second).quests[shors].running, true);
+      return;
+    }
+
+    // A legacy journal advanced without a real alias fill must roll back the
+    // stage and FailAllObjectives together when shutdown cannot release it.
+    server.set(legacy, adapter, [riften]);
+    const quest = server.getIdFromDesc(riften);
+    server.set(legacy, "questCommand", {quest, op:"setStage", index:20});
+    server.set(legacy, "questCommand", {quest, op:"setObjectiveDisplayed", index:10, value:true});
+    const incomplete = state(legacy);
+    assert.throws(() => execute(legacy, riften, 250), /shutdown alias bindings/);
+    assert.deepEqual(state(legacy), incomplete);
+    const crown = "fff50:Skyrim.esm", crafting = "fde7d:Skyrim.esm";
+    server.set(legacy, adapter, [riften, crown, crafting]);
+    for (const key of [crown, crafting])
+      server.set(legacy, "questCommand", {quest:server.getIdFromDesc(key), op:"start"});
+    // TGCrownPerk's own stage 200 is marked Shut Down Stage and calls
+    // self.Stop(). Record it once. The CRFT event quest needs its separate
+    // Story Manager lifecycle even though its terminal PEX also just stops.
+    execute(legacy, crown, 200);
+    assert.deepEqual(state(legacy).quests[crown].stages, [200]);
+    assert.equal(state(legacy).quests[crown].running, false);
+    const beforeStory = state(legacy);
+    assert.throws(() => execute(legacy, crafting, 200), /unsupported lifecycle metadata/);
+    assert.deepEqual(state(legacy), beforeStory);
+    snapshots[legacy] = beforeStory;
+
+    server.set(first, adapter, [riften, shors]);
+    execute(first, shors, 20);
+    const prior = state(first);
+    const priorRoles = server.get(first, "campaignReferences").references;
+    for (const key of [riften, shors]) {
+      assert.equal(prior.quests[key].objectives["10"].displayed, true);
+      assert.equal(released(prior, key), false);
+      execute(first, key, 250);
+      const current = state(first);
+      assert.deepEqual(current.quests[key].stages, [10,20,250]);
+      assert.equal(current.quests[key].running, false);
+      assert.equal(current.quests[key].active, false);
+      assert.equal(current.quests[key].completed, false);
+      assert.deepEqual(current.quests[key].objectives["10"], {displayed:true, completed:false, failed:true});
+      assert.ok(released(current, key));
+      assert.deepEqual(server.get(first, "campaignReferences").references, priorRoles, "stopping a quest changed private actor copies");
+      for (const [name, saved] of Object.entries(prior.vm.scripts))
+        if (name.startsWith(key + "/alias:"))
+          assert.deepEqual(current.vm.scripts[name], saved, "alias script identity or variables were lost");
+      if (key === riften) {
+        assert.deepEqual(current.quests[shors], prior.quests[shors]);
+        assert.equal(released(current, shors), false);
+      }
+      execute(first, key, 250);
+      assert.deepEqual(state(first), current);
+      assert.deepEqual(state(second), snapshots[second], "another owner's bindings or quest changed");
+    }
+    snapshots[first] = state(first);
+  }
+  const fresh = {legacy:[legacy], birth:[first, second], reconnect:[later], partial:[partial,partialRetry], phase:[], shutdown:[]}[mode];
   const keys = mode === "legacy" ? [] : mode === "birth" ? [tutorial,seeker,ship,riften,shors,dremora] : mode === "partial" ? [ship,temple] : [temple];
   for (const id of fresh) {
     assert.equal(login(id), id);
@@ -228,10 +299,10 @@ if (process.argv[2]) {
 } else {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "new-game-quests-"));
   fs.mkdirSync(path.join(dir, "data", "scripts"), {recursive:true});
-  for (const mode of ["legacy","birth","reconnect","partial","phase","restore-phase"]) {
+  for (const mode of ["legacy","birth","reconnect","partial","phase","restore-phase","shutdown","restore-shutdown"]) {
     const child = spawnSync(process.execPath, [__filename, mode, dir], {encoding:"utf8", timeout:90000});
     assert.equal(child.status, 0, `New-game ${mode} failed in ${dir}: signal=${child.signal ?? "none"} ${child.error ?? ""}\n${child.stdout}\n${child.stderr}`);
   }
   fs.rmSync(dir, {recursive:true, force:true});
-  console.log(JSON.stringify({profiles:6, sqliteRestarts:5, restoredPrivateRoles:2, objectiveBearingStarts:4, fixedAliasQuests:2, privatePartyPhase:true, restoredFragment:100, failedBindingRollback:true}));
+  console.log(JSON.stringify({profiles:6, sqliteRestarts:7, terminalQuestStops:3, restoredPrivateRoles:2, objectiveBearingStarts:4, fixedAliasQuests:2, privatePartyPhase:true, restoredFragment:100, failedBindingRollback:true}));
 }

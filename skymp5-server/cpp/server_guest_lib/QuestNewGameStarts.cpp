@@ -112,9 +112,14 @@ Registrations ReadRegistrations(
 uint32_t InitialOriginal(WorldState& world, const espm::LookupResult& quest,
                          const espm::QuestAliasDefinition& alias)
 {
+  // These fill flags only relax selection. Each accepted binding still has a
+  // single authored target. Reserve Reference would acquire an exclusive claim.
+  constexpr uint32_t optional = 0x2, allowReuse = 0x8, allowDead = 0x10,
+                     allowDisabled = 0x80, allowReserved = 0x200;
+  constexpr auto passiveFlags =
+    optional | allowReuse | allowDead | allowDisabled | allowReserved;
   if (alias.kind != espm::QuestAliasDefinition::Kind::Reference ||
-      (alias.flags != 0 && !(alias.flags == 2 && alias.Has("ALFC"))) ||
-      alias.creation || !alias.conditions.empty() ||
+      (alias.flags & ~passiveFlags) || alias.creation || !alias.conditions.empty() ||
       !alias.unknownFields.empty())
     return 0;
   for (const auto& [tag, entries] : alias.fields) {
@@ -129,6 +134,11 @@ uint32_t InitialOriginal(WorldState& world, const espm::LookupResult& quest,
   const auto unique = alias.Unsigned("ALUA"), forced = alias.Unsigned("ALFR");
   if (bool(unique) == bool(forced))
     return 0;
+  // The logical player is supplied by the campaign when the alias is used.
+  // Its saved binding must never be a network actor or a private NPC copy.
+  if ((unique && quest.ToGlobalId(*unique) == 7) ||
+      (forced && quest.ToGlobalId(*forced) == 0x14))
+    return 0x14;
   auto& loader = world.GetEspm();
   const auto& browser = loader.GetBrowser();
   uint32_t original;
@@ -141,9 +151,13 @@ uint32_t InitialOriginal(WorldState& world, const espm::LookupResult& quest,
   } else
     original = quest.ToGlobalId(*forced);
   const auto placed = browser.LookupById(original);
+  // ALUA identifies a unique actor by base. Its single winning ACHR has a
+  // stable plugin ID even when the original placement is temporary. ALFR
+  // still requires a persistent reference.
   if (!placed.rec || placed.rec->IsDeleted() ||
-      !(placed.rec->GetFlags() & espm::RecordFlags::PersistentReference) ||
-      (placed.rec->GetFlags() & espm::RecordFlags::InitiallyDisabled))
+      (!unique && !(placed.rec->GetFlags() & espm::RecordFlags::PersistentReference)) ||
+      (!(alias.flags & allowDisabled) &&
+       (placed.rec->GetFlags() & espm::RecordFlags::InitiallyDisabled)))
     return 0;
   const bool actor = placed.rec->GetType() == "ACHR";
   if ((!actor && placed.rec->GetType() != "REFR") || (unique && !actor))
