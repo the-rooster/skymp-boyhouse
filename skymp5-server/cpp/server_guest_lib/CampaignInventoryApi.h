@@ -13,6 +13,8 @@ public:
     // Only a physical, persistent placed item supplies Papyrus akItemReference.
     uint32_t itemReference = 0;
   };
+  // Accept only winning carryable inventory bases, including keys.
+  static uint32_t RequireBaseItem(MpActor& actor, uint32_t id);
   using FormId = std::function<uint32_t(const VarValue&)>;
   static void Register(VirtualMachine& vm, MpActor& actor, FormId formId,
                        std::function<void(Event)> queueEvent);

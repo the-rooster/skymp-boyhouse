@@ -2295,24 +2295,24 @@ TEST_CASE(
 }
 
 namespace {
-void InventoryFragment(Fixture& f, uint32_t target = 0x14)
+void InventoryFragment(Fixture& f, uint32_t target = 0x14, uint32_t item = 0xf)
 {
   BaseScripts(f);
   f.Fragment().locals.push_back({ "target", "ObjectReference" });
-  f.Fragment().locals.push_back({ "gold", "Form" });
+  f.Fragment().locals.push_back({ "item", "Form" });
   f.Fragment().code.instructions = {
     { FunctionCode::kOp_CallStatic,
       { VarValue("Game"), VarValue("GetForm"), Id("target"), VarValue(1),
         VarValue(static_cast<int32_t>(target)) } },
     { FunctionCode::kOp_CallStatic,
-      { VarValue("Game"), VarValue("GetForm"), Id("gold"), VarValue(1),
-        VarValue(0xf) } },
+      { VarValue("Game"), VarValue("GetForm"), Id("item"), VarValue(1),
+        VarValue(static_cast<int32_t>(item)) } },
     { FunctionCode::kOp_CallMethod,
-      { VarValue("AddItem"), Id("target"), Id("temp"), VarValue(3), Id("gold"),
+      { VarValue("AddItem"), Id("target"), Id("temp"), VarValue(3), Id("item"),
         VarValue(5), VarValue(true) } },
     { FunctionCode::kOp_CallMethod,
       { VarValue("GetItemCount"), Id("target"), Id("counter"), VarValue(1),
-        Id("gold") } },
+        Id("item") } },
     { FunctionCode::kOp_Return, { VarValue::None() } }
   };
 }
@@ -2376,21 +2376,22 @@ TEST_CASE("Campaign inventory natives stage rewards with the host journal",
           "[Quest][CampaignInventory]")
 {
   Fixture f;
-  InventoryFragment(f);
+  const uint32_t item = GENERATE(0xfu, 0x3c514u); // Gold and the Riften chest key.
+  InventoryFragment(f, 0x14, item);
   auto& owner = f.Add(0xff002001);
   auto& guest = f.Add(0xff002002);
-  owner.SetInventory(Inventory().AddItem(0xf, 10));
-  guest.SetInventory(Inventory().AddItem(0xf, 30));
+  owner.SetInventory(Inventory().AddItem(item, 10));
+  guest.SetInventory(Inventory().AddItem(item, 30));
   const auto instance =
     "campaign:" + std::to_string(owner.GetFormId()) + ":fixture";
   owner.SetWorldInstance(instance);
   guest.SetWorldInstance(instance);
   REQUIRE(f.Run(guest));
-  REQUIRE(owner.GetInventory().GetItemCount(0xf) == 15);
-  REQUIRE(guest.GetInventory().GetItemCount(0xf) == 30);
+  REQUIRE(owner.GetInventory().GetItemCount(item) == 15);
+  REQUIRE(guest.GetInventory().GetItemCount(item) == 30);
   REQUIRE(Counter(owner) == 15);
   REQUIRE_FALSE(f.Run(guest));
-  REQUIRE(owner.GetInventory().GetItemCount(0xf) == 15);
+  REQUIRE(owner.GetInventory().GetItemCount(item) == 15);
   f.Fragment().code.instructions.insert(
     f.Fragment().code.instructions.end() - 1,
     { FunctionCode::kOp_CallMethod,
@@ -2398,7 +2399,7 @@ TEST_CASE("Campaign inventory natives stage rewards with the host journal",
         VarValue(0) } });
   const auto before = QuestJournal::ScriptState(owner);
   REQUIRE_THROWS(f.Run(guest, 20));
-  REQUIRE(owner.GetInventory().GetItemCount(0xf) == 15);
+  REQUIRE(owner.GetInventory().GetItemCount(item) == 15);
   REQUIRE(QuestJournal::Get(owner, kQuest).at("stage") == 10);
   REQUIRE(QuestJournal::ScriptState(owner) == before);
 }
