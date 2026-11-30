@@ -115,3 +115,29 @@ TEST_CASE("OnTriggerEnter crash in MovarthsLairExterior01", "[PartOne][espm]")
 
   REQUIRE(ref.HasScript("ms14ghoruunentrance"));
 }
+
+TEST_CASE("Birth VMs share class definitions but isolate missing script resolution",
+          "[Papyrus][QuestBirthIndex]")
+{
+  auto lazy = [](const std::string& name) {
+    auto script = std::make_shared<PexScript>();
+    script->source = name;
+    Object type;
+    type.NameIndex = name;
+    type.states.push_back({ "", {} });
+    script->objectTable.push_back(type);
+    return PexScript::Lazy{ name, [script] { return script; } };
+  };
+  const std::vector<PexScript::Lazy> originals{ lazy("Base") };
+  auto index = std::make_shared<const VirtualMachine::ScriptIndex>(
+    VirtualMachine::IndexScripts(originals));
+  VirtualMachine first(originals, index), second(originals, index);
+  CHECK(first.GetPexByName("base").fn() == second.GetPexByName("BASE").fn());
+  first.SetStrictExecution(true);
+  first.SetMissingScriptHandler([&](std::string name) { return lazy(name); });
+  std::vector<VarValue> args;
+  REQUIRE_THROWS(first.CallStatic("Late", "MissingFunction", args));
+  CHECK(static_cast<bool>(first.GetPexByName("late").fn));
+  CHECK_FALSE(static_cast<bool>(second.GetPexByName("late").fn));
+  CHECK(index->size() == 1);
+}

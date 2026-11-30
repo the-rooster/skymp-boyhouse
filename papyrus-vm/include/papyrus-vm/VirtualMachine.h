@@ -71,7 +71,10 @@ public:
     std::shared_ptr<IVariablesHolder> vars;
   };
 
-  VirtualMachine(const std::vector<PexScript::Lazy>& loadedScripts);
+  using ScriptIndex = CIMap<PexScript::Lazy>;
+  static ScriptIndex IndexScripts(const std::vector<PexScript::Lazy>& scripts);
+  VirtualMachine(const std::vector<PexScript::Lazy>& loadedScripts,
+                 std::shared_ptr<const ScriptIndex> prepared = nullptr);
   VirtualMachine(const std::vector<std::shared_ptr<PexScript>>& loadedScripts);
 
   void SetMissingScriptHandler(const MissingScriptHandler& handler);
@@ -194,7 +197,12 @@ private:
   std::string suspendedReturnType;
   bool strictExecution = false;
   size_t executedInstructions = 0;
-  CIMap<PexScript::Lazy> allLoadedScripts;
+  const ScriptIndex& LoadedScripts() const
+  {
+    return preparedScripts ? *preparedScripts : allLoadedScripts;
+  }
+  std::shared_ptr<const ScriptIndex> preparedScripts;
+  ScriptIndex allLoadedScripts;
 
   CIMap<CIMap<NativeFunction>> nativeFunctions, nativeStaticFunctions;
 

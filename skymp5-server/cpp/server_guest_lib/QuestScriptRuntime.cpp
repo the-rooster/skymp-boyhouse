@@ -1557,6 +1557,7 @@ struct QuestScriptRuntime::StartupProbe
 
   bool live = false, canFace = false;
   const QuestBirthStage* birth = nullptr;
+  std::shared_ptr<const VirtualMachine::ScriptIndex> birthScripts;
   void ValidateStartFlags(bool fromSequence = false)
   {
     if (!life.unknownFields.empty())
@@ -2092,7 +2093,7 @@ Json QuestScriptRuntime::ProbeStartup(
 
 void QuestScriptRuntime::StartNewGameStage(
   MpActor& owner, const QuestBirthStage& birth,
-  const std::vector<PexScript::Lazy>& scripts)
+  const QuestNewGameStarts& registrations)
 {
   const auto questId = birth.quest;
   auto& world = *owner.GetParent();
@@ -2101,6 +2102,8 @@ void QuestScriptRuntime::StartNewGameStage(
   StartupProbe startup;
   startup.live = true;
   startup.birth = &birth;
+  startup.birthScripts = registrations.ScriptIndex();
+  const auto& scripts = registrations.Scripts();
   startup.life = espm::QuestLifecycleData::Read(record.rec, cache);
   startup.aliases = espm::QuestAliasData::Read(record.rec, cache);
   const auto meta = espm::QuestScriptData::Read(record.rec, cache);
@@ -2783,7 +2786,7 @@ bool QuestScriptRuntime::Execute(
         }
       }
     }
-    VirtualMachine vm(scripts);
+    VirtualMachine vm(scripts, startup ? startup->birthScripts : nullptr);
     PapyrusDebug::RegisterCampaignUserLogs(
       vm, QuestJournal::Owner(actor).GetFormId(), world.logger);
     vm.SetStrictExecution(true);
