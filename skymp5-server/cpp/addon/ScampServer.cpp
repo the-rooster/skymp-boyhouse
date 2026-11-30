@@ -2549,6 +2549,10 @@ Napi::Value ScampServer::CapturePlayerDialogue(const Napi::CallbackInfo& info)
       Napi::Persistent(info.This().As<Napi::Object>()));
     auto response = Napi::Object::New(info.Env());
     response.Set("topic", turn.topic);
+    if (turn.responseInfo) {
+      response.Set("responseInfo", turn.responseInfo);
+      response.Set("responseCount", turn.responseCount);
+    }
     response.Set("finish",
                  Napi::Function::New(
                    info.Env(),

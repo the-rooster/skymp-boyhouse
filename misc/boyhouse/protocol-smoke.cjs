@@ -16,9 +16,13 @@ const inn = doors ? require("./automatic-door-smoke.cjs").inn : undefined;
 const community = process.argv.includes("--community");
 const playerDialogue = process.argv.includes("--player-dialogue");
 if (playerDialogue && !projection) throw Error("--player-dialogue requires --projection");
-const playerRoute = playerDialogue ? require("./player-dialogue-smoke.cjs").routes[process.argv.includes("--shors") ? 1 : 0] : undefined;
+const sharedLod = process.argv.includes("--shared-lod");
+if (sharedLod && (!playerDialogue || process.argv.includes("--shors")))
+  throw Error("--shared-lod requires --projection --player-dialogue");
+const dialogueFixtures = require("./player-dialogue-smoke.cjs");
+const playerRoute = sharedLod ? dialogueFixtures.sharedRoute : playerDialogue ? dialogueFixtures.routes[process.argv.includes("--shors") ? 1 : 0] : undefined;
 const widerJail = process.argv.includes("--wide-riften");
-if (widerJail && (!playerDialogue || process.argv.includes("--shors")))
+if (widerJail && (!playerDialogue || sharedLod || process.argv.includes("--shors")))
   throw Error("--wide-riften requires the Riften player dialogue fixture");
 const newGame = process.argv.includes("--new-game");
 if (newGame && (!community || !projection || process.argv.includes("--dialogue")))
@@ -72,6 +76,7 @@ function run(mode) {
       BOYHOUSE_COMMUNITY_NEW_GAME: newGame ? "1" : "0",
       BOYHOUSE_PLAYER_DIALOGUE: playerRoute?.key ?? "",
       BOYHOUSE_WIDE_RIFTEN: widerJail ? "1" : "0",
+      BOYHOUSE_SHARED_LOD: sharedLod ? "1" : "0",
       BOYHOUSE_STORY_PHASES: storyPhases ? "1" : "0",
       BOYHOUSE_STORY_PARTIES: storyParties ? "1" : "0",
       BOYHOUSE_PROTOCOL_SCENE_PHASES: phases ? "1" : "0", BOYHOUSE_CONCURRENT_PARTIES: concurrentParties ? "1" : "0",

@@ -65,6 +65,10 @@ The shipwreck quest's stage-100 fragment completes objective 10. The similarly n
 
 ### Player dialogue stage sources
 
+A player INFO may borrow its response lines from a shared INFO in a Misc/SharedInfo topic. The server follows the winning DNAM link only for text. It evaluates the selected INFO against the original speaker and quest, retains that INFO in choice history, and dispatches its own fragment. The client verifies the shared INFO identity and localized line count in its installed files. Reading uses the selected quest and topic for text substitutions. Shared text requires a client which advertises the native shared-response reader. Direct responses continue to use the original reader.
+
+Run `node misc/boyhouse/protocol-smoke.cjs --projection --player-dialogue --shared-lod` with the five-master test setup to exercise the original blacksmith Lod response. The fixture runs the DA03Start stage 15 fragment as a prerequisite. A visitor then activates Lod in the owner's phase, reads the offered response and finishes the owning INFO, while the owner observes and an outsider receives no dialogue.
+
 The dependency catalog lists `dialogueStageSources` for each quest. It follows a winning custom topic to its dialogue branch, owning quest, attached response script and begin or end fragment. The parser recognizes straight-line bytecode that obtains the owning quest and immediately calls SetStage or SetCurrentStageID on that same variable with a literal stage present on the quest. Each entry includes the original INFO, topic and branch IDs.
 
 Across the five installed masters, the scan found 3,241 call sites in 488 quests. Of these, 701 run at the beginning of a response and 2,540 at the end. For FreeformRiften02 it found responses for stages 20, 30 and both stage-200 outcomes. For FreeformShorsStone01 it found stages 20 and 200. These identifiers select fixtures for multiplayer testing. Offering a response in game still depends on dialogue conditions, prior conversation choices and the player's campaign state.

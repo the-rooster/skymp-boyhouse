@@ -55,23 +55,41 @@ Napi::Value ObjectReferenceApi::SetSceneActorYaw(const Napi::CallbackInfo& info)
   return Napi::Boolean::New(info.Env(), true);
 }
 
-Napi::Value ObjectReferenceApi::GetPlayerDialogueResponse(
-  const Napi::CallbackInfo& info)
+namespace {
+Napi::Value ReadPlayerDialogueResponse(const Napi::CallbackInfo& info,
+                                       bool shared)
 {
   const auto speakerId = NapiHelper::ExtractUInt32(info[0], "speaker");
   const auto handle = NapiHelper::ExtractUInt32(info[1], "speakerHandle");
   const auto topicId = NapiHelper::ExtractUInt32(info[2], "topic");
   const auto infoId = NapiHelper::ExtractUInt32(info[3], "info");
+  if (info.Length() != (shared ? 6 : 4))
+    throw std::runtime_error("Incomplete local shared response identity");
+  const auto sourceId =
+    shared ? NapiHelper::ExtractUInt32(info[4], "responseInfo") : 0;
+  const auto lines =
+    shared ? NapiHelper::ExtractUInt32(info[5], "responseCount") : 0;
   auto* speaker = RE::TESForm::LookupByID<RE::Actor>(speakerId);
   auto* topic = RE::TESForm::LookupByID<RE::TESTopic>(topicId);
   auto* line = RE::TESForm::LookupByID<RE::TESTopicInfo>(infoId);
   if (!speaker || speaker->IsDeleted() || !handle ||
       speaker->GetHandle().native_handle() != handle || !topic || !line ||
-      line->parentTopic != topic || !topic->ownerQuest || line->dataInfo)
+      line->parentTopic != topic || !topic->ownerQuest)
     throw std::runtime_error("Invalid local player dialogue response");
   // Read the localized response list. Do not Say or Activate the actor:
   // either can enter local dialogue processing and run its INFO fragment.
-  const auto dialogue = line->GetDialogueData(speaker);
+  auto* source =
+    shared ? RE::TESForm::LookupByID<RE::TESTopicInfo>(sourceId) : line;
+  if ((shared &&
+       (!source || source == line || source != line->dataInfo ||
+        source->dataInfo || !source->parentTopic ||
+        !source->parentTopic->ownerQuest || !lines || lines > 64)) ||
+      (!shared && line->dataInfo))
+    throw std::runtime_error(
+      "Local dialogue source differs from the owning INFO");
+  // Preserve the original choice's quest and topic for text replacement. Only
+  // the INFO supplying the authored response list may come from another quest.
+  const RE::DialogueItem dialogue(topic->ownerQuest, topic, source, speaker);
   auto result = Napi::Array::New(info.Env());
   uint32_t i = 0;
   for (const auto* reply : dialogue.responses) {
@@ -80,7 +98,22 @@ Napi::Value ObjectReferenceApi::GetPlayerDialogueResponse(
       throw std::runtime_error("Invalid localized player response");
     result.Set(i++, Napi::String::New(info.Env(), reply->text.c_str()));
   }
-  if (!i)
-    throw std::runtime_error("Missing localized player response");
+  if (!i || (shared && i != lines))
+    throw std::runtime_error(
+      "Missing or mismatched localized player response");
   return result;
+}
+
+}
+
+Napi::Value ObjectReferenceApi::GetPlayerDialogueResponse(
+  const Napi::CallbackInfo& info)
+{
+  return ReadPlayerDialogueResponse(info, false);
+}
+
+Napi::Value ObjectReferenceApi::GetSharedPlayerDialogueResponse(
+  const Napi::CallbackInfo& info)
+{
+  return ReadPlayerDialogueResponse(info, true);
 }

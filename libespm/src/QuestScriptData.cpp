@@ -1,7 +1,11 @@
 #include "libespm/QuestScriptData.h"
+#include "libespm/CombineBrowser.h"
+#include "libespm/GroupHeader.h"
 #include "libespm/RecordHeaderAccess.h"
+#include "libespm/SharedDialogueResponse.h"
 #include <cstring>
 #include <stdexcept>
+#include <string_view>
 
 namespace espm {
 namespace {
@@ -247,5 +251,104 @@ DialogueEndFragment DialogueEndFragment::Parse(const uint8_t* bytes,
   if (function.empty() || cursor.Remaining())
     cursor.Fail("invalid dialogue end function");
   return { std::move(scripts.front()), std::move(function) };
+}
+}
+
+namespace espm {
+SharedDialogueResponse SharedDialogueResponse::Read(
+  const CombineBrowser& browser, const LookupResult& owner,
+  CompressedFieldsCache& cache)
+{
+  const auto valid = [](const LookupResult& r, const char* type) {
+    return r.rec && !r.rec->IsDeleted() && !(r.rec->GetFlags() & 0x1000) &&
+      r.rec->GetType().ToString() == type;
+  };
+  if (!valid(owner, "INFO") ||
+      browser.LookupById(owner.ToGlobalId(owner.rec->GetId())).rec !=
+        owner.rec)
+    throw std::runtime_error("Invalid shared response owner");
+  const auto fields = [&](const LookupResult& r, auto inspect) {
+    RecordHeaderAccess::IterateFields(
+      r.rec,
+      [&](const char* tag, uint32_t n, const char* p) {
+        inspect(std::string_view(tag, 4), n, p);
+      },
+      cache);
+  };
+  const auto word = [](uint32_t n, const char* p) {
+    if (n != 4)
+      throw std::runtime_error("Invalid shared response field");
+    uint32_t x;
+    std::memcpy(&x, p, 4);
+    return x;
+  };
+  SharedDialogueResponse result;
+  bool ownData = false;
+  fields(owner, [&](auto tag, uint32_t n, const char* p) {
+    if (tag == "DNAM") {
+      const auto raw = word(n, p);
+      if (!raw || result.info)
+        throw std::runtime_error("Invalid shared response link");
+      result.info = owner.ToGlobalId(raw);
+      if (!result.info)
+        throw std::runtime_error("Unresolved shared response link");
+    } else if (tag == "TRDT" || tag == "NAM1" || tag == "NAM2" ||
+               tag == "NAM3") {
+      ownData = true;
+    }
+  });
+  if (!result.info || ownData)
+    throw std::runtime_error("Missing or mixed shared response");
+  const auto source = browser.LookupById(result.info);
+  if (!valid(source, "INFO") || source.rec == owner.rec)
+    throw std::runtime_error("Missing or circular shared response source");
+  uint32_t topicId = 0;
+  for (const auto* group : browser.GetParentGroupsEnsured(source.rec)) {
+    uint32_t raw;
+    if (group->GetParentDIAL(raw)) {
+      if (topicId || !raw)
+        throw std::runtime_error("Ambiguous shared response topic");
+      topicId = source.ToGlobalId(raw);
+    }
+  }
+  const auto topic = browser.LookupById(topicId);
+  if (!valid(topic, "DIAL"))
+    throw std::runtime_error("Missing shared response topic");
+  bool data = false, signature = false, owningQuest = false;
+  fields(topic, [&](auto tag, uint32_t n, const char* p) {
+    if (tag == "DATA") {
+      if (data || (word(n, p) & 0xffffu) != 0x700u)
+        throw std::runtime_error("Expected Misc dialogue response data");
+      data = true;
+    } else if (tag == "SNAM") {
+      if (signature || n != 4 || std::memcmp(p, "IDAT", 4))
+        throw std::runtime_error("Expected shared response dialogue subtype");
+      signature = true;
+    } else if (tag == "QNAM") {
+      const auto raw = word(n, p);
+      if (owningQuest || !raw ||
+          !valid(browser.LookupById(topic.ToGlobalId(raw)), "QUST"))
+        throw std::runtime_error("Invalid shared response parent quest");
+      owningQuest = true;
+    }
+  });
+  if (!data || !signature || !owningQuest)
+    throw std::runtime_error("Incomplete shared response topic");
+  uint32_t entries = 0;
+  fields(source, [&](auto tag, uint32_t n, const char* p) {
+    if (tag == "DNAM")
+      throw std::runtime_error("Nested shared response link");
+    if (tag == "TRDT") {
+      if (n != 24 || entries != result.lines || entries >= 64)
+        throw std::runtime_error("Malformed shared dialogue response list");
+      ++entries;
+    } else if (tag == "NAM1") {
+      if (!word(n, p) || entries != ++result.lines)
+        throw std::runtime_error("Missing localized shared response");
+    }
+  });
+  if (!entries || entries != result.lines)
+    throw std::runtime_error("Incomplete localized shared response list");
+  return result;
 }
 }

@@ -12,6 +12,7 @@ declare module "skyrimPlatform" {
     function setSceneActorYaw(refrFormId: number, handle: number, degrees: number): boolean;
     function getQuestObjectiveText(questFormId: number, objectiveIndex: number): string | undefined;
     function getPlayerDialogueResponse(speaker: number, speakerHandle: number, topic: number, info: number): string[];
+    function getSharedPlayerDialogueResponse(speaker: number, speakerHandle: number, topic: number, info: number, responseInfo: number, responseCount: number): string[];
     function getReferenceHandle(refrFormId: number): number;
     function setTextsVisibility(visibility: 'inheritBrowser' | 'off' | 'on'): void;
     function getTextsVisibility(): 'inheritBrowser' | 'off' | 'on';

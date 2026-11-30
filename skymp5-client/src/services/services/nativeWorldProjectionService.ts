@@ -23,6 +23,10 @@ interface ControlLease { version: 1; enabled?: boolean[]; }
 // Engine adapter for experimental projection connections. Network callbacks
 // only retire/reset models or dispatch baselines; native work runs on update.
 export class NativeWorldProjectionService extends ClientListener implements ProjectionEngine {
+    get supportsSharedDialogue(): boolean {
+        return typeof this.sp.getSharedPlayerDialogueResponse === 'function';
+    }
+
     get supportsSceneFacing(): boolean {
         return this.sp.settings['skymp5-client']['campaign-scene-body-facing'] === true &&
             typeof this.sp.setSceneActorYaw === 'function';
@@ -193,7 +197,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         if (speaker?.getFormID() === local && player && player.getDistance(speaker) <= 256) return copy;
     }
 
-    playerDialogueText(copy: number, epoch: string, choice: {topic: number; info: number}, response: boolean):
+    playerDialogueText(copy: number, epoch: string, choice: {topic: number; info: number; responseInfo?: number; responseCount?: number}, response: boolean):
         { name: string; prompt: string; lines: string[] } | undefined {
         const speaker = this.playerDialogueSpeaker(copy, epoch);
         if (!speaker) return;
@@ -201,10 +205,19 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         const prompt = topic?.getName();
         if (!prompt) return;
         const id = speaker.getFormID();
-        return {
-            name: speaker.getDisplayName(), prompt,
-            lines: response ? this.sp.getPlayerDialogueResponse(id, this.sp.getReferenceHandle(id), choice.topic, choice.info) : [],
-        };
+        let lines: string[] = [];
+        if (response) {
+            const handle = this.sp.getReferenceHandle(id);
+            if (choice.responseInfo === undefined && choice.responseCount === undefined) {
+                lines = this.sp.getPlayerDialogueResponse(id, handle, choice.topic, choice.info);
+            } else if (this.supportsSharedDialogue && choice.responseInfo !== undefined && choice.responseCount !== undefined) {
+                lines = this.sp.getSharedPlayerDialogueResponse(id, handle, choice.topic, choice.info,
+                    choice.responseInfo, choice.responseCount);
+            } else {
+                return;
+            }
+        }
+        return { name: speaker.getDisplayName(), prompt, lines };
     }
 
     presentSceneDialogue(cue: SceneDialogueCue): 'submitted' | 'missing' | 'unloaded' | 'ineligible' {

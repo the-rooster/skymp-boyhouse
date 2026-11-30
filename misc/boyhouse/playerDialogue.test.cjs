@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { PlayerDialogue } = require('../../skymp5-server/ts/campaign/playerDialogue');
 
-function fixture() {
+function fixture(shared = {}) {
   const views = new Map(),
     packets = [],
     paths = [],
@@ -13,7 +13,7 @@ function fixture() {
     ends = 0,
     open = true;
   for (const actor of members) {
-    const release = { actor, token: 'epoch' + actor, playerDialogueVersion: 2 };
+    const release = { actor, token: 'epoch' + actor, playerDialogueVersion: 2, sharedDialogueVersion: 1 };
     views.set(actor, {
       release,
       manifest: {
@@ -34,7 +34,7 @@ function fixture() {
       user: (a) => a,
       sameCell: (a) => a !== 3,
       choices: (_a, _s, path) =>
-        open && path.length < 3 ? [{ info: 11 + path.length, topic: 111 + path.length }] : [],
+        open && path.length < 3 ? [{ info: 11 + path.length, topic: 111 + path.length, sharedResponse: !!shared.responseInfo }] : [],
       send: (u, m) => packets.push([u, m]),
       capture: (actor, speaker, path) => {
         paths.push(path);
@@ -44,6 +44,7 @@ function fixture() {
           throw Error('not an original path');
         return {
           topic: 100 + path.at(-1),
+          ...shared,
           finish: () => {
             ends++;
             return path.length === 3;
@@ -136,4 +137,33 @@ test('a rejected branch, cancelled menu, epoch reset, lost membership or expiry 
   f.open(false);
   f.p.activate(2, 2, 8);
   assert.deepEqual(f.packets, []);
+});
+
+test('trusted shared response content reaches initiator and party while only the owning choice can finish', () => {
+  const f = fixture({ responseInfo: 900, responseCount: 2 });
+  f.p.activate(2, 2, 8);
+  f.send('begin', 1, 11, { responseInfo: 901, responseCount: 1 });
+  const deliveries = f.packets.filter(([, m]) => ['read', 'observe'].includes(m.action));
+  assert.deepEqual(deliveries.map(([u, m]) => [u, m.action, m.info, m.topic, m.responseInfo, m.responseCount]), [
+    [2, 'read', 11, 111, 900, 2], [1, 'observe', 11, 111, 900, 2],
+  ]);
+  f.send('end', 1, 900);
+  assert.equal(f.ends(), 0);
+  f.send('end', 1, 11);
+  assert.equal(f.ends(), 1);
+  assert.deepEqual(f.paths, [[11]]);
+});
+
+test('legacy players keep direct choices and cannot render a shared response as spectators', () => {
+  const f = fixture({responseInfo: 900, responseCount: 2});
+  delete f.views.get(2).release.sharedDialogueVersion;
+  f.p.activate(2, 2, 8);
+  assert.deepEqual(f.packets, []);
+  f.views.get(2).release.sharedDialogueVersion = 1;
+  delete f.views.get(1).release.sharedDialogueVersion;
+  f.advance(500);
+  f.p.activate(2, 2, 8);
+  f.send('begin', 1, 11);
+  assert.ok(f.packets.some(([u,m]) => u === 2 && m.action === 'read'));
+  assert.ok(!f.packets.some(([,m]) => m.action === 'observe'));
 });

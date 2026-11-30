@@ -1,7 +1,10 @@
 #include "libespm/QuestScriptData.h"
 #include "CampaignReferenceScripts.h"
 #include "TestUtils.hpp"
+#include "libespm/RecordHeaderAccess.h"
+#include "libespm/SharedDialogueResponse.h"
 #include <cstring>
+#include <iostream>
 
 extern espm::Loader& GetEspmLoader();
 
@@ -339,4 +342,96 @@ TEST_CASE("Original INFO end binding rejects partial or competing fragments",
   b.bytes.push_back(0);
   REQUIRE_THROWS(
     espm::DialogueEndFragment::Parse(b.bytes.data(), b.bytes.size()));
+}
+
+TEST_CASE("Shared dialogue reads the original response provider while keeping "
+          "the selected INFO",
+          "[espm][Quest][SharedDialogueResponse]")
+{
+  auto& browser = GetEspmLoader().GetBrowser();
+  auto& cache = browser.GetCache();
+  for (const uint32_t owner : { 0x5326du, 0x3c4dau }) {
+    const auto response = espm::SharedDialogueResponse::Read(
+      browser, browser.LookupById(owner), cache);
+    CHECK(response.info == 0x3c4d0);
+    CHECK(response.lines == 2);
+    // Both the actual selected INFO and the shared recording identify Lynly.
+    for (const auto id : { owner, response.info }) {
+      const auto record = browser.LookupById(id);
+      bool lynly = false;
+      espm::RecordHeaderAccess::IterateFields(
+        record.rec,
+        [&](const char* tag, uint32_t size, const char* bytes) {
+          if (std::memcmp(tag, "CTDA", 4) || size != 32)
+            return;
+          uint16_t fn;
+          uint32_t base;
+          std::memcpy(&fn, bytes + 8, 2);
+          std::memcpy(&base, bytes + 12, 4);
+          lynly |= fn == 72 && record.ToGlobalId(base) == 0x136bc;
+        },
+        cache);
+      CHECK(lynly);
+    }
+  }
+  const auto lod = espm::SharedDialogueResponse::Read(
+    browser, browser.LookupById(0x10f592), cache);
+  CHECK(lod.info == 0x730f4);
+  CHECK(lod.lines > 0);
+  REQUIRE_THROWS(espm::SharedDialogueResponse::Read(
+    browser, browser.LookupById(0x730f4), cache));
+  REQUIRE_THROWS(espm::SharedDialogueResponse::Read(
+    browser, browser.LookupById(0xffffffff), cache));
+}
+
+TEST_CASE("Winning shared dialogue links resolve to their authored localized "
+          "responses",
+          "[espm][Quest][SharedDialogueResponse]")
+{
+  auto& browser = GetEspmLoader().GetBrowser();
+  auto& cache = browser.GetCache();
+  size_t accepted = 0, mixed = 0;
+  for (const auto& owner : browser.GetDistinctRecordsByType("INFO")) {
+    uint32_t raw = 0;
+    bool ownLines = false;
+    espm::RecordHeaderAccess::IterateFields(
+      owner.rec,
+      [&](const char* tag, uint32_t n, const char* bytes) {
+        if (!std::memcmp(tag, "DNAM", 4) && n == 4)
+          std::memcpy(&raw, bytes, 4);
+        if (!std::memcmp(tag, "TRDT", 4) || !std::memcmp(tag, "NAM1", 4))
+          ownLines = true;
+      },
+      cache);
+    if (!raw || owner.rec->IsDeleted() || (owner.rec->GetFlags() & 0x1000))
+      continue;
+    const auto expected = owner.ToGlobalId(raw);
+    INFO("origin=" << std::hex << owner.ToGlobalId(owner.rec->GetId())
+                   << " source=" << expected);
+    if (ownLines) {
+      REQUIRE_THROWS(
+        espm::SharedDialogueResponse::Read(browser, owner, cache));
+      ++mixed;
+      continue;
+    }
+    const auto source = browser.LookupById(expected);
+    REQUIRE(source.rec);
+    unsigned localized = 0;
+    espm::RecordHeaderAccess::IterateFields(
+      source.rec,
+      [&](const char* tag, uint32_t n, const char*) {
+        if (!std::memcmp(tag, "NAM1", 4) && n == 4)
+          ++localized;
+      },
+      cache);
+    const auto response =
+      espm::SharedDialogueResponse::Read(browser, owner, cache);
+    REQUIRE(response.info == expected);
+    REQUIRE(response.lines == localized);
+    ++accepted;
+  }
+  std::cout << "Owned shared dialogue links accepted=" << accepted
+            << " mixed=" << mixed << std::endl;
+  REQUIRE(accepted > 1000);
+  REQUIRE(mixed > 0);
 }
