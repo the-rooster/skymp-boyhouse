@@ -46,6 +46,8 @@ docker compose -p skymp-quest-startup -f misc/boyhouse/compose.yaml run --rm --n
   --scenario new-game-sequence --output build/quest-new-game.json --markdown build/quest-new-game.md
 ```
 
+Add `--with-private-references` to measure registered starts with their actual placed references. The disposable runner requests a copy only when the native probe identifies its original FormID, checks the factory receipt, and retries the rolled-back start. Each enriched result lists the requested originals under `materializedReferences`. Use a different output path for the control run. The native fill checks an ALUA's unique winning NPC and single placement or an ALFR's exact winning placed record. It checks the owner's private copy and the authored dead, disabled and reuse flags. Reservation, alias effects and world-query fills still report their own blockers.
+
 For each exact registration, the native probe independently remaps the SEQ word, attempts startup against the winning QUST on a fresh, isolated campaign, and rolls back. This includes dialogue services such as CreatureDialogueSeeker and player-facing stories such as MS01. The report records the first unsupported alias, script, stage or scene for each attempted start. SEQ membership establishes a registration. Global startup order, quest-to-quest dependencies, and initial placement or alias ownership require additional evidence before a real new character can run this sequence. The live new-character initializer seeds the Story Manager schedule. [xEdit guide to SEQ files](https://tes5edit.github.io/docs/9-mod-utilities.html) and [xEdit SEQ writer](https://github.com/TES5Edit/TES5Edit/blob/dev-4.1.5/xEdit/xeMainForm.pas#L3892-L3915)
 
 #### Opting in fresh campaign starts

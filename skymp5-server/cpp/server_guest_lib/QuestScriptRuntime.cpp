@@ -722,6 +722,16 @@ enum class DialogueMember : uint32_t
   Location = 0x314c // "L1"
 };
 
+bool IsAuthoredUniqueNpc(WorldState& world, uint32_t base)
+{
+  const auto record = world.GetEspm().GetBrowser().LookupById(base);
+  if (!record.rec || record.rec->IsDeleted() || record.rec->GetType() != "NPC_")
+    return false;
+  const auto data =
+    espm::Convert<espm::NPC_>(record.rec)->GetData(world.GetEspmCache());
+  return data.isUnique && !data.baseTemplate;
+}
+
 std::optional<uint32_t> DialogueUniqueBase(
   const espm::QuestAliasDefinition& alias, const espm::LookupResult& quest,
   bool actorDialogue)
@@ -738,8 +748,10 @@ std::optional<uint32_t> DialogueUniqueBase(
 
 std::optional<DialogueMember> CheckStartupAlias(
   const espm::QuestAliasDefinition& alias, const espm::LookupResult& quest,
-  bool actorDialogue)
+  bool actorDialogue, bool registeredStart = false)
 {
+  using Kind = espm::QuestAliasDefinition::Kind;
+  const bool fixed = registeredStart && (alias.Has("ALUA") || alias.Has("ALFR"));
   std::optional<DialogueMember> member;
   const auto block = [&](const char* code) {
     throw StartupBlocked{
@@ -748,13 +760,15 @@ std::optional<DialogueMember> CheckStartupAlias(
   };
   if (!alias.unknownFields.empty())
     block("alias.unknown-fields");
+  if (fixed && (alias.kind != Kind::Reference || alias.Has("ALFL") ||
+                alias.Has("ALFD") || (alias.Has("ALUA") && alias.Has("ALFR"))))
+    block("alias.fill.conflicting-selectors");
   if (alias.Has("ALFE")) {
     if (!actorDialogue)
       block("alias.fill.event");
     if (alias.Unsigned("ALFE") != kActorDialogueEvent || !alias.Has("ALFD"))
       block("alias.fill.event-member");
     member = static_cast<DialogueMember>(*alias.Unsigned("ALFD"));
-    using Kind = espm::QuestAliasDefinition::Kind;
     if ((alias.kind == Kind::Reference && member != DialogueMember::Actor1 &&
          member != DialogueMember::Actor2) ||
         (alias.kind == Kind::Location && member != DialogueMember::Location))
@@ -775,10 +789,10 @@ std::optional<DialogueMember> CheckStartupAlias(
        alias.Has("ALFR") || alias.Has("ALFL") || alias.Has("ALFD")))
     block("alias.fill.conflicting-selectors");
   if (alias.Has("ALUA")) {
-    if (!unique && quest.ToGlobalId(*alias.Unsigned("ALUA")) != 7)
+    if (!fixed && !unique && quest.ToGlobalId(*alias.Unsigned("ALUA")) != 7)
       block("alias.fill.unique-actor");
   } else if (alias.Has("ALFR")) {
-    if (quest.ToGlobalId(*alias.Unsigned("ALFR")) != 0x14)
+    if (!fixed && quest.ToGlobalId(*alias.Unsigned("ALFR")) != 0x14)
       block("alias.fill.forced-reference");
   } else if (!alias.Has("ALFL") && !member)
     block("alias.fill.matching-or-script");
@@ -791,6 +805,8 @@ std::optional<DialogueMember> CheckStartupAlias(
     allowedFlags |= 0x200;
   if (unique)
     allowedFlags |= 8; // Allow Reuse in Quest.
+  if (fixed)
+    allowedFlags |= 8 | 0x10 | 0x80 | 0x200; // Allow reuse, dead, disabled, reserved.
   if (alias.flags & ~allowedFlags)
     block("alias.flags");
   for (const auto& [tag, values] : alias.fields) {
@@ -799,7 +815,7 @@ std::optional<DialogueMember> CheckStartupAlias(
       continue;
     if (member && tag == "CTDA")
       continue;
-    if ((member || unique) && tag == "VTCK" && alias.Unsigned(tag) == 0)
+    if ((member || unique || fixed) && tag == "VTCK" && alias.Unsigned(tag) == 0)
       continue; // No voice-type restriction on the candidate.
     if ((tag == "COCT" || tag == "KSIZ") && alias.Unsigned(tag) == 0)
       continue;
@@ -1352,13 +1368,7 @@ std::optional<uint32_t> QuestScriptRuntime::ActorDialogue::UniqueActorOriginal(
   if (placements.size() != 1 || !owner.GetParent())
     return std::nullopt;
   auto& world = *owner.GetParent();
-  const auto record = world.GetEspm().GetBrowser().LookupById(base);
-  if (!record.rec || record.rec->IsDeleted() ||
-      record.rec->GetType() != "NPC_")
-    return std::nullopt;
-  const auto data =
-    espm::Convert<espm::NPC_>(record.rec)->GetData(world.GetEspmCache());
-  if (!data.isUnique || data.baseTemplate)
+  if (!IsAuthoredUniqueNpc(world, base))
     return std::nullopt;
   const bool first = actor1.GetBaseId() == base;
   const bool second = actor2.GetBaseId() == base;
@@ -1836,7 +1846,7 @@ Json QuestScriptRuntime::ProbeStartup(
     // entire VM, then validate subsequent fills in their actual probe order.
     if (!probe.aliases.aliases.empty())
       CheckStartupAlias(probe.aliases.aliases.front(), record,
-                        dialogue != nullptr);
+                        dialogue != nullptr, registration != nullptr);
     Execute(actor, questId, 0, metadata, scripts, 0, nullptr, 0, nullptr, {},
             false, {}, {}, {}, nullptr, &probe);
     throw std::logic_error(
@@ -1845,6 +1855,10 @@ Json QuestScriptRuntime::ProbeStartup(
     return probe.Result(&blocked);
   } catch (const StartupExercised&) {
     return probe.Result(nullptr);
+  } catch (const CampaignReferenceBinding::Missing& missing) {
+    const StartupBlocked block{ "reference.materialization", missing.what(),
+                                missing.original };
+    return probe.Result(&block);
   } catch (const std::runtime_error& error) {
     // Native fragment errors can be prefixed with the owning script/function.
     // Only recognized capability gates are attributed to the quest. Missing
@@ -2623,7 +2637,22 @@ bool QuestScriptRuntime::Execute(
         throw std::runtime_error("Location conditions require a location "
                                  "alias without keyword effects");
       const auto stateKey = questKey(id) + "/alias:" + std::to_string(def.id);
+      const bool registeredFixed = startup && startup->sequenceRegistration &&
+        id == questId && (def.Has("ALUA") || def.Has("ALFR"));
+      const auto label = "Alias " + std::to_string(def.id) + " (" + def.name + ")";
       auto validateTarget = [&](uint32_t target) {
+        if (registeredFixed) {
+          const auto source = world.GetEspm().GetBrowser().LookupById(target);
+          if (target != 0x14 &&
+              (!source.rec || source.rec->IsDeleted() ||
+               (source.rec->GetType() != "ACHR" && source.rec->GetType() != "REFR")))
+            throw StartupBlocked{ "alias.fill.forced-reference", label + " has no winning placed reference" };
+          auto& copy = CampaignReferenceBinding::Resolve(actor, target);
+          const auto& physical = QuestJournal::ReadReference(actor, copy);
+          if (physical.isDeleted || (physical.isDisabled && !(def.flags & 0x80)) ||
+              (copy.AsActor() && physical.isDead && !(def.flags & 0x10)))
+            throw StartupBlocked{ "alias.fill.reference-state", label + " cannot bind the private copy in its current state" };
+        }
         auto resolved = resolve(target);
         const auto* form = dynamic_cast<CampaignFormObject*>(resolved.get());
         if (!form)
@@ -2686,7 +2715,12 @@ bool QuestScriptRuntime::Execute(
         if (base == 0x7) {
           target = 0x14;
         } else {
+          if (registeredFixed && !IsAuthoredUniqueNpc(world, base))
+            throw StartupBlocked{ "alias.fill.unique-actor",
+                                  label + " has no unambiguous unique NPC base" };
           const auto& placements = world.GetEspm().GetPlacedActorsByBase(base);
+          if (registeredFixed && placements.size() != 1)
+            throw StartupBlocked{ "alias.fill.unique-actor", label + " has no unambiguous winning placement" };
           if (!placements.empty()) {
             if (placements.size() != 1)
               throw std::runtime_error(
@@ -3315,7 +3349,8 @@ bool QuestScriptRuntime::Execute(
       std::set<uint32_t> filled;
       for (const auto& def : startup->aliases.aliases) {
         const auto member =
-          CheckStartupAlias(def, record, startup->dialogue != nullptr);
+          CheckStartupAlias(def, record, startup->dialogue != nullptr,
+                            startup->sequenceRegistration != nullptr);
         const auto unique =
           DialogueUniqueBase(def, record, startup->dialogue != nullptr);
         if (member || unique) {
@@ -3348,7 +3383,9 @@ bool QuestScriptRuntime::Execute(
         const auto value = aliasTarget(*alias);
         const bool reused = static_cast<IGameObject*>(value) &&
           !filled.insert(formId(value)).second;
-        if (reused && !(unique && (def.flags & 8)))
+        const bool fixed = startup->sequenceRegistration &&
+          (def.Has("ALUA") || def.Has("ALFR"));
+        if (reused && !((unique || fixed) && (def.flags & 8)))
           throw StartupBlocked{ "alias.reuse",
                                 "Multiple aliases select the same target" };
         if (unique)

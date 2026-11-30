@@ -4020,6 +4020,81 @@ TEST_CASE("A new-game SEQ probe remaps its original plugin word",
   REQUIRE_THROWS(run());
   REQUIRE(QuestJournal::Snapshot(owner) == before);
 
+  SECTION("Registered unique alias still requires authored reservation semantics")
+  {
+    constexpr uint32_t quest = 0xd9393; // FreeformCaravansA
+    QuestScriptRuntime::SequenceRegistration reg{ "Skyrim.esm", quest };
+    owner.SetPropertyValueDump(QuestJournal::kEnabled,
+                               R"(["d9393:Skyrim.esm"])", false, false);
+    const auto before = QuestJournal::Snapshot(owner);
+    const auto result = QuestScriptRuntime::ProbeStartup(owner, quest, 0, {}, nullptr, &reg);
+    REQUIRE(result.at("blocker").at("code") == "alias.reserve");
+    REQUIRE_FALSE(result.at("blocker").contains("requiredReference"));
+    REQUIRE(QuestJournal::Snapshot(owner) == before);
+  }
+
+  SECTION("Registered forced alias uses the owner's winning placed reference")
+  {
+    constexpr uint32_t quest = 0xd5602; // dunCragslaneQST, a single ALFR
+    constexpr uint32_t original = 0xd55d1;
+    QuestScriptRuntime::SequenceRegistration reg{ "Skyrim.esm", quest };
+    owner.SetPropertyValueDump(QuestJournal::kEnabled,
+                               R"(["d5602:Skyrim.esm"])", false, false);
+    server.worldState.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+      (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa").string().c_str()));
+    const auto scripts = QuestScriptRuntime::LoadScripts(server.worldState);
+    const auto probe = [&] {
+      return QuestScriptRuntime::ProbeStartup(owner, quest, 0, scripts, nullptr, &reg);
+    };
+    const auto before = QuestJournal::Snapshot(owner);
+    const auto missing = probe();
+    REQUIRE(missing.at("blocker").at("requiredReference") == original);
+    const uint32_t otherId = ownerId + 1;
+    server.CreateActor(otherId, { 1, 2, 3 }, 0, 0x3c);
+    auto& other = server.worldState.GetFormAt<MpActor>(otherId);
+    other.SetWorldInstance("campaign:" + std::to_string(otherId) + ":startup");
+    CampaignReferenceFactory::Ensure(other, { original }, 1);
+    REQUIRE(probe() == missing);
+    CampaignReferenceFactory::Ensure(owner, { original }, 1);
+    auto& copy = CampaignReferenceBinding::Resolve(owner, original);
+    REQUIRE(&copy != &CampaignReferenceBinding::Resolve(other, original));
+    const auto filled = probe();
+    INFO(filled.dump());
+    REQUIRE(filled.at("status") == "startup-exercised");
+    copy.Disable();
+    REQUIRE(probe().at("blocker").at("code") == "alias.fill.reference-state");
+    REQUIRE(QuestJournal::Snapshot(owner) == before);
+  }
+
+  SECTION("Registered unique alias requires its authored NPC placement")
+  {
+    constexpr uint32_t quest = 0x02013768; // DLC1DialogueDexionLore
+    constexpr uint32_t base = 0x020058b0;
+    QuestScriptRuntime::SequenceRegistration reg{ "Dawnguard.esm", 0x02013768 };
+    owner.SetPropertyValueDump(QuestJournal::kEnabled,
+                               R"(["13768:Dawnguard.esm"])", false, false);
+    server.worldState.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+      (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa").string().c_str()));
+    const auto scripts = QuestScriptRuntime::LoadScripts(server.worldState);
+    const auto probe = [&] {
+      return QuestScriptRuntime::ProbeStartup(owner, quest, 0, scripts, nullptr, &reg);
+    };
+    const auto& refs = server.worldState.GetEspm().GetPlacedActorsByBase(base);
+    REQUIRE(refs.size() == 1);
+    const auto before = QuestJournal::Snapshot(owner);
+    const auto missing = probe();
+    INFO(missing.dump());
+    REQUIRE(missing.at("blocker").at("requiredReference") == refs.front());
+    CampaignReferenceFactory::Ensure(owner, { refs.front() }, 1);
+    auto& copy = CampaignReferenceBinding::Resolve(owner, refs.front());
+    REQUIRE(copy.GetBaseId() == base);
+    copy.Disable(); // This original alias explicitly allows disabled targets.
+    const auto filled = probe();
+    INFO(filled.dump());
+    REQUIRE(filled.at("status") == "startup-exercised");
+    REQUIRE(QuestJournal::Snapshot(owner) == before);
+  }
+
   SECTION("An original startup fragment reports the exact missing placed copy")
   {
     auto& world = server.worldState;
