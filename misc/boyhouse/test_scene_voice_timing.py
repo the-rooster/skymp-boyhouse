@@ -44,9 +44,13 @@ def bsa(entries):
     return header + table + blocks + names + payloads
 
 
-def info(raw, extra=b"", flags=0):
-    response = bytes(12) + b"\x01" + bytes(11)
-    return record(b"INFO", raw, field(b"ENAM", bytes(4)) + field(b"TRDT", response) + extra, flags)
+def info(raw, extra=b"", flags=0, numbers=(1,)):
+    responses = b"".join(field(b"TRDT", bytes(12) + bytes([n]) + bytes(11)) for n in numbers)
+    return record(b"INFO", raw, field(b"ENAM", bytes(4)) + responses + extra, flags)
+
+
+def shared(raw, target, extra=b""):
+    return info(raw, field(b"DNAM", struct.pack("<I", target)) + extra, numbers=())
 
 
 def topic(raw, infos, count=1):
@@ -111,6 +115,70 @@ class VoiceTimingTests(unittest.TestCase):
         self.assertFalse(index["topics"])
         self.assertEqual(skipped, {"100:Skyrim.esm": "unsupported-voice-resource"})
 
+    def test_clean_dlc_shared_response_uses_provider_plugin_and_voice(self):
+        self.append(MASTERS[2], topic(0x01000300, shared(0x01000301, 0x200)))
+        index, skipped = generate(self.data, ["300:Dawnguard.esm"])
+        self.assertEqual(index["topics"], {"300:Dawnguard.esm": 114})
+        self.assertFalse(skipped)
+        # A separate payload keyed to the wrapper leaves the winning asset ambiguous.
+        self.archive.write_bytes(bsa(self.entries + [(r"sound\voice\dawnguard.esm\voiceone",
+                                                      "quest_00000301_1.fuz", fuz())]))
+        index, skipped = generate(self.data, ["300:Dawnguard.esm"])
+        self.assertFalse(index["topics"])
+        self.assertEqual(skipped["300:Dawnguard.esm"], "unsupported-voice-resource")
+
+    def test_unknown_nested_cyclic_overridden_or_mixed_shared_data_stay_out(self):
+        self.append(MASTERS[0], topic(0x310, shared(0x311, 0x200)) +
+                    topic(0x320, shared(0x321, 0x311)) + topic(0x330, shared(0x331, 0x332)) +
+                    topic(0x340, shared(0x341, 0x342) + shared(0x342, 0x341), 2) +
+                    topic(0x350, shared(0x351, 0x200, field(b"NAM1", b"mixed"))) +
+                    topic(0x360, shared(0x361, 0x201)) +
+                    topic(0x370, shared(0x371, 0x200, field(b"DNAM", bytes(4)))) +
+                    topic(0x380, shared(0x381, 0xff000200)))
+        self.append(MASTERS[1], group(info(0x201), 7, 0x100))
+        selected = [f"{n:x}:Skyrim.esm" for n in range(0x320, 0x390, 0x10)]
+        index, skipped = generate(self.data, selected)
+        self.assertFalse(index["topics"])
+        self.assertEqual(skipped, dict.fromkeys(selected, "unsupported-info-response"))
+
+    def test_sequence_report_keeps_authored_order_separate_voices_and_ineligible_clock(self):
+        self.append(MASTERS[0], topic(0x410, info(0x411, numbers=(2, 1)) + shared(0x412, 0x201), 2))
+        folder = r"sound\voice\skyrim.esm"
+        entries = [(folder + "\\" + voice, f"q_00000411_{n}.fuz", fuz(size))
+                   for voice, n, size in (("one", 1, 400), ("two", 2, 800), ("two", 1, 200), ("one", 2, 100))]
+        self.archive.write_bytes(bsa(self.entries + entries))
+        report = {}
+        key = "410:Skyrim.esm"
+        index, skipped = generate(self.data, [key], sequence_report=report)
+        self.assertEqual(index["topics"], {})
+        self.assertEqual(skipped[key], "unverified-inter-response-timing")
+        self.assertEqual(report["sources"], index["sources"])
+        self.assertNotIn("topics", report)
+        direct, shared_variant = report["sequences"][key]
+        self.assertEqual(direct["responseNumbers"], [2, 1])
+        self.assertEqual(direct["voices"], {"one": {"clipMs": [2, 5], "sumOfClipMs": 7},
+                                           "two": {"clipMs": [10, 3], "sumOfClipMs": 13}})
+        self.assertEqual(shared_variant["assetInfo"], "201:Skyrim.esm")
+        self.assertEqual(shared_variant["info"], "412:Skyrim.esm")
+        self.assertEqual(generate(self.data, [key])[0]["topics"], {})
+        cases = [(entries[:-1], "missing-voice-resource"),
+                 (entries + [(folder + r"\one", "alt_00000411_1.fuz", fuz())], "unsupported-voice-resource"),
+                 (entries + [(folder + r"\two", "alt_01000411_1.fuz", fuz())], "unsupported-voice-resource")]
+        for alternatives, reason in cases:
+            with self.subTest(reason=reason):
+                self.archive.write_bytes(bsa(self.entries + alternatives))
+                index, skipped = generate(self.data, [key], sequence_report=report)
+                self.assertFalse(index["topics"])
+                self.assertEqual(skipped[key], reason)
+                self.assertFalse(report["sequences"])
+
+    def test_duplicate_prefix_on_single_clip_preserves_longest_measured_variant(self):
+        self.archive.write_bytes(bsa(self.entries + [(r"sound\voice\skyrim.esm\voiceone", "alt_00000200_1.fuz",
+                                                      fuz(20000))]))
+        index, skipped = generate(self.data, ["100:Skyrim.esm"])
+        self.assertEqual(index["topics"], {"100:Skyrim.esm": 227})
+        self.assertFalse(skipped)
+
     def test_reject_unknown_xwma_formats_counts_and_truncation(self):
         v = fuz(2)
         self.assertEqual(duration_ms(v), 1)
@@ -127,4 +195,12 @@ class VoiceTimingTests(unittest.TestCase):
                "--topic", "100:Dawnguard.esm", "--topic", "100:dawnguard.esm"]
         subprocess.run(cmd, check=True, capture_output=True)
         self.assertEqual(json.loads(output.read_text())["topics"], {"100:Skyrim.esm": 114, "100:Dawnguard.esm": 23})
+        sequences = self.data / "sequences.json"
+        subprocess.run(cmd + ["--response-sequences", str(sequences)], check=True, capture_output=True)
+        self.assertEqual(json.loads(sequences.read_text())["sequences"], {})
+        self.assertNotIn("topics", json.loads(sequences.read_text()))
+        before = output.read_bytes()
+        collision = subprocess.run(cmd + ["--response-sequences", str(output)], capture_output=True)
+        self.assertNotEqual(collision.returncode, 0)
+        self.assertEqual(before, output.read_bytes())
         self.assertRaises(ValueError, descriptor, "../bad")

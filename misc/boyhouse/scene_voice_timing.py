@@ -3,10 +3,12 @@
 Use --all-scene-topics for bulk discovery, --topic 17f2b:Skyrim.esm for selected
 topics, or --topic-file for a newline-delimited list of those descriptors. Each
 indexed value is the longest encoded English response in milliseconds, rounded
-up. No speech, subtitles or game files are written to the index.
+up. --response-sequences writes separate per-voice clip measurements for
+complete multi-response topics. Neither file contains speech or subtitles.
 """
 import argparse
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
@@ -60,22 +62,39 @@ def scene_topics(fields, origins):
     return topics if kind is None else set()
 
 
-def response_number(fields):
-    # Shared INFO, continuations, sound overrides, legacy response formats and
-    # unrecognized playback features cannot be timed from one local FUZ.
-    if any(tag not in INFO_FIELDS for tag, _ in fields):
-        return None
+@dataclass(frozen=True)
+class Info:
+    topic: str
+    numbers: tuple = ()
+    shared: str = None
+
+
+def response_info(topic, fields, origins):
     flags = [v for tag, v in fields if tag == b"ENAM"]
-    if len(flags) != 1 or len(flags[0]) != 4 or int.from_bytes(flags[0][:2], "little") & ~0x226:
-        return None
+    if (any(tag not in INFO_FIELDS and tag != b"DNAM" for tag, _ in fields) or
+            len(flags) != 1 or len(flags[0]) != 4 or int.from_bytes(flags[0][:2], "little") & ~0x226):
+        return Info(topic)
+
+    links = [v for tag, v in fields if tag == b"DNAM"]
+    if links:
+        if (len(links) != 1 or len(links[0]) != 4 or
+                any(tag in (b"TRDT", b"NAM1", b"NAM2", b"NAM3") for tag, _ in fields)):
+            return Info(topic)
+        raw = int.from_bytes(links[0], "little")
+        return Info(topic, shared=stable_id(raw, origins)) if raw and raw >> 24 < len(origins) else Info(topic)
+
     records = [v for tag, v in fields if tag == b"TRDT"]
-    if len(records) != 1 or len(records[0]) != 24 or any(records[0][16:20]):
-        return None
-    return records[0][12] or None
+    if not records or any(len(v) != 24 or any(v[16:20]) for v in records):
+        return Info(topic)
+    numbers = tuple(v[12] for v in records)
+    if not all(numbers) or len(set(numbers)) != len(numbers):
+        return Info(topic)
+    return Info(topic, numbers)
 
 
 def catalog(data):
     scenes, topics, infos = {}, {}, {}
+    live_topics = set()
     for name in MASTERS:
         path = data / name
         with path.open("rb") as stream:
@@ -95,6 +114,10 @@ def catalog(data):
                 if tag == "SCEN":
                     scenes[key] = set() if deleted else scene_topics(fields, origins)
                 elif tag == "DIAL":
+                    if deleted:
+                        live_topics.discard(key)
+                    else:
+                        live_topics.add(key)
                     counts = [v for k, v in fields if k == b"TIFC"]
                     topics[key] = (int.from_bytes(counts[0], "little") if not deleted and
                                    len(counts) == 1 and len(counts[0]) == 4 and
@@ -107,9 +130,8 @@ def catalog(data):
                     parent = stable_id(groups[-1][1], origins)
                     # Overridden responses require resolving the override's voice
                     # assets/loose files. Omit these until provenance is known.
-                    number = response_number(fields) if origins[raw >> 24] == name else None
-                    infos[key] = (parent, number)
-    return scenes, topics, infos
+                    infos[key] = response_info(parent, fields, origins) if origins[raw >> 24] == name else Info(parent)
+    return scenes, topics, {key: info for key, info in infos.items() if info.topic in live_topics}
 
 
 def duration_ms(fuz):
@@ -167,18 +189,27 @@ def digest(path):
         return {"file": path.name, "sha256": checksum.hexdigest()}
 
 
-def generate(data, requested, all_scene_topics=False):
+def generate(data, requested, all_scene_topics=False, *, sequence_report=None):
     scenes, counts, infos = catalog(data)
     requested = {descriptor(key) for key in requested}
     if all_scene_topics:
         for used in scenes.values():
             requested.update(used)
     children = defaultdict(list)
-    expected = {}
-    for info, (topic, number) in infos.items():
-        if topic in requested:
-            children[topic].append(info.lower())
-            expected[info.lower()] = number
+    providers = {}
+    watched = {}
+    for key, info in infos.items():
+        if info.topic not in requested:
+            continue
+        children[info.topic].append(key)
+        watched[key.lower()] = key
+        # DNAM supplies response data, while the referring INFO remains the
+        # engine's eligibility candidate. Only resolve a single unambiguous
+        # link to a winning direct provider with supported response fields.
+        provider = info.shared or key
+        if provider in infos and infos[provider].numbers:
+            providers[key] = provider
+            watched[provider.lower()] = provider
     archives = sorted((int(m[1]), p) for p in data.iterdir() if (m := VOICE_ARCHIVE.fullmatch(p.name)))
     if not archives or [i for i, _ in archives] != list(range(len(archives))):
         raise ValueError("Expected contiguous stock Skyrim - Voices_enN.bsa archives starting at zero")
@@ -187,35 +218,89 @@ def generate(data, requested, all_scene_topics=False):
             for voice in directory.iterdir():
                 if voice.name.lower() == "voice" and voice.is_dir() and any(p.is_file() for p in voice.rglob("*")):
                     raise ValueError("Loose voice assets present; source precedence is unknown")
-    durations, blocked = defaultdict(list), set()
+    durations = defaultdict(lambda: defaultdict(dict))
+    blocked = set()
+
     def selected(folder, name):
         asset = voice_asset(folder, name)
-        return asset is not None and asset[0] in expected
+        return asset is not None and asset[0] in watched
+
     for _, archive in archives:
         for folder, filename, payload in bsa_members(archive, selected):
-            info, number, extension, prefix = voice_asset(folder, filename)
-            if extension != "fuz" or prefix or number != expected[info]:
-                blocked.add(info)
+            resource, number, extension, prefix = voice_asset(folder, filename)
+            key = watched[resource]
+            voice = folder.rsplit("\\", 1)[1]
+            clips = durations[key][voice]
+            # Files on a DNAM wrapper or with an unexpected ordinal have
+            # ambiguous provenance. For a single response the longest matching
+            # file still bounds all recorded variants. A multi-response report
+            # requires one unambiguous sequence per voice.
+            numbers = infos[key].numbers
+            if extension != "fuz" or prefix or number not in numbers or (len(numbers) > 1 and number in clips):
+                blocked.add(key)
                 continue
             try:
-                durations[info].append(duration_ms(payload))
+                clips[number] = max(clips.get(number, 0), duration_ms(payload))
             except ValueError:
-                blocked.add(info)
-    timed, skipped = {}, {}
+                blocked.add(key)
+
+    complete = {
+        key for key, voices in durations.items() if voices and
+        all(len(clips) == len(infos[key].numbers) for clips in voices.values())
+    }
+    timed, skipped, sequences = {}, {}, {}
     for topic in sorted(requested):
         rows = children[topic]
         if not rows or counts.get(topic) != len(rows):
             skipped[topic] = "missing-or-inconsistent-topic-children"
-        elif any(expected[i] is None for i in rows):
+            continue
+        if any(key not in providers for key in rows):
             skipped[topic] = "unsupported-info-response"
-        elif any(i in blocked for i in rows):
+            continue
+        if any(key in blocked or providers[key] in blocked for key in rows):
             skipped[topic] = "unsupported-voice-resource"
-        elif any(not durations[i] for i in rows):
+            continue
+        assets = {providers[key] for key in rows}
+        if not assets.issubset(complete):
             skipped[topic] = "missing-voice-resource"
-        else:
-            timed[topic] = max(max(durations[i]) for i in rows)
+            continue
+        if any(len(infos[key].numbers) > 1 for key in assets):
+            # A clip sum measures encoded media. The archive does not time a
+            # live engine's transition to the next response in the same INFO.
+            skipped[topic] = "unverified-inter-response-timing"
+            if sequence_report is not None:
+                variants = []
+                for key in sorted(rows):
+                    provider = providers[key]
+                    numbers = infos[provider].numbers
+                    voices = {}
+                    for voice, clips in sorted(durations[provider].items()):
+                        ordered = [clips[number] for number in numbers]
+                        voices[voice] = {"clipMs": ordered, "sumOfClipMs": sum(ordered)}
+                    variants.append({"info": key, "assetInfo": provider,
+                                     "responseNumbers": list(numbers), "voices": voices})
+                sequences[topic] = variants
+            continue
+        timed[topic] = max(clips[infos[key].numbers[0]] for key in assets for clips in durations[key].values())
+
     sources = [digest(data / name) for name in MASTERS] + [digest(path) for _, path in archives]
+    if sequence_report is not None:
+        sequence_report.update({"schemaVersion": 1, "kind": "english-encoded-response-sequences",
+                                "language": "en", "sources": sources, "sequences": sequences})
     return {"schemaVersion": 1, "language": "en", "sources": sources, "topics": timed}, skipped
+
+
+def write_json(path, document):
+    # A failed build must leave a previously usable server index intact.
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write((json.dumps(document, separators=(",", ":")) + "\n").encode())
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
 
 def main():
@@ -225,6 +310,8 @@ def main():
     parser.add_argument("--topic", action="append", default=[])
     parser.add_argument("--topic-file", "--topic-list", type=Path, help="One hexadecimal topic:master descriptor per line")
     parser.add_argument("--all-scene-topics", action="store_true")
+    parser.add_argument("--response-sequences", type=Path,
+                        help="Optional separate report of complete multi-response audio, excluded from timed slots")
     args = parser.parse_args()
     try:
         topics = args.topic
@@ -232,17 +319,13 @@ def main():
             topics += [line.strip() for line in args.topic_file.read_text().splitlines() if line.strip()]
         if not topics and not args.all_scene_topics:
             parser.error("Specify --topic, --topic-file, or --all-scene-topics")
-        index, skipped = generate(args.data_dir, topics, args.all_scene_topics)
-        # A failed build must leave a previously usable server index intact.
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=args.output.parent, delete=False) as stream:
-                temporary = Path(stream.name)
-                stream.write((json.dumps(index, separators=(",", ":")) + "\n").encode())
-            temporary.replace(args.output)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        if args.response_sequences and args.response_sequences.resolve() == args.output.resolve():
+            parser.error("Response sequences and the server timing index require separate files")
+        sequences = {} if args.response_sequences else None
+        index, skipped = generate(args.data_dir, topics, args.all_scene_topics, sequence_report=sequences)
+        if args.response_sequences:
+            write_json(args.response_sequences, sequences)
+        write_json(args.output, index)
         print(f"Indexed {len(index['topics'])} topics. Skipped {len(skipped)}: {dict(Counter(skipped.values()))}", file=sys.stderr)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
