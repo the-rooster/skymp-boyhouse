@@ -2,6 +2,7 @@
 #include "CampaignReferenceBinding.h"
 #include "QuestJournal.h"
 #include "QuestScriptRuntime.h"
+#include "CampaignConditionNpc.h"
 #include "TestUtils.hpp"
 #include "libespm/NPC_.h"
 #include <algorithm>
@@ -50,7 +51,8 @@ CampaignCondition Compile(const espm::CTDA& data)
 struct ConditionFixture
 {
   PartOne server;
-  MpActor *owner, *guest, *stranger, *npc;
+  MpActor *owner, *guest, *stranger;
+  CampaignConditionNpc* npc;
 
   ConditionFixture()
   {
@@ -83,15 +85,15 @@ struct ConditionFixture
     return actor;
   }
 
-  MpActor& AddNpc(MpActor& campaign, uint32_t original, uint32_t base,
+  CampaignConditionNpc& AddNpc(MpActor& campaign, uint32_t original, uint32_t base,
                   uint32_t id)
   {
     server.worldState.AddForm(
-      std::make_unique<MpActor>(
+      std::make_unique<CampaignConditionNpc>(
         LocationalData{ { 1, 2, 3 }, {}, FormDesc::Tamriel() },
         FormCallbacks::DoNothing(), base),
       id);
-    auto& actor = server.worldState.GetFormAt<MpActor>(id);
+    auto& actor = server.worldState.GetFormAt<CampaignConditionNpc>(id);
     actor.SetWorldInstance(campaign.GetWorldInstance());
     actor.SetInventory(Inventory().AddItem(0xf, 3));
     CampaignReferenceBinding::Bind(campaign, original, actor);
@@ -378,19 +380,34 @@ TEST_CASE("Faction conditions validate skipped static targets and parameters",
     Clause(function, RunOn::QuestAlias, 0, 0, 0, kSonsFaction, 0, -1)));
 }
 
+TEST_CASE("Private corpse condition fixtures retain the generic death and reset guards",
+          "[Quest][CampaignConditions]")
+{
+  ConditionFixture f;
+  REQUIRE_THROWS_WITH(f.npc->SetIsDead(true),
+                      "Private actor death and reset require a campaign transaction");
+  REQUIRE_FALSE(f.npc->IsDead());
+  f.npc->RestoreCommittedDeath();
+  REQUIRE(f.npc->IsDead());
+  REQUIRE(f.npc->GetChangeForm().actorValues.healthPercentage == 0.f);
+  REQUIRE_THROWS_WITH(f.npc->SetIsDead(false),
+                      "Private actor death and reset require a campaign transaction");
+  REQUIRE(f.npc->IsDead());
+}
+
 TEST_CASE("Campaign conditions distinguish owner inventory and private copies",
           "[Quest][CampaignConditions]")
 {
   ConditionFixture f;
   f.guest->SetInventory(Inventory().AddItem(0xf, 99));
   auto& other = f.AddNpc(*f.stranger, kNpc, 0x13bbd, 0xff005011);
-  other.SetIsDead(true);
+  other.RestoreCommittedDeath();
   REQUIRE(
     f.Evaluate({ Compile(Clause(47, RunOn::Reference, 0x14, 10, 0, 0xf)) }));
   REQUIRE(
     f.Evaluate({ Compile(Clause(47, RunOn::Reference, kNpc, 3, 0, 0xf)) }));
   REQUIRE(f.Evaluate({ Compile(Clause(46, RunOn::Reference, kNpc)) }));
-  f.npc->SetIsDead(true);
+  f.npc->RestoreCommittedDeath();
   REQUIRE(f.Evaluate({ Compile(Clause(46, RunOn::Reference, kNpc, 1)) }));
   REQUIRE(f.Evaluate({ Compile(Clause(46, RunOn::Reference, 0x14)) }));
   REQUIRE_FALSE(f.server.worldState.LookupFormByIdNoLoad(kNpc));
@@ -692,15 +709,15 @@ TEST_CASE(
   ConditionFixture f;
   const bool reward = GENERATE(false, true);
   const auto before = QuestJournal::Snapshot(*f.owner);
-  REQUIRE_THROWS(QuestJournal::Atomic(*f.guest, [&] {
+  REQUIRE_THROWS_WITH(QuestJournal::Atomic(*f.guest, [&] {
     REQUIRE(CampaignCondition::Evaluate(
       { Compile(Clause(46, RunOn::Reference, kNpc)) }, f.Context()));
     f.Stage();
     if (reward)
       QuestJournal::EditInventory(
         *f.guest, *f.owner, [](Inventory& inv) { inv.AddItem(0xf, 50); });
-    f.npc->SetIsDead(true);
-  }));
+    f.npc->RestoreCommittedDeath();
+  }), "Campaign reference changed during execution");
   REQUIRE(f.npc->IsDead());
   REQUIRE(QuestJournal::Snapshot(*f.owner) == before);
   REQUIRE(f.owner->GetInventory().GetItemCount(0xf) == 10);
@@ -851,8 +868,7 @@ TEST_CASE("Owned MS13 death conditions resolve Lucan alias zero in the active "
   const bool dead = GENERATE(false, true);
   auto& lucan = f.AddNpc(*f.owner, kLucan, 0x1347a, 0xff005020);
   auto& other = f.AddNpc(*f.stranger, kLucan, 0x1347a, 0xff005021);
-  lucan.SetIsDead(dead);
-  other.SetIsDead(!dead);
+  (dead ? lucan : other).RestoreCommittedDeath();
   f.Fragment(10, 0, 1);
   f.Fragment(10, 1, 10);
   REQUIRE(f.Run(kMs13, 10));

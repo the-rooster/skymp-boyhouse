@@ -4,6 +4,7 @@
 #include "QuestJournal.h"
 #include "QuestScriptRuntime.h"
 #include "QuestVmState.h"
+#include "CampaignConditionNpc.h"
 #include "TestUtils.hpp"
 #include "libespm/RecordHeaderAccess.h"
 #include "papyrus-vm/Reader.h"
@@ -57,7 +58,8 @@ espm::CTDA LocationCondition(uint16_t function, uint32_t alias, uint32_t form)
 struct Fixture
 {
   PartOne server;
-  MpActor *owner, *guest, *stranger, *npc;
+  MpActor *owner, *guest, *stranger;
+  CampaignConditionNpc* npc;
 
   Fixture()
   {
@@ -88,15 +90,15 @@ struct Fixture
     return actor;
   }
 
-  MpActor& AddNpc(MpActor& campaign, uint32_t original, uint32_t base,
+  CampaignConditionNpc& AddNpc(MpActor& campaign, uint32_t original, uint32_t base,
                   uint32_t id)
   {
     server.worldState.AddForm(
-      std::make_unique<MpActor>(
+      std::make_unique<CampaignConditionNpc>(
         LocationalData{ { 1, 2, 3 }, {}, FormDesc::Tamriel() },
         FormCallbacks::DoNothing(), base),
       id);
-    auto& actor = server.worldState.GetFormAt<MpActor>(id);
+    auto& actor = server.worldState.GetFormAt<CampaignConditionNpc>(id);
     actor.SetWorldInstance(campaign.GetWorldInstance());
     actor.SetInventory(Inventory());
     CampaignReferenceBinding::Bind(campaign, original, actor);
@@ -384,12 +386,12 @@ TEST_CASE("Alias identity preserves OR short circuit and physical read guards",
   const auto before = QuestJournal::Snapshot(*f.owner);
   // The operand differs from the owner, but must still be a guarded read.
   context.resolveReferenceAlias = [](auto, auto) { return kNpc; };
-  REQUIRE_THROWS(QuestJournal::Atomic(*f.guest, [&] {
+  REQUIRE_THROWS_WITH(QuestJournal::Atomic(*f.guest, [&] {
     REQUIRE(CampaignCondition::Evaluate(
       { Compile(Clause(RunOn::Reference, 0x14, 0, -1, 0)) }, context));
     f.Reward();
-    f.npc->SetIsDead(true);
-  }));
+    f.npc->RestoreCommittedDeath();
+  }), "Campaign reference changed during execution");
   REQUIRE(QuestJournal::Snapshot(*f.owner) == before);
   REQUIRE(f.owner->GetInventory().GetItemCount(0xf) == 10);
   REQUIRE(f.npc->IsDead());
