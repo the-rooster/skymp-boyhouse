@@ -36,6 +36,20 @@ scenes marked to begin on quest start are detected from the winning SCEN record.
 Scene action flags and package references are read separately from the scene's
 own flags and parent quest. [TES5Edit SCEN definition](https://github.com/TES5Edit/TES5Edit/blob/dev-4.1.5/Core/wbDefinitionsTES5.pas#L9221-L9347)
 
+### Authored world activations
+
+The owning player can collect a private miscellaneous item by activating its subscribed reference. The server stages the inventory grant, the consumed copy and the original Papyrus effects in one campaign transaction. A rejected handler leaves the item available. A handler that advances a quest requires that campaign to have started it already. Guest transfers between two character inventories require a separate transaction model.
+
+The placed High Gate Ruins scroll, `000457AA`, supplies an original interaction for an already-running `dunHighGateRuinsQST`. Its `OnActivate` sets stage 90, completes objective 20 and displays objective 90. The source inventory can be regenerated from the owned masters and script archive.
+
+```sh
+python3 misc/boyhouse/quest_activation_sources.py --data-dir /game-data --output build/quest-activation-sources.json
+```
+
+The inventory identifies direct stage calls in explicitly attached `OnActivate` functions on winning placed REFRs. It resolves the handler's target quest and literal or bound integer stage, checks the winning quest defines that stage once, and retains the Papyrus state and activation-parent restriction. The five masters contain 107 such call sites on 76 placements, spanning 71 quest-stage pairs and 43 quests. Four placements have a MISC base, including the High Gate scroll and three Valthume vessels. Branches, scene progression, access to the placement and the rest of each quest need independent validation.
+
+The shipwreck quest's stage-100 fragment completes objective 10. The similarly named jewelry-box PEX requests stage 30 and objective 20 and has no winning attachment in the five masters. The five shipwreck DIALs have no INFO children. Trius's note supplies a BOOK without a quest script. Current evidence provides no ordinary player trigger for that stage.
+
 ### New-game registrations
 
 The five original SEQ members in the owned `Skyrim - Misc.bsa` list plugin-relative FormIDs. The scanner preserves each file's order and resolves each word against its source plugin's TES4 master list, including overrides. It fingerprints the source masters, archive and individual members. Run the registration inventory independently with `python3 misc/boyhouse/quest_start_sequences.py --data-dir /game-data`. The tested installation contains 421 words, of which 414 resolve to a winning live quest with the Start Game Enabled flag. The seven unresolved HearthFires words refer to slot 1, which its installed header assigns to Update.esm. Nine flagged quests have no exact registration, including seven HearthFires records. The report identifies each exception.

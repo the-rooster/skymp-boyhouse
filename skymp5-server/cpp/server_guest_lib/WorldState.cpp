@@ -93,6 +93,8 @@ struct WorldState::Impl
   std::function<void(MpActor&, bool)> afterCampaignVisibility;
   bool campaignVisibilityCommitting = false;
   std::optional<std::unordered_set<uint32_t>> campaignEnableLinks;
+  std::unordered_set<uint32_t> campaignActivationParents;
+  bool invalidActivationParent = false;
   struct PreparedSave
   {
     std::list<std::shared_ptr<SaveBatch>> batches;
@@ -286,6 +288,8 @@ void WorldState::AttachEspm(espm::Loader* espm_,
                             const FormCallbacksFactory& formCallbacksFactory_)
 {
   pImpl->campaignEnableLinks.reset();
+  pImpl->campaignActivationParents.clear();
+  pImpl->invalidActivationParent = false;
   espm = espm_;
   formCallbacksFactory = formCallbacksFactory_;
   espmCache.reset(new espm::CompressedFieldsCache);
@@ -630,7 +634,8 @@ void WorldState::SetCampaignVisibilityCallbacks(
 bool WorldState::HasCampaignEnableLinks(uint32_t original)
 {
   if (!pImpl->campaignEnableLinks) {
-    std::unordered_set<uint32_t> linked;
+    std::unordered_set<uint32_t> linked, activationParents;
+    bool invalidActivationParent = false;
     const auto& browser = GetEspm().GetBrowser();
     // Browser's REFR collection contains both placed REFR and ACHR records;
     // ACHR is not a separate GetRecordsByType query. Distinct resolves winning
@@ -642,6 +647,16 @@ bool WorldState::HasCampaignEnableLinks(uint32_t original)
       espm::RecordHeaderAccess::IterateFields(
         record.rec,
         [&](const char* tag, uint32_t size, const char* data) {
+          if (!std::memcmp(tag, "XAPR", 4)) {
+            uint32_t parent = 0;
+            if (size == sizeof(espm::REFR::ActivationParentInfo))
+              std::memcpy(&parent, data, sizeof(parent));
+            if (parent)
+              activationParents.insert(record.ToGlobalId(parent));
+            else
+              invalidActivationParent = true;
+            return;
+          }
           if (std::memcmp(tag, "XESP", 4))
             return;
           if (seen || size != 8)
@@ -657,9 +672,20 @@ bool WorldState::HasCampaignEnableLinks(uint32_t original)
         },
         GetEspmCache());
     }
+    pImpl->campaignActivationParents = std::move(activationParents);
+    pImpl->invalidActivationParent = invalidActivationParent;
     pImpl->campaignEnableLinks.emplace(std::move(linked));
   }
   return pImpl->campaignEnableLinks->contains(original);
+}
+
+bool WorldState::HasCampaignActivationChildren(uint32_t original)
+{
+  HasCampaignEnableLinks(
+    original); // Both relations share the winning-record scan.
+  if (pImpl->invalidActivationParent)
+    throw std::runtime_error("Invalid campaign activation-parent metadata");
+  return pImpl->campaignActivationParents.contains(original);
 }
 
 void WorldState::ValidateCampaignFactions(const std::vector<Faction>& factions)
@@ -775,6 +801,8 @@ std::shared_ptr<const SaveReceipt> WorldState::CommitCampaignInventory(
     auto& entry = prepare(*change.reference);
     entry.visibilityChanged = entry.live.isDisabled != change.disabled;
     entry.live.isDisabled = change.disabled;
+    if (change.harvested)
+      entry.live.isHarvested = *change.harvested;
   }
   std::set<uint32_t> factionIds;
   for (const auto& change : factions) {

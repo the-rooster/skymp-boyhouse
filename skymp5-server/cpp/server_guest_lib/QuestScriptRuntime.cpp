@@ -2056,6 +2056,20 @@ void QuestScriptRuntime::ExecuteReferenceLoad(
   Execute(actor, 0, 0, {}, scripts, original);
 }
 
+void QuestScriptRuntime::CollectMiscItem(MpActor& actor,
+                                         MpObjectReference& target,
+                                         bool defaultOnly)
+{
+  const auto context = ReadInteraction(&actor, target, "OnActivate", actor);
+  if (&QuestJournal::Owner(actor) != &actor || context.source != 0x14)
+    throw std::runtime_error(
+      "Private pickup requires the collecting campaign owner");
+  Execute(actor, 0, 0, {}, LoadCampaignScripts(*actor.GetParent()),
+          context.target, "OnActivate", context.source, nullptr, {}, false, {},
+          {}, {}, nullptr, nullptr,
+          defaultOnly ? Pickup::DefaultOnly : Pickup::Activate);
+}
+
 void QuestScriptRuntime::ExecuteReferenceEvent(MpObjectReference& target,
                                                const char* eventName,
                                                const VarValue* arguments,
@@ -2129,7 +2143,8 @@ bool QuestScriptRuntime::Execute(
   std::optional<QuestJobState::Completion> completion, bool fixtureAwait,
   const std::map<uint32_t, espm::QuestScriptData>& overrides,
   const std::string& contentManifest, const QuestJobClock& clock,
-  std::optional<QuestJobTimerAnchor>* timerAnchor, StartupProbe* startup)
+  std::optional<QuestJobTimerAnchor>* timerAnchor, StartupProbe* startup,
+  Pickup pickup)
 {
   if (!actor.GetParent())
     throw std::runtime_error("Unregistered campaign actor");
@@ -3081,6 +3096,10 @@ bool QuestScriptRuntime::Execute(
       return execution;
     };
     execute = [&](uint32_t targetId, uint16_t targetStage, bool managedEntry) {
+      if (pickup != Pickup::None &&
+          QuestJournal::Get(actor, targetId).at("running") != true)
+        throw std::runtime_error(
+          "Item activation requires the authored quest to have started");
       if (++depth > 128) {
         --depth;
         throw std::runtime_error("Quest stage recursion limit exceeded");
@@ -3665,8 +3684,14 @@ bool QuestScriptRuntime::Execute(
         }
       }
     } else if (referenceEvent && !job) {
-      dispatchReferenceEvent(loadedReference, referenceEvent,
-                             { VarValue(resolve(eventSource).get()) }, true);
+      if (pickup != Pickup::None) {
+        const auto count = QuestJournal::CollectMiscItem(actor, *loaded);
+        inventoryEvents.push_back(
+          { 0x14, loaded->GetBaseId(), count, 0, true });
+      }
+      if (pickup != Pickup::DefaultOnly)
+        dispatchReferenceEvent(loadedReference, referenceEvent,
+                               { VarValue(resolve(eventSource).get()) }, true);
       changed = true;
     } else if (loadedReference && !job) {
       if (!QuestJournal::ReferenceInitialized(actor, loadedReference)) {

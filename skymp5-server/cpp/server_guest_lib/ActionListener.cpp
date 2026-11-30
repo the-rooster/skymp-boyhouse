@@ -858,6 +858,11 @@ void ActionListener::OnActivate(const RawMessageData& rawMsgData,
     return;
   }
 
+  if (targetPtr->GetDynamicFields().GetValueDump(
+        CampaignReferenceBinding::kProperty) != "null" &&
+      (msg.data.caster != 0x14 || !targetPtr->GetListeners().count(ac)))
+    return; // A network request represents the subscribing player's own
+            // action.
   targetPtr->Activate(
     msg.data.caster == 0x14 ? *ac
                             : partOne.worldState.GetFormAt<MpObjectReference>(

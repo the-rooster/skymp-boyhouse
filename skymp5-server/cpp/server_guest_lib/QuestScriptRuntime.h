@@ -125,6 +125,8 @@ public:
   // Synchronous native interaction ingress. Only supported one-reference
   // events are accepted; native objects never enter the isolated VM. Guests
   // act as PlayerRef in the owner's history, just like Game.GetPlayer().
+  static void CollectMiscItem(MpActor& actor, MpObjectReference& target,
+                              bool defaultOnly);
   static void ExecuteReferenceEvent(MpObjectReference& target,
                                     const char* eventName,
                                     const VarValue* arguments, size_t count);
@@ -138,6 +140,12 @@ private:
   static void StartNewGameStage(MpActor& owner, const QuestBirthStage& birth,
                                 const std::vector<PexScript::Lazy>& scripts);
   struct StartupProbe;
+  enum class Pickup
+  {
+    None,
+    Activate,
+    DefaultOnly
+  };
   static bool Execute(
     MpActor& actor, uint32_t questId, uint16_t stage,
     const espm::QuestScriptData& metadata,
@@ -149,5 +157,5 @@ private:
     const std::map<uint32_t, espm::QuestScriptData>& overrides = {},
     const std::string& contentManifest = {}, const QuestJobClock& clock = {},
     std::optional<QuestJobTimerAnchor>* timerAnchor = nullptr,
-    StartupProbe* startup = nullptr);
+    StartupProbe* startup = nullptr, Pickup pickup = Pickup::None);
 };
