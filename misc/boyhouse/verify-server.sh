@@ -21,6 +21,9 @@ node misc/boyhouse/guest-restart-smoke.cjs
 # Exercise every non-deleted winning QUST against original records and scripts.
 node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.json \
   --output build/quest-startup.json --markdown build/quest-startup.md
+# Exercise startup only for quests registered by the installed original SEQ files.
+node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.json \
+  --scenario new-game-sequence --output build/quest-new-game.json --markdown build/quest-new-game.md
 # Deliver ADIA to an isolated NPC pair and compare the same winning records.
 node misc/boyhouse/quest-startup-runner.cjs --catalog build/quest-dependencies.json \
   --scenario actor-dialogue --contrast build/quest-startup.json \
@@ -35,6 +38,7 @@ if [[ -n "${BOYHOUSE_DIALOGUE_TIMINGS:-}" ]]; then
   replay_timing=(--timing-index "$BOYHOUSE_DIALOGUE_TIMINGS")
   node misc/boyhouse/protocol-smoke.cjs --projection --scene-phases
   node misc/boyhouse/protocol-smoke.cjs --projection --story-phases
+  node misc/boyhouse/protocol-smoke.cjs --projection --dialogue --community --story-parties
 fi
 node misc/boyhouse/scene-replay-smoke.cjs --fixtures build/scene-replay-fixtures.json \
   --out build/scene-replay-report.json "${replay_timing[@]}"
