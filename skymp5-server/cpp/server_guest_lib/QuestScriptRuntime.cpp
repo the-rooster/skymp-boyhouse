@@ -1,5 +1,4 @@
 #include "QuestScriptRuntime.h"
-#include "QuestNewGameStarts.h"
 #include "ActorDialogueConditions.h"
 #include "CampaignCondition.h"
 #include "CampaignFactionApi.h"
@@ -8,9 +7,11 @@
 #include "CampaignReferenceQueryApi.h"
 #include "CampaignReferenceScripts.h"
 #include "CampaignWorldStateApi.h"
+#include "LocationalDataUtils.h"
 #include "MpActor.h"
 #include "QuestJobContent.h"
 #include "QuestJournal.h"
+#include "QuestNewGameStarts.h"
 #include "QuestVmState.h"
 #include "StoryQuestSchedule.h"
 #include "StorySceneQuestEnd.h"
@@ -621,28 +622,24 @@ uint32_t BindActorDialogue(MpActor& owner,
     browser.LookupById(owner.GetCellOrWorld().ToFormId(world.espmFiles));
   if (!cell.rec || cell.rec->IsDeleted() || cell.rec->GetType() != "CELL")
     throw std::invalid_argument("Actor dialogue requires a shared interior cell");
-  std::optional<uint32_t> location;
   std::optional<bool> interior;
   espm::RecordHeaderAccess::IterateFields(
     cell.rec, [&](const char* tag, uint32_t size, const char* bytes) {
-      if (!std::memcmp(tag, "XLCN", 4)) {
-        if (size != 4 || location)
-          throw std::runtime_error("Invalid dialogue cell location field");
-        uint32_t raw;
-        std::memcpy(&raw, bytes, sizeof(raw));
-        location = raw ? cell.ToGlobalId(raw) : 0;
-      } else if (!std::memcmp(tag, "DATA", 4)) {
+      if (!std::memcmp(tag, "DATA", 4)) {
         if ((size != 1 && size != 2) || interior.has_value())
           throw std::runtime_error("Invalid dialogue cell flags");
         interior = (static_cast<uint8_t>(*bytes) & 1) != 0;
       }
     }, world.GetEspmCache());
-  if (!interior.value_or(false) || !location.value_or(0))
+  if (!interior.value_or(false))
     throw std::invalid_argument("Actor dialogue cell has no interior Location");
-  const auto loc = browser.LookupById(*location);
-  if (!loc.rec || loc.rec->IsDeleted() || loc.rec->GetType() != "LCTN")
-    throw std::invalid_argument("Actor dialogue cell requires a live Location");
-  return *location;
+  const auto location = LocationalDataUtils::GetCurrentLocation(
+    browser, cell.ToGlobalId(cell.rec->GetId()), owner.GetPos(),
+    world.GetEspmCache());
+  if (!location.rec)
+    throw std::invalid_argument(
+      "Actor dialogue cell has no interior Location");
+  return location.ToGlobalId(location.rec->GetId());
 }
 
 using StoryIndex = espm::StoryEventRouteIndex;
