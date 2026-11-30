@@ -79,7 +79,7 @@
     "skymp5-server/cpp/server_guest_lib/CampaignCondition.h": "16cd9e1968a1c419d4789432f576f18d70440841d959bbe17675b3d05b27e1fe",
     "skymp5-server/cpp/server_guest_lib/CampaignFactionApi.cpp": "203b6461ab10958c15dff92acb2df234c77f4220da0043cdadc5430f72e5c950",
     "skymp5-server/cpp/server_guest_lib/CampaignFactionApi.h": "d174303565c7e66f280c3cabb5182e0088d3f721712fda95d59b9626c6463060",
-    "skymp5-server/cpp/server_guest_lib/CampaignInventoryApi.cpp": "4877d8598ab5e2e0d0808ea0f38209b6924bcb7d1c675cdc1177a6441247bf20",
+    "skymp5-server/cpp/server_guest_lib/CampaignInventoryApi.cpp": "219965fa037afeb1087c0f74f04eeca379dc8ae632e44f65aecc04bae0a289a8",
     "skymp5-server/cpp/server_guest_lib/CampaignInventoryApi.h": "e3043b3b97be0adf25a8991c741d670d0fb54d1547b4a5ea2c46fa5080114fae",
     "skymp5-server/cpp/server_guest_lib/CampaignMarkerRead.h": "2285d813a89e306f09a88ac669726c2bb65f28b130b0e6eb30fbed8872099924",
     "skymp5-server/cpp/server_guest_lib/CampaignMovement.h": "1a9228512ad5a00b9d46b17992b74469d64e8e474797ff39702db5b4f9f5bd9f",
@@ -196,6 +196,7 @@
     "actor.isinfaction",
     "actor.removefromfaction",
     "actor.setfactionrank",
+    "actor.setoutfit",
     "alias.getid",
     "alias.getname",
     "alias.getowningquest",
@@ -320,7 +321,8 @@
     "Explicit external capture contexts own validated jobs, initialization membership and exact journal bytes, pin actor/owner lifetimes and phase epochs, and reject stale campaign or content mapping state. Batch capture shares one context without reserving occurrence identities; scalar capture creates a fresh context per call. Each movement-plan reconstruction creates its own fresh context, while active journal transactions borrow current initialization state. Endpoint registration, binding uniqueness, template and physical validation remain live; no persistent cache or validation pass is removed. This optimization does not certify production multiplayer throughput, restoration/reconnect, spatial lifecycle transitions, complete quests or client playability.",
     "GetEditorLocation reads the winning authored placement of an original or verified campaign copy. GetLinkedRef selects the default or matching keyword link from the winning placement and requires a valid campaign binding for a private target. These read-only calls do not relocate a speaker or admit a shared actor into a private instance.",
     "In the strict campaign VM, Form.HasKeyword supports winning locations. Debug user logs use bounded named streams for the current VM invocation and the campaign owner's server log sink. Actor-dialogue routing reads explicit NPC voice types and campaign journal predicates.",
-    "GetCurrentLocation reads the occupied cell of the bound receiver, including its current grid coordinates in exterior worldspaces. GetEditorLocation reads the winning authored placement of an original or verified campaign copy. GetLinkedRef selects the default or matching keyword link from the winning placement and requires a valid campaign binding for a private target. These read-only calls do not relocate a speaker or admit a shared actor into a private instance."
+    "GetCurrentLocation reads the occupied cell of the bound receiver, including its current grid coordinates in exterior worldspaces. GetEditorLocation reads the winning authored placement of an original or verified campaign copy. GetLinkedRef selects the default or matching keyword link from the winning placement and requires a valid campaign binding for a private target. These read-only calls do not relocate a speaker or admit a shared actor into a private instance.",
+    "Actor.SetOutfit accepts the normal outfit of a private living NPC when the original template and transaction snapshot confirm the exact concrete garments are already worn and in inventory. Changing clothing or setting a sleeping outfit requires additional support."
   ],
   "conditionNames": {
     "0": "GetWantBlocking",

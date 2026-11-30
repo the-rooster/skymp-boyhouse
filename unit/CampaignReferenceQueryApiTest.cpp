@@ -1,4 +1,5 @@
 #include "CampaignReferenceQueryApi.h"
+#include "CampaignInventoryApi.h"
 #include "CampaignReferenceBinding.h"
 #include "LocationalDataUtils.h"
 #include "QuestJournal.h"
@@ -55,23 +56,23 @@ struct QueryFixture
     owner->SetWorldInstance("campaign:" + std::to_string(owner->GetFormId()) +
                             ":queries");
     guest->SetWorldInstance(owner->GetWorldInstance());
-    stranger->SetWorldInstance("campaign:" +
-                               std::to_string(stranger->GetFormId()) +
-                               ":queries");
+    stranger->SetWorldInstance(
+      "campaign:" + std::to_string(stranger->GetFormId()) + ":queries");
     guest->SetPosAndAngleSilent({ 1000, 2000, 3000 }, {});
     npc = &AddNpc(*owner, 0xff004010, { 4, 6, 15 });
     vm.SetStrictExecution(true);
+    const auto formId = [&](const VarValue& value) {
+      const auto* object = value.GetType() == VarValue::kType_Object
+        ? dynamic_cast<CampaignFormObject*>(static_cast<IGameObject*>(value))
+        : nullptr;
+      if (!object ||
+          object->OwnerId() != QuestJournal::Owner(*guest).GetFormId())
+        throw std::runtime_error("Expected a form from the acting campaign");
+      return object->FormId();
+    };
     CampaignReferenceQueryApi::Register(
-      vm, *guest,
-      [&](const VarValue& value) {
-        const auto* object = value.GetType() == VarValue::kType_Object
-          ? dynamic_cast<CampaignFormObject*>(static_cast<IGameObject*>(value))
-          : nullptr;
-        if (!object || object->OwnerId() != QuestJournal::Owner(*guest).GetFormId())
-          throw std::runtime_error("Expected a form from the acting campaign");
-        return object->FormId();
-      },
-      [&](uint32_t id) { return Resolve(id); });
+      vm, *guest, formId, [&](uint32_t id) { return Resolve(id); });
+    CampaignInventoryApi::Register(vm, *guest, formId, [](auto) {});
   }
 
   MpActor& AddPlayer(uint32_t id)
@@ -84,17 +85,18 @@ struct QueryFixture
     return actor;
   }
 
-  MpActor& AddNpc(MpActor& campaign, uint32_t id, const NiPoint3& position)
+  MpActor& AddNpc(MpActor& campaign, uint32_t id, const NiPoint3& position,
+                  uint32_t original = kNpc, uint32_t base = 0x13bbd)
   {
     server.worldState.AddForm(
       std::make_unique<MpActor>(
         LocationalData{ position, { 15, 25, 35 }, FormDesc::Tamriel() },
-        FormCallbacks::DoNothing(), 0x13bbd),
+        FormCallbacks::DoNothing(), base),
       id);
     auto& actor = server.worldState.GetFormAt<MpActor>(id);
     actor.SetWorldInstance(campaign.GetWorldInstance());
     actor.SetInventory(Inventory());
-    CampaignReferenceBinding::Bind(campaign, kNpc, actor);
+    CampaignReferenceBinding::Bind(campaign, original, actor);
     return actor;
   }
 
@@ -160,6 +162,42 @@ struct QueryFixture
     throw std::runtime_error("Owned test data has no Tamriel exterior cell");
   }
 };
+}
+
+TEST_CASE(
+  "SetOutfit confirms the private NPC already wears its original default",
+  "[CampaignInventory][SetOutfit][espm]")
+{
+  QueryFixture f;
+  constexpr uint32_t delphine = 0x13485, outfit = 0x9d5df;
+  auto& copy = f.AddNpc(*f.owner, 0xff004020, {}, delphine, 0x13478);
+  Inventory contents;
+  Equipment equipped;
+  for (const auto id : { 0x3452e, 0x3452f }) {
+    contents.AddItem(id, 1);
+    Inventory::Entry item(id, 1);
+    item.SetWorn(Inventory::Worn::Right);
+    equipped.inv.AddItems({ item });
+  }
+  copy.SetInventory(contents);
+  copy.SetEquipment(equipped);
+  const auto call = [&](uint32_t original, uint32_t requested, bool sleep) {
+    return f.Query(original, "SetOutfit",
+                   { VarValue(f.Resolve(requested)), VarValue(sleep) });
+  };
+  const auto before = MpChangeForm::ToJson(copy.GetChangeForm());
+  REQUIRE(call(delphine, outfit, false) == VarValue::None());
+  REQUIRE(MpChangeForm::ToJson(copy.GetChangeForm()) == before);
+  REQUIRE_THROWS(call(delphine, outfit, true));
+  REQUIRE_THROWS(call(delphine, 0x1697c, false));
+  REQUIRE_THROWS(call(0x14, outfit, false));
+  copy.SetEquipment({});
+  REQUIRE_THROWS(call(delphine, outfit, false));
+  copy.SetEquipment(equipped);
+  copy.SetInventory({});
+  REQUIRE_THROWS(call(delphine, outfit, false));
+  f.guest->SetWorldInstance(f.stranger->GetWorldInstance());
+  REQUIRE_THROWS(call(delphine, outfit, false));
 }
 
 TEST_CASE("GetCurrentLocation follows the private receiver's occupied cell",
