@@ -4029,6 +4029,28 @@ TEST_CASE("A new-game SEQ probe remaps its original plugin word",
   registration.rawId = 0x0403d47c;
   REQUIRE_THROWS(run());
   REQUIRE(QuestJournal::Snapshot(owner) == before);
+
+  SECTION("An original startup fragment reports the exact missing placed copy")
+  {
+    auto& world = server.worldState;
+    world.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+      (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa").string().c_str()));
+    const uint32_t quest = 0x108059; // CompanionsBladeFragmentTracking
+    const QuestScriptRuntime::SequenceRegistration registration{ "Skyrim.esm", quest };
+    owner.SetPropertyValueDump(QuestJournal::kEnabled,
+                               R"(["108059:Skyrim.esm"])", false, false);
+    const auto before = QuestJournal::Snapshot(owner);
+    const auto result = QuestScriptRuntime::ProbeStartup(
+      owner, quest, 0, QuestScriptRuntime::LoadScripts(world), nullptr, &registration);
+    INFO(result.dump());
+    REQUIRE(result.at("blocker").at("code") == "reference.materialization");
+    const auto original = result.at("blocker").at("requiredReference").get<uint32_t>();
+    const auto winning = world.GetEspm().GetBrowser().LookupById(original);
+    REQUIRE(winning.rec);
+    REQUIRE_FALSE(winning.rec->IsDeleted());
+    REQUIRE((winning.rec->GetType() == "REFR" || winning.rec->GetType() == "ACHR"));
+    REQUIRE(QuestJournal::Snapshot(owner) == before);
+  }
 }
 
 TEST_CASE("Explicit actor dialogue binds two NPCs and checks its winning route",

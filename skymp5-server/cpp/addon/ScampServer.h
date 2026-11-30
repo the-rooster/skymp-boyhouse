@@ -4,6 +4,7 @@
 #include "LocalizationProvider.h"
 #include "NetworkingMock.h"
 #include "PartOne.h"
+#include "QuestNewGameStarts.h"
 #include "ScampServerListener.h"
 #include "libespm/QuestStartSceneIndex.h"
 #include "libespm/StoryEventRouteIndex.h"
@@ -148,6 +149,7 @@ private:
   std::optional<std::vector<std::string>> cachedAvailableLanguages;
 
   std::map<uint32_t, std::shared_ptr<const SaveReceipt>> storySaves;
+  std::optional<QuestNewGameStarts> newGameStarts;
   std::optional<espm::QuestStartSceneIndex> startupScenes;
   std::optional<espm::StoryEventRouteIndex> startupRoutes;
   std::optional<std::vector<PexScript::Lazy>> startupScripts;

@@ -48,6 +48,31 @@ docker compose -p skymp-quest-startup -f misc/boyhouse/compose.yaml run --rm --n
 
 For each exact registration, the native probe independently remaps the SEQ word, attempts startup against the winning QUST on a fresh, isolated campaign, and rolls back. This includes dialogue services such as CreatureDialogueSeeker and player-facing stories such as MS01. The report records the first unsupported alias, script, stage or scene for each attempted start. SEQ membership establishes a registration. Global startup order, quest-to-quest dependencies, and initial placement or alias ownership require additional evidence before a real new character can run this sequence. The live new-character initializer seeds the Story Manager schedule. [xEdit guide to SEQ files](https://tes5edit.github.io/docs/9-mod-utilities.html) and [xEdit SEQ writer](https://github.com/TES5Edit/TES5Edit/blob/dev-4.1.5/xEdit/xeMainForm.pas#L3892-L3915)
 
+#### Opting in fresh campaign starts
+
+With experimental campaign instances enabled, the server can start an explicitly listed original quest whose entire startup consists of setting its private running and started flags. The example opts in the creature dialogue records for Dremora and Seekers.
+
+```json
+{
+  "boyhouseInstances": {
+    "experimental": true,
+    "newGameQuests": ["10074f:Skyrim.esm", "3d47c:Dragonborn.esm"]
+  }
+}
+```
+
+At server startup, the native loader reads the original archive, remaps each registration through its source master, and checks the winning record and its child scenes. An incompatible requested quest is logged individually. Examples include a missing registration, a start scene, a script attachment, a quest stage or a required alias. The supported record shape contains dialogue filters and inert metadata. Loading the five original masters currently yields 115 candidate records across Skyrim, Dawnguard and Dragonborn. The opt-in grants permission for this one-time startup only. Later mutations use the existing adapter authorization.
+
+Fresh player creation writes the independent initial quests and the personal Story Manager schedule together in the owner's first private journal. A returning character loads the saved journal, including quests subsequently stopped by gameplay. A revised server list applies on the next character's creation. Run `node misc/boyhouse/new-game-start-smoke.cjs` in the verification container to exercise independent profiles, a skipped scripted quest, a missing registration, and two SQLite restarts.
+
+A server can opt into all registered quests that pass the native birth checks in one setting. Put the following in the server settings. The source is the five installed masters and their original SEQ files.
+
+```json
+{"boyhouseInstances":{"experimental":true,"newGameQuests":"all-supported"}}
+```
+
+The server checks the winning quest definitions once at boot and applies the eligible set when a character is first created. Existing profiles keep their saved history. An explicit list of FormDesc keys selects a smaller set. The bulk regression compares the resulting personal journal with individual enrollment of every independently identified original registration, then opens the same SQLite database after disabling enrollment.
+
 ### Actor dialogue across the five masters
 
 The verification suite also reads the winning quest's `ENAM`. For each `ADIA`

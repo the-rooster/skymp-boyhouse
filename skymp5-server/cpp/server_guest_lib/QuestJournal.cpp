@@ -5,6 +5,7 @@
 #include "CampaignReferenceBinding.h"
 #include "MpActor.h"
 #include "QuestJobRunner.h"
+#include "QuestNewGameStarts.h"
 #include "QuestVmState.h"
 #include "StoryQuestSchedule.h"
 #include "WorldState.h"
@@ -438,6 +439,14 @@ Json EmptyQuest()
            { "objectives", Json::object() } };
 }
 
+bool MarkStarted(Json& quest)
+{
+  if (quest.at("running") == true || quest.at("completed") == true)
+    return false;
+  quest["running"] = quest["started"] = true;
+  return true;
+}
+
 void Validate(const Json& ledger, bool validateHeap = true)
 {
   if (!ledger.is_object() || !ledger.at("schemaVersion").is_number_integer() ||
@@ -749,7 +758,8 @@ MpActor& QuestJournal::Owner(MpActor& actor)
   return owner;
 }
 
-void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed)
+void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed,
+                                      const QuestNewGameStarts* newGame)
 {
   if (transaction || owner.GetProfileId() < 0 ||
       !owner.GetWorldInstance().empty() ||
@@ -760,6 +770,17 @@ void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed)
                          StoryQuestSchedule::Fresh(
                            owner.GetChangeForm().formDesc.ToString(), seed) },
                        { "pending", nullptr } };
+  // The new actor has no prior journal and no assignment. Publish its entire
+  // birth state in one change-form field before login or storage can observe it.
+  if (newGame) {
+    for (const auto& key : newGame->Started()) {
+      auto quest = EmptyQuest();
+      MarkStarted(quest);
+      journal["quests"][key] = std::move(quest);
+    }
+    if (!newGame->Started().empty())
+      journal["revision"] = 1;
+  }
   owner.SetPropertyValueDump(kProperty, journal.dump(), false, false);
 }
 
@@ -843,9 +864,8 @@ bool QuestJournal::Apply(MpActor& actor, const nlohmann::json& command)
   if (quest.is_null())
     quest = EmptyQuest();
   if (op == "start") {
-    if (quest["running"] == true || quest["completed"] == true)
+    if (!MarkStarted(quest))
       return false;
-    quest["running"] = quest["started"] = true;
   } else if (op == "stop") {
     quest["running"] = false;
     quest["active"] = false;
