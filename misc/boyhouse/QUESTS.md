@@ -46,6 +46,8 @@ docker compose -p skymp-quest-startup -f misc/boyhouse/compose.yaml run --rm --n
   --scenario new-game-sequence --output build/quest-new-game.json --markdown build/quest-new-game.md
 ```
 
+With the installed five masters, the isolated native run started 150 of 414 registered quests and reported the first blocker for the remaining 264, with zero test errors. Nine of the 150 executed an authored startup stage. Of the 122 registrations with quest objectives, DialogueTutorial and dunShipwreck04QST both ran stage zero. Of the other 120, 88 first needed a unique NPC role and 16 first needed an explicitly placed reference. A start on this fixture does not establish later player decisions, combat, rewards, or quest completion.
+
 For each exact registration, the native probe independently remaps the SEQ word, attempts startup against the winning QUST on a fresh, isolated campaign, and rolls back. This includes dialogue services such as CreatureDialogueSeeker and player-facing stories such as MS01. The report records the first unsupported alias, script, stage or scene for each attempted start. SEQ membership establishes a registration. Global startup order, quest-to-quest dependencies, and initial placement or alias ownership require additional evidence before a real new character can run this sequence. The live new-character initializer seeds the Story Manager schedule. [xEdit guide to SEQ files](https://tes5edit.github.io/docs/9-mod-utilities.html) and [xEdit SEQ writer](https://github.com/TES5Edit/TES5Edit/blob/dev-4.1.5/xEdit/xeMainForm.pas#L3892-L3915)
 
 #### Opting in fresh campaign starts
