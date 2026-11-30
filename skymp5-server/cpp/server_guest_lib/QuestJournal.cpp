@@ -6,6 +6,7 @@
 #include "MpActor.h"
 #include "QuestJobRunner.h"
 #include "QuestNewGameStarts.h"
+#include "QuestScriptRuntime.h"
 #include "QuestVmState.h"
 #include "StoryQuestSchedule.h"
 #include "WorldState.h"
@@ -69,6 +70,7 @@ struct Transaction
   bool admissionBuilder = false;
   std::unique_ptr<AdmissionBuilder> builder;
   const Json* initialLedger = nullptr;
+  uint32_t birthQuest = 0;
 };
 thread_local Transaction* transaction = nullptr;
 
@@ -447,6 +449,36 @@ bool MarkStarted(Json& quest)
   return true;
 }
 
+// The only authorized delta for this birth shape is a fresh running quest,
+// its visited stage zero and one original QF attachment. Check the resulting
+// graph to keep a linked property from enrolling a second script or quest.
+void ValidateBirthStage(const Json& before, const Json& after,
+                        const std::string& key)
+{
+  auto expected = before;
+  if (before.at("quests").contains(key))
+    throw std::runtime_error(
+      "New-game stage cannot replace an existing quest");
+  auto quest = EmptyQuest();
+  MarkStarted(quest);
+  quest["stages"].push_back(0);
+  expected["quests"][key] = quest;
+  auto vm = SavedHeap(before.value("vm", Json::object()));
+  auto& scripts = vm.at("scripts");
+  const auto& actual = after.at("vm").at("scripts");
+  if (actual.size() != scripts.size() + 1)
+    throw std::runtime_error(
+      "New-game stage requires a single private script root");
+  for (const auto& [root, state] : actual.items())
+    if (root.starts_with(key + "/") && !scripts.contains(root))
+      scripts[root] = state;
+  expected["vm"] = std::move(vm);
+  expected["revision"] = after.at("revision");
+  if (expected != after)
+    throw std::runtime_error(
+      "New-game stage changed state outside its original quest");
+}
+
 void Validate(const Json& ledger, bool validateHeap = true)
 {
   if (!ledger.is_object() || !ledger.at("schemaVersion").is_number_integer() ||
@@ -771,7 +803,8 @@ void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed,
                            owner.GetChangeForm().formDesc.ToString(), seed) },
                        { "pending", nullptr } };
   // The new actor has no prior journal and no assignment. Publish its entire
-  // birth state in one change-form field before login or storage can observe it.
+  // birth state in one change-form field before login or storage can observe
+  // it.
   if (newGame) {
     for (const auto& key : newGame->Started()) {
       auto quest = EmptyQuest();
@@ -780,6 +813,21 @@ void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed,
     }
     if (!newGame->Started().empty())
       journal["revision"] = 1;
+    for (const auto quest : newGame->WithStartupStage()) {
+      try {
+        AtomicImpl(
+          owner,
+          [&] {
+            QuestScriptRuntime::StartNewGameStage(owner, quest,
+                                                  newGame->Scripts());
+          },
+          false, {}, nullptr, &journal, quest);
+      } catch (const std::exception& error) {
+        if (auto logger = owner.GetParent()->logger)
+          logger->warn("Skipped new-game stage for {:x}: {}", quest,
+                       error.what());
+      }
+    }
   }
   owner.SetPropertyValueDump(kProperty, journal.dump(), false, false);
 }
@@ -1258,7 +1306,8 @@ void QuestJournal::StageMovement(
 
 std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
   MpActor& actor, const std::function<void()>& execute, bool durable,
-  std::optional<uint64_t> jobId, const std::vector<uint64_t>* admissions)
+  std::optional<uint64_t> jobId, const std::vector<uint64_t>* admissions,
+  Json* birthDraft, uint32_t birthQuest)
 {
   if (transaction)
     throw std::runtime_error("Nested quest transaction");
@@ -1289,7 +1338,7 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
     validateContext();
     world.GetQuestJobs().ValidateJournalAccess(actor, resumeLease);
   }
-  const auto initial = Read(owner);
+  const auto initial = birthDraft ? *birthDraft : Read(owner);
   const auto initialJobs = std::make_shared<const QuestJobState>(
     initial.contains("jobs") ? QuestJobState::Read(initial.at("jobs"))
                              : QuestJobState{});
@@ -1342,6 +1391,7 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
   Transaction local{ &owner, initial, {}, {} };
   local.jobs = initialJobs;
   local.requester = &actor;
+  local.birthQuest = birthQuest;
   local.durable = durable;
   local.jobId = jobId;
   local.admissionOnly = admissions != nullptr;
@@ -1445,6 +1495,21 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
           throw std::runtime_error("Admission batch changed a reference");
     }
     Validate(local.ledger);
+    if (birthDraft) {
+      if (!local.inventories.empty() || !local.references.empty() ||
+          !local.remoteMarkers.empty() || local.movement)
+        throw std::runtime_error(
+          "New-game startup requires external world state");
+      // This subtransaction has no public snapshot. A rejected candidate
+      // unwinds to its input and the next original starts from the last
+      // success.
+      ValidateBirthStage(
+        initial, local.ledger,
+        FormDesc::FromFormId(birthQuest, world.espmFiles).ToString());
+      *birthDraft = std::move(local.ledger);
+      transaction = nullptr;
+      return {};
+    }
     const auto dump = local.ledger.dump();
     if (dump.size() > 8 * 1024 * 1024)
       throw std::runtime_error("Campaign journal too large");
@@ -1983,6 +2048,12 @@ void QuestJournal::RequireAdapter(MpActor& actor, uint32_t questId)
 {
   auto& owner = Owner(actor);
   const auto def = Lookup(owner, questId);
+  if (transaction && transaction->birthQuest) {
+    if (transaction->owner == &actor && &owner == &actor &&
+        transaction->birthQuest == questId)
+      return;
+    throw std::runtime_error("New-game startup cannot access another quest adapter");
+  }
   const auto enabled =
     Json::parse(owner.GetDynamicFields().GetValueDump(kEnabled));
   if (!enabled.is_array() ||

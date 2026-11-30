@@ -1,5 +1,6 @@
 #include "QuestNewGameStarts.h"
 #include "FormDesc.h"
+#include "QuestScriptRuntime.h"
 #include "WorldState.h"
 #include "libespm/QuestLifecycleData.h"
 #include "libespm/QuestStartSceneIndex.h"
@@ -101,7 +102,7 @@ Registrations ReadRegistrations(
 }
 
 std::string Unsupported(WorldState& world, uint32_t id,
-                        const espm::QuestStartSceneIndex& scenes)
+                        const espm::QuestStartSceneIndex& scenes, bool& staged)
 {
   const auto record = world.GetEspm().GetBrowser().LookupById(id);
   if (!record.rec || record.rec->IsDeleted() ||
@@ -126,18 +127,60 @@ std::string Unsupported(WorldState& world, uint32_t id,
     return "requires an event or startup conditions";
   if (scenes.Find(id))
     return "begins a scene on startup";
+  if (!life.stages.empty()) {
+    const auto stageZero =
+      std::count_if(life.stages.begin(), life.stages.end(),
+                    [](const auto& entry) { return entry.index == 0; });
+    const auto starts = std::count_if(
+      life.stages.begin(), life.stages.end(),
+      [](const auto& entry) { return entry.flags & Life::Stage::StartUp; });
+    if (starts != 1 || stageZero != 1 ||
+        std::none_of(
+          life.stages.begin(), life.stages.end(), [](const auto& entry) {
+            return entry.index == 0 && entry.flags == Life::Stage::StartUp;
+          }))
+      return "requires a different authored startup stage";
+    const auto vmad = espm::QuestScriptData::Read(record.rec, cache);
+    if (vmad.scripts.size() != 1 || vmad.scripts.front().status & 2 ||
+        !vmad.aliases.empty() || vmad.fragments.empty())
+      return "requires additional startup script or alias handling";
+    const auto root = Lower(vmad.scripts.front().name);
+    if (root.rfind("qf_", 0) != 0 ||
+        std::any_of(vmad.fragments.begin(), vmad.fragments.end(),
+                    [&](const auto& fragment) {
+                      return fragment.stage == 0 ||
+                        Lower(fragment.script) != root;
+                    }))
+      return "requires startup fragment execution or multiple script roots";
+    staged = true;
+  }
   // Only dialogue filters and inert metadata can accompany the initial
   // running flag. Any stage, objective, script, alias or new field needs its
   // own lifecycle handling. NEXT separates dialogue CTDAs from story CTDAs.
   static const std::set<std::string_view> metadata = {
     "EDID", "FULL", "DNAM", "FLTR", "CTDA", "CIS1", "CIS2", "NEXT", "ANAM"
   };
+  static const std::set<std::string_view> laterStageFields = {
+    "VMAD", "INDX", "QSDT", "CNAM", "QOBJ", "FNAM", "NNAM"
+  };
+  bool atZero = false, sawLog = false;
   std::string reason;
   espm::RecordHeaderAccess::IterateFields(
     record.rec,
-    [&](const char* tag, uint32_t, const char*) {
+    [&](const char* tag, uint32_t size, const char* data) {
       const std::string_view field(tag, 4);
-      if (reason.empty() && !metadata.count(field))
+      if (!reason.empty())
+        return;
+      if (staged && field == "INDX")
+        atZero = size == 4 && !data[0] && !data[1];
+      else if (field == "QOBJ" || field == "ANAM")
+        atZero = false;
+      else if (atZero) {
+        if (field != "QSDT" || size != 1 || data[0] || sawLog)
+          reason = "startup stage has conditional or authored log effects";
+        sawLog = true;
+      }
+      if (!metadata.count(field) && !(staged && laterStageFields.count(field)))
         reason = "requires startup field " + std::string(field);
     },
     cache);
@@ -197,14 +240,28 @@ QuestNewGameStarts QuestNewGameStarts::Prepare(
         result.skipped[key] = "missing unique original registration";
         continue;
       }
-      const auto reason = Unsupported(world, id, scenes);
+      bool staged = false;
+      const auto reason = Unsupported(world, id, scenes, staged);
       if (!reason.empty()) {
         result.skipped[key] = reason;
         continue;
       }
-      result.started.push_back(key);
+      if (staged)
+        result.staged.push_back(id);
+      else
+        result.started.push_back(key);
     } catch (const std::runtime_error& error) {
       result.skipped[key] = error.what();
+    }
+  }
+  if (!result.staged.empty()) {
+    try {
+      result.scripts = QuestScriptRuntime::LoadScripts(world);
+    } catch (const std::runtime_error& error) {
+      for (const auto id : result.staged)
+        result.skipped[FormDesc::FromFormId(id, world.espmFiles).ToString()] =
+          error.what();
+      result.staged.clear();
     }
   }
   return result;

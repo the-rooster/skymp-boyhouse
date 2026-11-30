@@ -50,7 +50,7 @@ For each exact registration, the native probe independently remaps the SEQ word,
 
 #### Opting in fresh campaign starts
 
-With experimental campaign instances enabled, the server can start an explicitly listed original quest whose entire startup consists of setting its private running and started flags. The example opts in the creature dialogue records for Dremora and Seekers.
+With experimental campaign instances enabled, the server can start an explicitly listed original quest with a passive startup or one supported authored startup stage. The example opts in the creature dialogue records for Dremora and Seekers.
 
 ```json
 {
@@ -61,9 +61,11 @@ With experimental campaign instances enabled, the server can start an explicitly
 }
 ```
 
-At server startup, the native loader reads the original archive, remaps each registration through its source master, and checks the winning record and its child scenes. An incompatible requested quest is logged individually. Examples include a missing registration, a start scene, a script attachment, a quest stage or a required alias. The supported record shape contains dialogue filters and inert metadata. Loading the five original masters currently yields 115 candidate records across Skyrim, Dawnguard and Dragonborn. The opt-in grants permission for this one-time startup only. Later mutations use the existing adapter authorization.
+At server startup, the native loader reads the original archive, remaps each registration through its source master, and checks the winning record and its child scenes. An incompatible requested quest is logged individually. Examples include a missing registration, a start scene, a required alias or a startup fragment. The passive record shape contains dialogue filters and inert metadata. Loading the five original masters currently yields 115 candidate records across Skyrim, Dawnguard and Dragonborn. The opt-in grants permission for this one-time startup only. Later mutations use the existing adapter authorization.
 
-Fresh player creation writes the independent initial quests and the personal Story Manager schedule together in the owner's first private journal. A returning character loads the saved journal, including quests subsequently stopped by gameplay. A revised server list applies on the next character's creation. Run `node misc/boyhouse/new-game-start-smoke.cjs` in the verification container to exercise independent profiles, a skipped scripted quest, a missing registration, and two SQLite restarts.
+A second supported shape has exactly one authored startup stage at index zero, with no stage-zero fragment, completion flag or conditional log. The original quest must attach a single generated quest-fragment script. On character creation the server actually attaches its owned PEX and runs the normal stage-zero startup in an isolated journal transaction for that owner. A missing script or OnInit handler rejects that quest. Only its new quest state, visited stage and private script attachment can enter the final birth journal. The original DialogueTutorial and dunShipwreck04QST records both have journal objectives and match this shape.
+
+Fresh player creation writes the independent initial quests and the personal Story Manager schedule together in the owner's first private journal. A returning character loads the saved journal, including quests subsequently stopped by gameplay. A revised server list applies on the next character's creation. Run `node misc/boyhouse/new-game-start-smoke.cjs` in the verification container to exercise independent profiles, a skipped scripted quest, a missing registration, and SQLite restarts. The test restores a stage-zero journal and executes the shipwreck quest's original stage-100 fragment to complete objective 10.
 
 A server can opt into all registered quests that pass the native birth checks in one setting. Put the following in the server settings. The source is the five installed masters and their original SEQ files.
 
