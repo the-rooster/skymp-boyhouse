@@ -40,6 +40,8 @@ QuestStartSceneIndex::QuestStartSceneIndex(const CombineBrowser& browser)
       browser.GetCache());
     if (inAction)
       throw std::runtime_error("Unterminated SCEN action");
+    if (parent.value_or(0))
+      parents.insert(scene.ToGlobalId(*parent));
     if (!(flags.value_or(0) & 1))
       continue;
     if (!parent.value_or(0))

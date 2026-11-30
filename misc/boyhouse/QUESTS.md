@@ -1895,6 +1895,14 @@ node misc/boyhouse/story-dialogue-start-smoke.cjs
 BOYHOUSE_DIALOGUE_TIMINGS=/src/build/voice-timing-final.json node misc/boyhouse/protocol-smoke.cjs --projection --dialogue --community --story-parties
 ```
 
+### Terminal Stop in an original quest stage
+
+The campaign VM accepts a terminal `self.Stop()` in the final log of a stage on a previously running quest. It verifies the winning fragment's last instruction and checks the actual execution counter when the fragment returns. An unrelated quest, suspended fragment or earlier helper cannot acquire that authority.
+
+The recorded stage, objective changes, exact alias releases and stopped status share the owner's journal transaction. Released aliases return None. Persisted quest and alias script variables remain available. An inert, unique authored shutdown stage can be recorded in the same transaction. Scene termination, executable shutdown stages, unsupported alias effects and pending event dispatch need further lifecycle support.
+
+The SQLite regression uses the original stage 250 fragments for FreeformRiften02 and FreeformShorsStone01 with aliases filled at character birth. Both fragments fail the displayed objectives and stop the quest. It also executes TGCrownPerk's original shutdown stage 200 and checks that a crafting Story Manager quest stays protected. The test checks another owner, a missing-binding rollback, and replay after restarting the server. It invokes the stage through the trusted server binding.
+
 ### Party headtracking verification
 
 The client negotiates scene-phase version 2 and plays the look actions only on the released private NPC copies. Each phase uses one timed topic and can name several speakers or listeners that look toward another actor. The scene driver clears the previous targets when the phase changes or playback ends. Voice-only scenes continue to use the original packet format. The trusted story driver reconstructs the scene from its original records and the owner's restored aliases.
