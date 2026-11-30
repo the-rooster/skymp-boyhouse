@@ -1,5 +1,6 @@
 #include "CampaignFactionApi.h"
 #include "CampaignInventoryApi.h"
+#include "CampaignPlayerPackages.h"
 #include "CampaignReferenceBinding.h"
 #include "CampaignReferenceFactory.h"
 #include "QuestJournal.h"
@@ -808,5 +809,47 @@ TEST_CASE("Helgen player alias grants equipment and a scoped faction",
   for (const auto item : {0x3ca00u, 0x3c9feu, 0x10e039u}) {
     REQUIRE(f.owner->GetInventory().GetItemCount(item) == 1);
     REQUIRE(f.guest->GetInventory().GetItemCount(item) == 0);
+  }
+}
+
+TEST_CASE("A dormant Helgen player package blocks its first active stage",
+          "[Quest][PlayerAliasEffects][PlayerPackage][espm]")
+{
+  FactionWorld f;
+  f.Barrier();
+  constexpr uint32_t mq101 = 0x3372b;
+  f.owner->SetPropertyValueDump(QuestJournal::kEnabled,
+    R"(["3372b:Skyrim.esm"])", false, false);
+  REQUIRE(QuestJournal::Apply(*f.owner, {{"quest", mq101}, {"op", "start"}}));
+  const auto apply = [&](MpActor& actor, uint32_t stage) {
+    return QuestJournal::Apply(actor,
+      {{"quest", mq101}, {"op", "setStage"}, {"index", stage}});
+  };
+  QuestJournal::Atomic(*f.guest, [&] {
+    CampaignPlayerPackages::RegisterInactive(*f.guest, mq101, 119);
+  });
+  REQUIRE(apply(*f.guest, 90));
+  const auto before = QuestJournal::Snapshot(*f.owner);
+  REQUIRE_THROWS_WITH(apply(*f.guest, 95),
+    "Active player package requires execution: 65c94:Skyrim.esm at stage 95");
+  REQUIRE_THROWS_WITH(apply(*f.guest, 195),
+    "Active player package requires execution: 65c94:Skyrim.esm at stage 195");
+  REQUIRE(QuestJournal::Snapshot(*f.owner) == before);
+  f.server.worldState.Tick();
+  PartOne restarted;
+  restarted.AttachEspm(&GetEspmLoader());
+  restarted.AttachSaveStorage(f.storage);
+  auto& restored = restarted.worldState.GetFormAt<MpActor>(f.owner->GetFormId());
+  REQUIRE_THROWS_WITH(apply(restored, 100),
+    "Active player package requires execution: 65c94:Skyrim.esm at stage 100");
+  SECTION("upper bound is exclusive") {
+    REQUIRE(apply(*f.guest, 200));
+  }
+  SECTION("reset removes the original attachment") {
+    REQUIRE(QuestJournal::Apply(*f.guest, {{"quest", mq101}, {"op", "reset"}}));
+    REQUIRE(apply(*f.guest, 95));
+    REQUIRE_THROWS_WITH(QuestJournal::Atomic(*f.guest, [&] {
+      CampaignPlayerPackages::RegisterInactive(*f.guest, mq101, 119);
+    }), "Active player package requires execution: 65c94:Skyrim.esm at stage 95");
   }
 }

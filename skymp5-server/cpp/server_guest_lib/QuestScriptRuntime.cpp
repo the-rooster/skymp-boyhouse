@@ -5,6 +5,7 @@
 #include "EvaluateTemplate.h"
 #include "CampaignFactionApi.h"
 #include "CampaignInventoryApi.h"
+#include "CampaignPlayerPackages.h"
 #include "CampaignReferenceBinding.h"
 #include "CampaignReferenceQueryApi.h"
 #include "CampaignReferenceScripts.h"
@@ -992,9 +993,13 @@ std::optional<DialogueMember> CheckStartupAlias(
     if (tag == "ALFC" && (CampaignFactionApi::IsFixedPlayerAlias(quest, alias) ||
                           (fixed && verifyBaseFactions)))
       continue;
+    if (tag == "ALPC" && CampaignFactionApi::IsFixedPlayerAlias(quest, alias))
+      continue; // The original package must pass the durable stage guard on fill.
     if (member && tag == "CTDA")
       continue;
-    if ((member || unique || fixed || fixedLocation) && tag == "VTCK" && alias.Unsigned(tag) == 0)
+    if (tag == "VTCK" && alias.Unsigned(tag) == 0 &&
+        (member || unique || fixed || fixedLocation ||
+         CampaignFactionApi::IsFixedPlayerAlias(quest, alias)))
       continue; // No voice-type restriction on the candidate.
     if ((tag == "COCT" || tag == "KSIZ") && alias.Unsigned(tag) == 0)
       continue;
@@ -1733,7 +1738,8 @@ void StopActiveQuest(MpActor& actor, uint32_t targetId, uint16_t targetStage,
       if (tag != "ALID" && tag != "FNAM" && tag != "ALFR" &&
           tag != "ALUA" && tag != "ALFL" && tag != "VTCK" &&
           tag != "COCT" && tag != "KSIZ" &&
-          !((tag == "ALFC" || tag == "CNTO") && CampaignFactionApi::IsFixedPlayerAlias(target, alias)))
+          !((tag == "ALFC" || tag == "CNTO" || tag == "ALPC") &&
+            CampaignFactionApi::IsFixedPlayerAlias(target, alias)))
         throw std::runtime_error("Quest shutdown requires alias effect withdrawal: " + tag);
     try {
       CheckStartupAlias(alias, target, false, true);
@@ -4606,6 +4612,14 @@ bool QuestScriptRuntime::Execute(
         const auto value = aliasTarget(*alias);
         if (static_cast<IGameObject*>(value) && formId(value) == 0x14 &&
             CampaignFactionApi::IsFixedPlayerAlias(record, def)) {
+          if (def.Has("ALPC")) {
+            try {
+              CampaignPlayerPackages::RegisterInactive(actor, questId, def.id);
+            } catch (const std::runtime_error& error) {
+              throw StartupBlocked{ "alias.effect.ALPC", "Alias " +
+                std::to_string(def.id) + " (" + def.name + "): " + error.what() };
+            }
+          }
           if (def.Has("ALFC"))
             QuestJournal::GrantPlayerAliasFactions(actor, questId, def.id);
           if (def.Has("CNTO"))

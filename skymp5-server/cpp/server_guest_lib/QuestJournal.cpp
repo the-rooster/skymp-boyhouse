@@ -3,6 +3,7 @@
 #include "CampaignFactionApi.h"
 #include "CampaignMarkerRead.h"
 #include "CampaignMovement.h"
+#include "CampaignPlayerPackages.h"
 #include "CampaignReferenceBinding.h"
 #include "CampaignRewardContext.h"
 #include "MpActor.h"
@@ -18,6 +19,7 @@
 #include "libespm/RecordHeaderAccess.h"
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <set>
 #include <tuple>
@@ -567,7 +569,7 @@ void Validate(const Json& ledger, bool validateHeap = true)
           field != "referenceInit" && field != "story" &&
           field != "rewardContext" && field != "originalStarts" &&
           field != "modelKeyframes" && field != "completedDialogue" &&
-          field != "playerAliasFactions")
+          field != "playerAliasFactions" && field != "playerPackageAliases")
         throw std::runtime_error("Unknown private campaign journal field");
     const auto jobs = QuestJobState::Read(ledger.at("jobs"));
     if (validateHeap) {
@@ -658,6 +660,24 @@ void Validate(const Json& ledger, bool validateHeap = true)
       const auto form = FormDesc::FromString(key);
       if (form.file.empty() || form.ToString() != key)
         throw std::runtime_error("Invalid initialized reference identity");
+    }
+  }
+  if (ledger.contains("playerPackageAliases")) {
+    const auto& entries = ledger.at("playerPackageAliases");
+    if (!entries.is_object() || entries.empty() || entries.size() > 10000)
+      throw std::runtime_error("Invalid saved player package aliases");
+    for (const auto& [quest, aliases] : entries.items()) {
+      if (!ledger.at("quests").contains(quest) ||
+          ledger.at("quests").at(quest).at("running") != true ||
+          !aliases.is_array() || aliases.empty() || aliases.size() > 1024)
+        throw std::runtime_error("Invalid active player package aliases");
+      std::optional<uint32_t> previous;
+      for (const auto& alias : aliases) {
+        const auto id = Integer(alias, 0xffffffff, "player package alias");
+        if (previous && id <= *previous)
+          throw std::runtime_error("Duplicate or unordered player package alias");
+        previous = id;
+      }
     }
   }
   if (ledger.contains("playerAliasFactions")) {
@@ -1104,6 +1124,116 @@ nlohmann::json QuestJournal::Get(MpActor& actor, uint32_t questId)
   return Read(owner).at("quests").value(def.key, EmptyQuest());
 }
 
+namespace {
+void RequireInactivePlayerPackages(MpActor& actor, uint32_t questId,
+                                   uint32_t aliasId, uint32_t stage)
+{
+  auto& world = *actor.GetParent();
+  const auto& browser = world.GetEspm().GetBrowser();
+  const auto quest = browser.LookupById(questId);
+  const auto aliases = espm::QuestAliasData::Read(quest.rec, world.GetEspmCache());
+  const auto* alias = aliases.Find(aliasId);
+  if (!alias || !CampaignFactionApi::IsFixedPlayerAlias(quest, *alias) ||
+      !alias->Has("ALPC"))
+    throw std::runtime_error("Expected packages on an original fixed player alias");
+  for (const auto& row : alias->fields.at("ALPC")) {
+    uint32_t localId;
+    if (row.size() != sizeof(localId))
+      throw std::runtime_error("Invalid player alias package identifier");
+    std::memcpy(&localId, row.data(), sizeof(localId));
+    const auto id = quest.ToGlobalId(localId);
+    const auto pack = browser.LookupById(id);
+    if (!localId || !pack.rec || pack.rec->IsDeleted() || pack.rec->GetType() != "PACK")
+      throw std::runtime_error("Missing original player alias package");
+
+    // Top-level conditions lie between the schedule and owning quest. A
+    // procedure's conditions, below PKCU, cannot make the package ineligible.
+    std::vector<std::string_view> layout;
+    std::vector<espm::CTDA> conditions;
+    uint32_t owner = 0;
+    bool inputs = false;
+    espm::RecordHeaderAccess::IterateFields(pack.rec,
+      [&](const char* key, uint32_t size, const char* bytes) {
+        if (inputs) return;
+        const std::string_view tag(key, 4);
+        if (tag == "PKDT" && (size != 12 || static_cast<uint8_t>(bytes[4]) != 18)) {
+          throw std::runtime_error("Invalid original player package header");
+        } else if (tag == "PSDT" && size != 12) {
+          throw std::runtime_error("Invalid original player package schedule");
+        } else if (tag == "PKCU") {
+          inputs = size == 12;
+        } else if (tag == "CTDA" && size == sizeof(espm::CTDA)) {
+          espm::CTDA condition;
+          std::memcpy(&condition, bytes, sizeof(condition));
+          conditions.push_back(condition);
+        } else if (tag == "QNAM" && size == sizeof(owner)) {
+          std::memcpy(&owner, bytes, sizeof(owner));
+        }
+        layout.push_back(tag);
+      }, world.GetEspmCache());
+    if (layout.size() > 1 && layout[1] == "VMAD")
+      layout.erase(layout.begin() + 1);
+    const std::vector<std::string_view> bounded{
+      "EDID", "PKDT", "PSDT", "CTDA", "CTDA", "QNAM", "PKCU"
+    };
+    if (!inputs || layout != bounded || conditions.size() != 2 || !owner ||
+        pack.ToGlobalId(owner) != questId)
+      throw std::runtime_error("Unsupported player package selection conditions");
+    // Accept exactly the two ANDed GetStage bounds of the owning quest.
+    // Other subjects, globals, OR groups and unknown opcodes require the
+    // full package evaluator, even if one comparison happens to be false.
+    std::optional<uint32_t> from, until;
+    for (const auto& condition : conditions) {
+      espm::CTDA::DefaultData args;
+      std::memcpy(&args, condition.functionData, sizeof(args));
+      const auto value = condition.comparisonValue;
+      if (condition.functionIndex != 58 ||
+          condition.GetFlags() != espm::CTDA::Flags::ANDORDEFAULT ||
+          condition.runOnType != espm::CTDA::RunOnTypeFlags::Subject ||
+          condition.reference || !args.firstParameter || args.secondParameter ||
+          pack.ToGlobalId(args.firstParameter) != questId ||
+          !std::isfinite(value) || value < 0 || value > 65535 || value != std::floor(value))
+        throw std::runtime_error("Unsupported player package GetStage condition");
+      if (condition.GetOperator() == espm::CTDA::Operator::GreaterThenOrEqualTo && !from)
+        from = static_cast<uint32_t>(value);
+      else if (condition.GetOperator() == espm::CTDA::Operator::LessThen && !until)
+        until = static_cast<uint32_t>(value);
+      else
+        throw std::runtime_error("Unsupported player package stage operator");
+    }
+    if (!from || !until || *from >= *until)
+      throw std::runtime_error("Invalid player package stage range");
+    if (stage >= *from && stage < *until)
+      throw std::runtime_error("Active player package requires execution: " +
+        FormDesc::FromFormId(id, world.espmFiles).ToString() +
+        " at stage " + std::to_string(stage));
+  }
+}
+}
+
+void CampaignPlayerPackages::RegisterInactive(MpActor& actor, uint32_t questId,
+                                             uint32_t aliasId)
+{
+  RequireGameplayWrites();
+  QuestJournal::RequireAdapter(actor, questId);
+  auto& owner = QuestJournal::Owner(actor);
+  if (!transaction || transaction->owner != &owner)
+    throw std::runtime_error("Player alias packages require a quest transaction");
+  const auto quest = QuestJournal::Get(actor, questId);
+  if (quest.at("running") != true)
+    throw std::runtime_error("Player alias packages require a running quest");
+  RequireInactivePlayerPackages(actor, questId, aliasId, quest.at("stage").get<uint32_t>());
+  const auto key = FormDesc::FromFormId(questId, owner.GetParent()->espmFiles).ToString();
+  auto& values = transaction->ledger["playerPackageAliases"][key];
+  auto ids = values.is_null() ? std::set<uint32_t>{} : values.get<std::set<uint32_t>>();
+  if (!ids.insert(aliasId).second) return;
+  const auto revision = transaction->ledger.at("revision").get<uint64_t>();
+  if (revision == kMaxRevision)
+    throw std::overflow_error("Quest revision exhausted");
+  values = ids;
+  transaction->ledger["revision"] = revision + 1;
+}
+
 bool QuestJournal::Apply(MpActor& actor, const nlohmann::json& command)
 {
   RequireGameplayWrites();
@@ -1120,6 +1250,13 @@ bool QuestJournal::Apply(MpActor& actor, const nlohmann::json& command)
     throw std::runtime_error("Stale quest revision");
   }
   RequireAdapter(actor, id);
+  if (op == "stop" || op == "reset") {
+    const auto guards = ledger.find("playerPackageAliases");
+    if (guards != ledger.end()) {
+      guards->erase(def.key);
+      if (guards->empty()) ledger.erase(guards);
+    }
+  }
   if ((op == "stop" || op == "reset") &&
       ledger.contains("playerAliasFactions") &&
       ledger.at("playerAliasFactions").contains(def.key)) {
@@ -1180,9 +1317,14 @@ bool QuestJournal::Apply(MpActor& actor, const nlohmann::json& command)
     auto& stages = quest["stages"];
     if (std::find(stages.begin(), stages.end(), stage) != stages.end())
       return false;
+    const auto proposed = std::max(quest["stage"].get<uint32_t>(), stage);
+    const auto guards = ledger.find("playerPackageAliases");
+    if (guards != ledger.end() && guards->contains(def.key))
+      for (const auto& alias : guards->at(def.key))
+        RequireInactivePlayerPackages(actor, id, alias.get<uint32_t>(), proposed);
     quest["started"] = quest["running"] = true;
     stages.push_back(stage);
-    quest["stage"] = std::max(quest["stage"].get<uint32_t>(), stage);
+    quest["stage"] = proposed;
   } else if (op == "setObjectiveDisplayed" || op == "setObjectiveCompleted" ||
              op == "setObjectiveFailed") {
     const auto index = Integer(command.at("index"), 65535, "objective");
