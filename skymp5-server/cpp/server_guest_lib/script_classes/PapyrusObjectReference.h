@@ -61,6 +61,7 @@ public:
   VarValue GetEditorLocation(VarValue self,
                              const std::vector<VarValue>& arguments);
 
+  VarValue GetCurrentLocation(VarValue self, const std::vector<VarValue>& args);
   VarValue GetParentCell(VarValue self,
                          const std::vector<VarValue>& arguments);
 

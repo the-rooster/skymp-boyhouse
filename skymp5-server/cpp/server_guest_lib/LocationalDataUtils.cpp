@@ -3,9 +3,12 @@
 
 #include "libespm/GroupUtils.h"
 #include "libespm/RecordHeaderAccess.h"
-#include <cmath>
-#include <limits>
 #include "libespm/Utils.h"
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <optional>
+#include <stdexcept>
 
 const NiPoint3& LocationalDataUtils::GetPos(
   const espm::REFR::LocationalData* locationalData)
@@ -31,6 +34,56 @@ uint32_t LocationalDataUtils::GetWorldOrCell(
   return worldOrCell;
 }
 
+namespace {
+espm::LookupResult GridCell(const espm::CombineBrowser& browser,
+                            uint32_t world, const NiPoint3& pos)
+{
+  const double x = std::floor(pos.x / 4096.0);
+  const double y = std::floor(pos.y / 4096.0);
+  constexpr auto min = std::numeric_limits<int32_t>::min();
+  constexpr auto max = std::numeric_limits<int32_t>::max();
+  if (!(x >= min && x <= max && y >= min && y <= max))
+    return {};
+  return browser.LookupExteriorCell(world, static_cast<int32_t>(x),
+                                    static_cast<int32_t>(y));
+}
+}
+
+espm::LookupResult LocationalDataUtils::GetCurrentLocation(
+  const espm::CombineBrowser& browser, uint32_t frame, const NiPoint3& pos,
+  espm::CompressedFieldsCache& cache)
+{
+  const auto space = browser.LookupById(frame);
+  if (!space.rec || space.rec->IsDeleted())
+    throw std::runtime_error("Invalid frame for current location");
+  const auto cell =
+    space.rec->GetType() == "WRLD" ? GridCell(browser, frame, pos) : space;
+  if (!cell.rec || cell.rec->IsDeleted() || cell.rec->GetType() != "CELL")
+    throw std::runtime_error(
+      "Current location requires a winning occupied cell");
+  std::optional<uint32_t> id;
+  espm::RecordHeaderAccess::IterateFields(
+    cell.rec,
+    [&](const char* tag, uint32_t size, const char* data) {
+      if (std::memcmp(tag, "XLCN", 4))
+        return;
+      if (size != 4 || id.has_value())
+        throw std::runtime_error("Invalid current cell location field");
+      uint32_t raw;
+      std::memcpy(&raw, data, sizeof(raw));
+      id = raw ? cell.ToGlobalId(raw) : 0;
+    },
+    cache);
+  if (!id.value_or(0))
+    return {};
+  const auto location = browser.LookupById(*id);
+  if (!location.rec || location.rec->IsDeleted() ||
+      location.rec->GetType() != "LCTN")
+    throw std::runtime_error(
+      "Current cell location does not resolve to a live Location");
+  return location;
+}
+
 espm::LookupResult LocationalDataUtils::GetEditorLocation(
   const espm::CombineBrowser& browser, uint32_t id,
   espm::CompressedFieldsCache& cache)
@@ -54,15 +107,8 @@ espm::LookupResult LocationalDataUtils::GetEditorLocation(
       reinterpret_cast<const espm::REFR*>(placed.rec)->GetData(cache).loc;
     if (!exterior->GetParentWRLD(rawWorld) || !rawWorld || !pos)
       return {};
-    const double x = std::floor(pos->pos[0] / 4096.0);
-    const double y = std::floor(pos->pos[1] / 4096.0);
-    constexpr auto min = std::numeric_limits<int32_t>::min();
-    constexpr auto max = std::numeric_limits<int32_t>::max();
-    if (!(x >= min && x <= max && y >= min && y <= max))
-      return {};
-    const auto grid = browser.LookupExteriorCell(placed.ToGlobalId(rawWorld),
-                                                 static_cast<int32_t>(x),
-                                                 static_cast<int32_t>(y));
+    const auto grid =
+      GridCell(browser, placed.ToGlobalId(rawWorld), GetPos(pos));
     if (!grid.rec)
       return {};
     cellId = grid.ToGlobalId(grid.rec->GetId());

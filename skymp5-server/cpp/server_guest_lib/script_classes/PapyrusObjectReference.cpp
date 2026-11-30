@@ -871,6 +871,23 @@ VarValue PapyrusObjectReference::GetEditorLocation(
                  : VarValue::None();
 }
 
+VarValue PapyrusObjectReference::GetCurrentLocation(
+  VarValue self, const std::vector<VarValue>& args)
+{
+  if (!args.empty())
+    throw std::invalid_argument("GetCurrentLocation takes no arguments");
+  if (auto* ref = GetFormPtr<MpObjectReference>(self)) {
+    auto& world = *ref->GetParent();
+    const auto loc = LocationalDataUtils::GetCurrentLocation(
+      world.GetEspm().GetBrowser(),
+      ref->GetCellOrWorld().ToFormId(world.espmFiles), ref->GetPos(),
+      world.GetEspmCache());
+    if (loc.rec)
+      return VarValue(std::make_shared<EspmGameObject>(loc));
+  }
+  return VarValue::None();
+}
+
 VarValue PapyrusObjectReference::GetParentCell(VarValue self,
                                                const std::vector<VarValue>&)
 {
@@ -1025,6 +1042,8 @@ void PapyrusObjectReference::Register(
   AddMethod(vm, "GetNthLinkedRef", &PapyrusObjectReference::GetNthLinkedRef);
   AddMethod(vm, "GetEditorLocation",
             &PapyrusObjectReference::GetEditorLocation);
+  AddMethod(vm, "GetCurrentLocation",
+            &PapyrusObjectReference::GetCurrentLocation);
   AddMethod(vm, "GetParentCell", &PapyrusObjectReference::GetParentCell);
   AddMethod(vm, "GetOpenState", &PapyrusObjectReference::GetOpenState);
   AddMethod(vm, "GetAllItemsCount", &PapyrusObjectReference::GetAllItemsCount);

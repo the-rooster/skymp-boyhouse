@@ -162,6 +162,33 @@ struct QueryFixture
 };
 }
 
+TEST_CASE("GetCurrentLocation follows the private receiver's occupied cell",
+          "[CampaignReferenceQueryApi][GetCurrentLocation][espm]")
+{
+  QueryFixture f;
+  const auto frame = [&](uint32_t id) {
+    return FormDesc::FromFormId(id, f.server.worldState.espmFiles);
+  };
+  f.npc->SetCellOrWorldObsolete(frame(0x133c6)); // Sleeping Giant Inn
+  REQUIRE(f.Query(kNpc, "GetCurrentLocation") == VarValue(f.Resolve(0x1cb8c)));
+  REQUIRE(f.Query(kNpc, "GetEditorLocation") == VarValue(f.Resolve(0x1f871)));
+  PapyrusObjectReference ordinary;
+  const auto current = ordinary.GetCurrentLocation(f.npc->ToVarValue(), {});
+  const auto& record = GetRecordPtr(current);
+  REQUIRE(record.rec);
+  REQUIRE(record.ToGlobalId(record.rec->GetId()) == 0x1cb8c);
+  f.owner->SetCellOrWorldObsolete(frame(0x9174e)); // Unassigned interior
+  REQUIRE(f.Query(0x14, "GetCurrentLocation") == VarValue::None());
+  f.owner->SetCellOrWorldObsolete(frame(0x3c));
+  // Salvius Farm exterior is (-41, 1). Truncation selects the wrong cell.
+  f.owner->SetPosAndAngleSilent({ -40.5f * 4096, 1.5f * 4096, 0 }, {});
+  REQUIRE(f.Query(0x14, "GetCurrentLocation") == VarValue(f.Resolve(0x18a59)));
+  REQUIRE_THROWS(f.Query(kItem, "GetCurrentLocation")); // unbound original
+  REQUIRE_THROWS(f.Query(kNpc, "GetCurrentLocation", { VarValue(0) }));
+  f.npc->SetCellOrWorldObsolete(frame(0xf));
+  REQUIRE_THROWS(f.Query(kNpc, "GetCurrentLocation"));
+}
+
 TEST_CASE("Strict Papyrus resolves Castle Dour location keywords through Form",
           "[CampaignReferenceQueryApi][LocationHasKeyword][espm]")
 {
