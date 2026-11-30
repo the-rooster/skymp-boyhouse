@@ -75,7 +75,7 @@
     "skymp5-server/cpp/addon/ScampServerListener.cpp": "240db18d4d7ef22cff120dd3baf305f7146b42a317fcb6c72b6dc5575efc2005",
     "skymp5-server/cpp/addon/ScampServerListener.h": "0eaf5c9891d0276a8345d2d8ade750bbace6c9c1c7f4a09e208a417315feb27f",
     "skymp5-server/cpp/addon/property_bindings/CampaignReferencesBinding.cpp": "2e63787eaa441c6e0e5e7e666a2cb1a4c1e1f7ef74ad2b0d2bf026068e8fff16",
-    "skymp5-server/cpp/server_guest_lib/ActionListener.cpp": "8491898e959ecf5efc3fec1a751d7ae4c677dbe0ed24001d71526274d51e0fa7",
+    "skymp5-server/cpp/server_guest_lib/ActionListener.cpp": "fc60df43e43b7198e3f58c1cbc8a03d1c37dea792a389f777f5ef4ead6189136",
     "skymp5-server/cpp/server_guest_lib/ActionListener.h": "010f8c99c579a8e04fb5c58998ac6d7acbf30f8cbc6857287c78214930f802e9",
     "skymp5-server/cpp/server_guest_lib/ActorDialogueConditions.cpp": "7de303758a03c573be5c7072a4d43be6750ea3139f3944d3247271cc94245465",
     "skymp5-server/cpp/server_guest_lib/ActorDialogueConditions.h": "742497bea1e91466dfa190e8f64b67cc1acc1a579ab53d84446a3fd3865bbc6a",

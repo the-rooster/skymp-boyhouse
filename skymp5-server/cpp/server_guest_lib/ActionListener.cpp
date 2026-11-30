@@ -1509,11 +1509,11 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
   auto sourceInEspm =
     partOne.GetEspm().GetBrowser().LookupById(hitData.source);
 
-  if (aggressor != myActor && targetRef->AsActor() &&
-      targetRef->GetDynamicFields().GetValueDump(
-        CampaignReferenceBinding::kProperty) != "null") {
+  const bool privateNpc = targetRef->AsActor() &&
+    targetRef->GetDynamicFields().GetValueDump(
+      CampaignReferenceBinding::kProperty) != "null";
+  if (privateNpc && aggressor != myActor)
     return;
-  }
 
   const bool isSourceSpell =
     sourceInEspm.rec && sourceInEspm.rec->GetType() == espm::SPEL::kType;
@@ -1521,6 +1521,8 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
   const auto equipment = aggressor->GetEquipment();
 
   if (isSourceSpell && equipment.IsSpellEquipped(hitData.source)) {
+    if (privateNpc)
+      return;
     OnSpellHit(aggressor, targetRef, hitData);
     return;
   }
@@ -1528,7 +1530,14 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
   const bool isUnarmed = IsUnarmedAttack(hitData.source);
 
   if (equipment.inv.HasItem(hitData.source) || isUnarmed) {
-    OnWeaponHit(aggressor, targetRef, hitData, isUnarmed);
+    try {
+      OnWeaponHit(aggressor, targetRef, hitData, isUnarmed);
+    } catch (const std::exception& error) {
+      if (!privateNpc)
+        throw;
+      spdlog::debug("Private hit on {:x} was rejected: {}", hitData.target,
+                    error.what());
+    }
     return;
   }
 
@@ -1870,7 +1879,12 @@ void ActionListener::OnWeaponHit(MpActor* aggressor,
       throw std::runtime_error(
         "Private lethal hit requires an atomic death, loot and quest event");
     }
-    targetActor.SetPercentages(currentActorValues, aggressor);
+    auto latest = targetActor.GetActorValues();
+    if (latest.healthPercentage != healthPercentage)
+      throw std::runtime_error(
+        "Private actor health changed during hit validation");
+    latest.healthPercentage = currentActorValues.healthPercentage;
+    targetActor.SetPercentages(latest, aggressor);
     targetActor.NetSendChangeValues(targetActor.GetActorValues(),
                                     healthFilter);
   } else {
