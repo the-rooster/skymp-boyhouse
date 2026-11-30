@@ -16,6 +16,11 @@ const outsideLanding = [160720.890625, -60713.30859375, 7526.70458984375];
 
 async function enterMine({server, sleep, players, command, prepared, acknowledge}) {
   const [owner, guest, outsider] = players;
+  const house = 79958, houseExit = 0x174f5, houseEntry = 0x177dc;
+  const streetLanding = [161923.09375, -61445.3828125, 7489.8798828125];
+  const houseLanding = [1282.48291015625, -336.2005310058594, 240];
+  const walker = process.env.BOYHOUSE_REDBELLY_WALK &&
+    require("./redbelly-walk-smoke.cjs").createWalker(server, sleep, process.env.BOYHOUSE_REDBELLY_WALK);
   const phase = "campaign:" + owner.actor + ":" + mine.id;
   const scope = p => server.get(p.actor, "worldInstance");
   const neighbors = p => server.get(p.actor, "actorNeighbors");
@@ -48,14 +53,20 @@ async function enterMine({server, sleep, players, command, prepared, acknowledge
     return view;
   }
 
-  // Skip the walk from Filnjar's house through Shor's Stone. Enter and leave
-  // the mine exclusively by activating the placed reciprocal doors.
+  if (walker) await walker.walk(players, house, "house-out");
   for (const p of [guest, owner, outsider]) {
-    move(p, exterior, outsidePos);
+    if (!walker) move(p, exterior, outsidePos);
     await command(p, {action:"exit"});
     await acknowledge(p);
     assert.equal(scope(p), "");
+    if (walker) {
+      // This original house door carries XLOC. Transport uses the normal public
+      // activation path. Lock, key and ownership decisions are outside this test.
+      cross(p, houseExit);
+      await arrive(p, exterior, "", streetLanding, false);
+    }
   }
+  if (walker) await walker.walk(players, exterior, "street-out");
   const hasStage = p => server.hasPersonalCampaignStage(p.actor, mine.automaticInterior.quest, 20);
   assert.ok(hasStage(owner));
   assert.equal(hasStage(guest), false);
@@ -86,7 +97,9 @@ async function enterMine({server, sleep, players, command, prepared, acknowledge
   assert.deepEqual(outsider.bot.pollActorTrace(), []);
 
   return {
-    walkToSpider(pos) {
+    walking: Boolean(walker),
+    async walkToSpider(pos, index) {
+      if (walker) return walker.walk([owner, guest], mine.worldOrCell, "mine", index);
       for (const p of [owner, guest]) {
         assert.equal(scope(p), phase);
         assert.equal(server.getActorCellOrWorld(p.actor), mine.worldOrCell);
@@ -96,8 +109,9 @@ async function enterMine({server, sleep, players, command, prepared, acknowledge
     },
     async leave() {
       assert.deepEqual(outsider.bot.pollActorTrace(), [], "Public mine received private owner frames");
+      if (walker) await walker.walk([owner, guest], mine.worldOrCell, "mine", 6);
       for (const p of [guest, owner]) {
-        move(p, mine.worldOrCell, insidePos);
+        if (!walker) move(p, mine.worldOrCell, insidePos);
         cross(p, returnDoor);
         await arrive(p, exterior, "", outsideLanding, true);
       }
@@ -105,9 +119,18 @@ async function enterMine({server, sleep, players, command, prepared, acknowledge
       assert.equal(scope(outsider), "");
       assert.equal(hasStage(guest), false);
       assert.equal(hasStage(outsider), false);
+      if (walker) {
+        await walker.walk([owner, guest], exterior, "street-back");
+        for (const p of [owner, guest]) {
+          cross(p, houseEntry);
+          await arrive(p, house, "", houseLanding, false);
+        }
+        await walker.walk([owner, guest], house, "house-back");
+      }
       require("node:fs").writeSync(1, JSON.stringify({kind:"redbelly-original-doors",
         originalReferences:hostView.references.length, outsideDoor, insideDoor, partyEntered:true,
-        outsiderPublic:true, partyExited:true, walking:"fixture positioning"}) + "\n");
+        outsiderPublic:true, partyExited:true, walking:walker ? "headless original navmesh" : "fixture positioning",
+        ...(walker ? {acceptedMovementPackets:walker.count(), houseExit, houseEntry, renderedPhysics:false} : {})}) + "\n");
     },
   };
 }

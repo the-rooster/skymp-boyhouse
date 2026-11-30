@@ -15,7 +15,8 @@ if (doors && (!projection || process.argv.includes("--dialogue") || process.argv
 const inn = doors ? require("./automatic-door-smoke.cjs").inn : undefined;
 const community = process.argv.includes("--community");
 const playerDialogue = process.argv.includes("--player-dialogue");
-const redbellyDoor = process.argv.includes("--redbelly-door");
+const redbellyWalk = process.argv.includes("--redbelly-walk");
+const redbellyDoor = redbellyWalk || process.argv.includes("--redbelly-door");
 const redbelly = redbellyDoor || process.argv.includes("--redbelly");
 if (redbelly && (!projection || !playerDialogue || !process.argv.includes("--shors")))
   throw Error("Redbelly requires --projection --player-dialogue --shors");
@@ -62,6 +63,13 @@ if (concurrentParties && (!dialogue || !community || !projection || !timingFile 
   throw Error("--parties requires --projection --dialogue --community and an English timing index");
 const state = fs.mkdtempSync(path.join(os.tmpdir(), "boyhouse-protocol-"));
 fs.mkdirSync(path.join(state, "data/scripts"), { recursive: true });
+const walkingRoutes = path.join(state, "redbelly-navmesh.json");
+if (redbellyWalk) {
+  const generated = spawnSync("python3", [path.join(__dirname, "redbelly_navmesh.py"), "/game-data", walkingRoutes],
+    {stdio: "inherit", timeout: 90000});
+  if (generated.error) throw generated.error;
+  if (generated.status !== 0) throw Error("Unable to generate connected Redbelly navigation paths");
+}
 for (const file of ["scam_native.node", "dist_back"]) fs.symlinkSync(path.join(root, "build/dist/server", file), path.join(state, file));
 fs.writeFileSync(path.join(state, "gamemode.js"), `require(${JSON.stringify(path.join(__dirname,
   projection ? "projection-smoke-gamemode.cjs" : "protocol-smoke-gamemode.cjs"))});`);
@@ -84,10 +92,11 @@ function run(mode) {
   }
   fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify(settings));
   const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
-    cwd: state, stdio: "inherit", timeout: redbelly || combatParties ? 240000 : timingFile || group || doors || changed || privateCombat || playerRoute ? 120000 : community ? 90000 : 25000,
+    cwd: state, stdio: "inherit", timeout: redbellyWalk ? 900000 : redbelly || combatParties ? 240000 : timingFile || group || doors || changed || privateCombat || playerRoute ? 120000 : community ? 90000 : 25000,
     env: { ...process.env, BOYHOUSE_CHANGED_INTERIORS: mode, BOYHOUSE_AUTOMATIC_DOORS: doors ? "1" : "0", BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
       BOYHOUSE_BODY_PHASES: bodyPhases ? "1" : "0",
       BOYHOUSE_COMMUNITY_NEW_GAME: newGame ? "1" : "0",
+      BOYHOUSE_REDBELLY_WALK: redbellyWalk ? walkingRoutes : "",
       BOYHOUSE_REDBELLY_DOOR: redbellyDoor ? "1" : "",
       BOYHOUSE_REDBELLY: redbelly ? "1" : "",
       BOYHOUSE_REDBELLY_PARTIES: String(combatParties),

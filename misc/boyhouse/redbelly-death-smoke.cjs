@@ -50,7 +50,7 @@ async function run({server, sleep, players, acknowledge, prepared, command, turn
     server, sleep, players, acknowledge, prepared, command,
   });
   for (let i = 0; i < areas.length; ++i) {
-    if (mineVisit) mineVisit.walkToSpider(areas[i].center);
+    if (mineVisit) await mineVisit.walkToSpider(areas[i].center, i);
     else await travel(cell, areas[i].center, areas[i].id);
     const original = 0xd53ff+i;
     const target = server.get(owner.actor, "campaignReferences").references.find(r => r.original === original).copy;
@@ -106,13 +106,13 @@ async function run({server, sleep, players, acknowledge, prepared, command, turn
   assert.equal(saved.vm.globals["e49f6:Skyrim.esm"], 1);
   assert.equal(saved.quests[key].objectives["10"].completed, true);
   assert.equal(saved.quests[key].objectives["20"].displayed, true);
-  fs.writeSync(1, JSON.stringify({quest:key, stage:30, corpses, travel:mineVisit ? "original mine doors, fixture walking" : "fixture positioning", guestStage:10, outsiderStage:10}) + "\n");
+  fs.writeSync(1, JSON.stringify({quest:key, stage:30, corpses, travel:mineVisit?.walking ? "original doors and headless navmesh waypoints" : mineVisit ? "original mine doors, fixture walking" : "fixture positioning", guestStage:10, outsiderStage:10}) + "\n");
   const route = require("./player-dialogue-smoke.cjs").routes.find(r => r.key === key);
   if (mineVisit) {
     await mineVisit.leave();
-    // Return from the exterior to the existing Filnjar dialogue fixture.
+    // The walking route has already crossed back into the house.
     for (const p of [owner, visitor]) {
-      server.set(p.actor, "locationalData", {
+      if (!mineVisit.walking) server.set(p.actor, "locationalData", {
         ...server.get(p.actor, "locationalData"), cellOrWorldDesc: server.getDescFromId(route.cell), pos:route.pos,
       });
       await command(p, {action:"enter", owner:owner.actor, area:"fixture"});
