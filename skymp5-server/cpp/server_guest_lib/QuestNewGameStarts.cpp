@@ -202,7 +202,9 @@ std::string Unsupported(WorldState& world, uint32_t id,
     return "requires an event or startup conditions";
   if (scenes.Find(id))
     return "begins a scene on startup";
-  if (!life.stages.empty()) {
+  const auto vmad = espm::QuestScriptData::Read(record.rec, cache);
+  const auto aliases = espm::QuestAliasData::Read(record.rec, cache);
+  if (!life.stages.empty() || !vmad.scripts.empty() || !aliases.aliases.empty()) {
     const auto start = std::find_if(
       life.stages.begin(), life.stages.end(),
       [](const auto& entry) { return entry.flags & Life::Stage::StartUp; });
@@ -216,8 +218,7 @@ std::string Unsupported(WorldState& world, uint32_t id,
         return "requires a different authored startup stage";
       stage.index = start->index;
     }
-    const auto vmad = espm::QuestScriptData::Read(record.rec, cache);
-    if (vmad.scripts.empty())
+    if (!life.stages.empty() && vmad.scripts.empty())
       return "requires additional startup script handling";
     for (const auto& script : vmad.scripts) {
       if (script.name.empty() || script.status & 2 ||
@@ -232,7 +233,6 @@ std::string Unsupported(WorldState& world, uint32_t id,
       if (!stage.roots.count(Lower(fragment.script)))
         return "requires additional fragment script roots";
     }
-    const auto aliases = espm::QuestAliasData::Read(record.rec, cache);
     std::set<uint32_t> selected;
     for (const auto& def : aliases.aliases) {
       const auto original = InitialOriginal(world, record, def);

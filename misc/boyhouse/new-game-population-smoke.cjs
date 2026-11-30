@@ -48,6 +48,10 @@ async function run(mode, dir) {
     assert.deepEqual(born.quests[dialogue], {running:true, started:true, completed:false,
       active:false, stage:0, stages:[], objectives:{}});
     assert.ok(Object.hasOwn(born.vm.scripts, dialogue + "/qf_dialoguehighhrothgar_000e76e1"));
+    // DialogueTrainers has an attached quest script and no INDX records.
+    const trainers = "e3a7c:Skyrim.esm";
+    assert.deepEqual(born.quests[trainers]?.stages, []);
+    assert.ok(Object.hasOwn(born.vm.scripts, trainers + "/dialoguetrainersquestscript"));
     assert.ok(!selected.includes("18b4b:Skyrim.esm"), "MS01 requires unresolved scripted aliases");
     if (mode === "bulk") {
       assert.deepEqual(born.quests, profiles[first].quests, "Bulk and individual registration lists differed");
