@@ -6,9 +6,22 @@ Experimental work on personal campaigns in a shared Skyrim world. Upstream basel
 
 On servers with `boyhouseInstances.experimental`, `projection` and `campaignLobby` enabled, the client opens an in-game roster after authentication. Each player can invite a friend, accept an invitation, or ready up alone. Members ready up before the leader selects **Enter shared world**. The server assigns characters on departure and carries membership into the existing party and private-location system. Returning explorers resume at their individual saved locations.
 
-**Start Helgen** is reserved for the original shared MQ101 opening. Its availability depends on an installed server-side opening implementation. The current playtest offers shared-world exploration. The intended opening keeps the party in one host campaign through the wagon ride and escape.
+**Start Helgen** is reserved for the original shared MQ101 opening. Its availability depends on an installed server-side opening implementation. The current playtest offers shared-world exploration. The intended opening keeps the party in one host campaign through the wagon ride and escape. Both original carts have five assigned riders. The original player occupies one seat. A guest needs an additional attachment and animation that preserve the original cast.
 
 In the native verification container, run `node misc/boyhouse/protocol-smoke.cjs --projection --campaign-lobby` with the five original masters mounted at `/game-data`. The test checks the lobby, the Helgen refusal before spawn, two character baselines, the in-world party and an unrelated player who remains queued.
+
+### Shared Helgen development
+
+The original stage 10 fragment enables the lead horse. Both carts and three other horses follow it. Stage 12 tethers each cart to its horse and assigns ten riders. Each horse follows five authored patrol packages. The final package callbacks advance MQ101 to stages 41 and 39 respectively.
+
+Two isolated checks exercise different parts of that opening using the installed masters.
+
+- `node misc/boyhouse/protocol-smoke.cjs --projection --helgen-wagon` reads the original scripts, routes and seat assignments. A disposable quest exercises the lead horse's enable group for an owner, a guest and an outsider.
+- `node misc/boyhouse/protocol-smoke.cjs --projection --helgen-cart-motion` tests host-to-guest movement for both private carts. A trusted test gamemode starts the session after both clients acknowledge their private world. Removing the guest ends it.
+
+The two escape routes enter the same Helgen Keep interior (CELL `0x5DE24`). Hadvar's door leads to the stage 210 trigger and sets `FactionPath = 1`. Ralof's leads to the stage 220 trigger and sets `FactionPath = 2`. Both fragments call stage 200. Party travel needs to preserve that choice across the door crossing and commit the interior trigger once in the host campaign. The current private-door router refuses these conditional entrances.
+
+The startup probe currently reaches Hadvar's alias. His private copy exists, but startup still needs to reserve it, apply its temporary faction and run its AI packages. Guest seating, horse tethering, the execution scene, Alduin's attack and the escape still need a continuous two-client playthrough before **Start Helgen** can open.
 
 ## Implemented boundary prototype
 
@@ -16,7 +29,7 @@ In the native verification container, run `node misc/boyhouse/protocol-smoke.cjs
 - Native subscription filtering sends ordinary destroy/create messages when a character changes instance. Movement, hosting, hits, spell targets, activation, crafting, and inventory transfers check the boundary. Spawned references inherit their source instance.
 - Server-owned parties: explicit invitations, acceptance, private entry, kicks, disbanding, and safe guest recovery after restart. Identical histories never grant strangers admission.
 - Opt-in `boyhouseInstances.experimental` configuration, registered areas, and authenticated connection-to-character resolution for requests.
-- Development console commands in the forked client; no polished party UI yet.
+- The in-game pre-campaign lobby handles party invitations and readiness. Development console commands also expose in-world party and instance operations.
 - Owned-master quest inventory scanner with overrides, compressed records, source hashes, and an explicit untested status.
 
 ## Automated quest dependency analysis
@@ -82,7 +95,7 @@ Persistent personal/host journals, 23 Papyrus Quest state methods, four quest co
   the combined prepare/launch action as "blocked by policy" without a reason;
   its server and relay were closed. The passing automated results above remain
   valid.
-- Fade, enable-parent propagation, latent execution and complete lifecycle remain
+- Fade, unbound enable-parent dependents, latent execution and complete lifecycle remain
   unsupported. A fresh `OnLoad` that performs nested visibility work is refused
   while the outer barrier is active; the committed outer state is quarantined.
   See [the precise transaction limits](misc/boyhouse/QUESTS.md#physical-reference-queries-and-visibility-mutations).

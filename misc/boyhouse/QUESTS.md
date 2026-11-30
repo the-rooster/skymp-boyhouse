@@ -566,8 +566,12 @@ queries, movement and AI behavior remain separate work.
 
 `IsDisabled`, `Enable`, `Disable`, `EnableNoWait`, and `DisableNoWait` form the
 five-method visibility subset. Mutations require a bound non-player copy in the
-owner's private phase and `fade=false`. Enable-parent children and parents are
-both rejected; propagation is not implemented. Occupied references and actors
+owner's private phase and `fade=false`. Changing a root propagates the authored
+same or opposite state through its bound private descendants. The entire group
+must resolve and pass lifetime checks before the first change is staged. Direct
+changes to a controlled child, groups larger than 4,096 references and links
+with pop-in or unknown flags are refused. A group containing an unsupported
+placed record, such as a hazard, is also refused. Occupied references and actors
 with disable callbacks, pending snippets or respawn work are also rejected.
 Supported calls stage state until commit; they do not invoke the ordinary
 shared-reference Enable/Disable path or allow latent execution.
@@ -595,8 +599,8 @@ still run asynchronously: these acknowledgements do not establish disk durabilit
 A fresh enable can trigger first-subscription `OnLoad` while the outer visibility
 barrier is still active. A visibility mutation in that nested load is refused;
 the outer change has already committed and observers are quarantined. Deferring
-or queuing that lifecycle work remains unimplemented. Fade, enable-parent
-propagation, latent continuations, full event lifecycle and native multi-client
+or queuing that lifecycle work remains unimplemented. Fade, streaming missing
+enable-parent dependents, latent continuations, full event lifecycle and native multi-client
 quest acceptance remain open. These partial methods enable no quest adapters and
 certify no quests.
 
@@ -702,7 +706,7 @@ commit; see [the storage contract](STORAGE.md).
 
 This does not yet project original-to-copy replacement into Skyrim or make a
 location playable. Automatic entry, engine-side transition application, cross-area migration,
-enable-parent change propagation, scale/ownership/lock overlays, NPC auto-calculated
+automatic materialization of enable-parent dependents, scale/ownership/lock overlays, NPC auto-calculated
 stats, respawns and durable lifecycle delivery remain unfinished. The factory
 currently copies the relevant world indexes during a batch; this needs measurement
 and optimization before a 16–32 player rollout. Requests are bounded to 4,096
@@ -987,7 +991,7 @@ The [dependency analyzer](DEPENDENCIES.md) discovers shared work across the full
 | --- | --- |
 | Original quest execution | Extend the implemented scoped fragment runner with startup/shutdown scheduling, alias filling and alias scripts, nested quest lifecycle transitions, asynchronous stage completion, and the remaining condition/native semantics. The existing global VM must not become an alternate campaign-effect path. |
 | VM persistence | Shared arrays, variables, globals, alias bindings and explicit nested script checkpoints persist. Add runner cursors, alias lifecycle, timers, content migrations and durable completion delivery. Restart during a stage/reward must neither lose nor duplicate effects. |
-| World overlays | Explicit entry/recovery prepares private references and experimental projection replaces originals. Extend the transactional visibility subset with enable-parent propagation and lifecycle, plus death, inventory, globals, factions, locations, doors and encounters with their complete mutation/event semantics. Add automatic area entry and broader native acceptance. |
+| World overlays | Explicit entry/recovery prepares private references and experimental projection replaces originals. Extend transactional visibility with streamed dependencies and lifecycle, plus death, inventory, globals, factions, locations, doors and encounters with their complete mutation/event semantics. Add automatic area entry and broader native acceptance. |
 | Dialogue and story | Implement topic/response selection, conditions, aliases, scenes, packages, story-manager events, radiants, followers, and quest item/reward behavior. Every mutating effect must carry campaign context. |
 | Client engine | Expand the experimental Skyrim Platform 1.7.104 port and the single-client projection round-trip evidence to new-character completion, general world restoration, multiple real clients and journal/objective markers without rerunning client fragments. See [the native runtime audit](CLIENT_RUNTIME.md). |
 | In-game quest coverage | For every quest and relevant branch, exercise solo and guest play, divergent histories, late joins, party removal, disconnects and restart mid-scene/mid-reward on actual Skyrim clients. Individual quests are integration tests; the completion target is the full five-master campaign. |

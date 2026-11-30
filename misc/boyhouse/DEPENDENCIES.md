@@ -123,9 +123,9 @@ Accepting JavaScript arrays as typed Papyrus native arguments does not implement
 any missing isolated-server native API or durable latent continuation.
 
 The [runtime contract](QUESTS.md#physical-reference-queries-and-visibility-mutations)
-lists the limits: no fade, enable-parent propagation or latent support; a fresh
-`OnLoad` that attempts another visibility mutation is refused while the outer
-barrier is active. No adapters are enabled and the certified quest count remains
+covers propagation through fully bound private enable-parent groups. Engine fades,
+streaming missing dependents and latent continuations remain open. The outer
+barrier also refuses visibility mutations from a fresh nested `OnLoad`. No adapters are enabled and the certified quest count remains
 zero.
 
 ## Limits
