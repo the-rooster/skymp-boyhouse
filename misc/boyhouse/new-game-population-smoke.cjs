@@ -69,7 +69,7 @@ if (process.argv[2]) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quest-population-"));
   try {
     fs.mkdirSync(path.join(dir, "data", "scripts"), {recursive:true});
-    const data = process.env.BOYHOUSE_GAME_DATA_DIR || "/game-data";
+    const data = process.env.BOYHOUSE_GAME_DATA_IN_CONTAINER || "/game-data";
     const source = JSON.parse(execFileSync("python3", [path.join(__dirname, "quest_start_sequences.py"), "--data-dir", data]));
     const quests = source.entries.filter(row => row.status === "registered").map(row => {
       const [plugin, hex] = row.id.split(":");
