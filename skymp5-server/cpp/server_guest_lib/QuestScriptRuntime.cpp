@@ -2640,7 +2640,7 @@ bool QuestScriptRuntime::Execute(
       const bool registeredFixed = startup && startup->sequenceRegistration &&
         id == questId && (def.Has("ALUA") || def.Has("ALFR"));
       const auto label = "Alias " + std::to_string(def.id) + " (" + def.name + ")";
-      auto validateTarget = [&](uint32_t target) {
+      auto validateTarget = [&](uint32_t target, bool filling) {
         if (registeredFixed) {
           const auto source = world.GetEspm().GetBrowser().LookupById(target);
           if (target != 0x14 &&
@@ -2649,9 +2649,14 @@ bool QuestScriptRuntime::Execute(
             throw StartupBlocked{ "alias.fill.forced-reference", label + " has no winning placed reference" };
           auto& copy = CampaignReferenceBinding::Resolve(actor, target);
           const auto& physical = QuestJournal::ReadReference(actor, copy);
-          if (physical.isDeleted || (physical.isDisabled && !(def.flags & 0x80)) ||
-              (copy.AsActor() && physical.isDead && !(def.flags & 0x10)))
+          if (physical.isDeleted)
+            throw StartupBlocked{ "alias.fill.reference-state", label + " has a deleted private copy" };
+          if (filling && ((physical.isDisabled && !(def.flags & 0x80)) ||
+                          (copy.AsActor() && physical.isDead && !(def.flags & 0x10)))) {
+            if (def.flags & 2)
+              return VarValue::None();
             throw StartupBlocked{ "alias.fill.reference-state", label + " cannot bind the private copy in its current state" };
+          }
         }
         auto resolved = resolve(target);
         const auto* form = dynamic_cast<CampaignFormObject*>(resolved.get());
@@ -2679,7 +2684,7 @@ bool QuestScriptRuntime::Execute(
           return VarValue::None();
         }
         return validateTarget(FormDesc::FromString(saved->get<std::string>())
-                                .ToFormId(world.espmFiles));
+                                .ToFormId(world.espmFiles), false);
       }
       const auto identity = std::make_pair(id, def.id);
       if (resolvingAliases.size() >= 128 ||
@@ -2745,8 +2750,11 @@ bool QuestScriptRuntime::Execute(
         state.SetAliasBinding(stateKey, nullptr);
         return VarValue::None();
       }
-      const auto result = validateTarget(*target);
-      state.SetAliasBinding(stateKey, questKey(*target));
+      const auto result = validateTarget(*target, true);
+      if (static_cast<IGameObject*>(result))
+        state.SetAliasBinding(stateKey, questKey(*target));
+      else
+        state.SetAliasBinding(stateKey, nullptr);
       return result;
     };
     auto aliasTarget = [&](CampaignAliasObject& object) {

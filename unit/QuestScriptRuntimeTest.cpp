@@ -4066,6 +4066,30 @@ TEST_CASE("A new-game SEQ probe remaps its original plugin word",
     REQUIRE(QuestJournal::Snapshot(owner) == before);
   }
 
+  SECTION("A known unavailable optional reference leaves its slot empty")
+  {
+    constexpr uint32_t quest = 0x7d8fb; // dunYngvildQST
+    constexpr uint32_t original = 0x37d81; // Warlock, optional
+    QuestScriptRuntime::SequenceRegistration reg{ "Skyrim.esm", quest };
+    owner.SetPropertyValueDump(QuestJournal::kEnabled,
+                               R"(["7d8fb:Skyrim.esm"])", false, false);
+    server.worldState.AttachScriptStorage(std::make_shared<BsaArchiveScriptStorage>(
+      (std::filesystem::path(GetDataDir()) / "Skyrim - Misc.bsa").string().c_str()));
+    const auto scripts = QuestScriptRuntime::LoadScripts(server.worldState);
+    const auto before = QuestJournal::Snapshot(owner);
+    const auto probe = [&] {
+      return QuestScriptRuntime::ProbeStartup(owner, quest, 0, scripts, nullptr, &reg);
+    };
+    REQUIRE(probe().at("blocker").at("requiredReference") == original);
+    CampaignReferenceFactory::Ensure(owner, { original }, 1);
+    CampaignReferenceBinding::Resolve(owner, original).Disable();
+    const auto result = probe();
+    INFO(result.dump());
+    // The independent WizKey alias requires actual reference creation.
+    REQUIRE(result.at("blocker").at("code") == "alias.fill.created-reference");
+    REQUIRE(QuestJournal::Snapshot(owner) == before);
+  }
+
   SECTION("Registered unique alias requires its authored NPC placement")
   {
     constexpr uint32_t quest = 0x02013768; // DLC1DialogueDexionLore
