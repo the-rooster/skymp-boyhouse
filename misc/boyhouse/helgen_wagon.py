@@ -1,4 +1,4 @@
-"""Read MQ101's wagon roles, authored patrol targets and package-end fragments."""
+"""Verify MQ101's wagon roles, patrol paths and first escape routes into Helgen Keep."""
 import argparse
 from collections import defaultdict
 import json
@@ -13,9 +13,18 @@ QUEST, WORLD, CART_BASE, HORSE_BASE = 0x3372B, 0x3C, 0x75C16, 0xB9E1D
 MARKERS = {0x34, 0x3B}
 HORSES = (0xB9DF2, 0xBB971)
 CARTS = (0xB9DF3, 0xBB970)
+KEEP = 0x5DE24
+TRIGGER_BASE = 0x103AF3
+TRIGGER_SCRIPT = "mq101insidehelgensetstagescript"
+# Companion, quest alias, exterior door, reciprocal interior door, trigger,
+# original interior door base, MQ101 branch stage and FactionPath value.
+ENTRANCES = (
+    ("Hadvar", 98, 0x25FB2, 0x909D2, 0x103AF4, 0x4203A, 210, 1),
+    ("Ralof", 99, 0x25FAE, 0x5DF95, 0x103AF5, 0x439C4, 220, 2),
+)
 # All placed projectile/hazard records can carry enable-parent links as well.
 PLACED = {"REFR", "ACHR", "PGRE", "PMIS", "PHZD", "PARW", "PBEA", "PFLA", "PCON", "PBAR"}
-TYPES = [t.encode() for t in PLACED] + [b"WRLD", b"STAT", b"NPC_", b"ACTI", b"IDLE"]
+TYPES = [t.encode() for t in PLACED] + [b"WRLD", b"CELL", b"DOOR", b"STAT", b"NPC_", b"ACTI", b"IDLE"]
 
 
 def require(condition, reason):
@@ -39,6 +48,10 @@ def edid(fields):
 
 def collect(data):
     records, parents = {}, {}
+    required = {QUEST, WORLD, HORSE_BASE, CART_BASE, *HORSES, *CARTS, *MARKERS,
+                KEEP, TRIGGER_BASE, 0x31897, 0xF8214, 0xF8236}
+    for _, _, outer, inner, trigger, base, _, _ in ENTRANCES:
+        required.update((outer, inner, trigger, base))
     for name in MASTERS:
         path = data / name
         with path.open("rb") as stream:
@@ -49,10 +62,10 @@ def collect(data):
                     def resolve(value, origins=origins):
                         return (MASTERS.index(origins[value >> 24]) << 24) | (value & 0xffffff)
                     continue
-                if typ not in PLACED and typ not in ("QUST", "PACK", "WRLD", "STAT", "NPC_", "ACTI", "IDLE"):
+                if typ not in PLACED and typ not in ("QUST", "PACK", "WRLD", "CELL", "DOOR", "STAT", "NPC_", "ACTI", "IDLE"):
                     continue
                 key = resolve(raw)
-                selected = key in records or key in {QUEST, WORLD, HORSE_BASE, CART_BASE, *HORSES, *CARTS, *MARKERS}
+                selected = key in records or key in required
                 if typ in PLACED:
                     parents.pop(key, None)
                     links = [v for k, v in fields if k == b"XESP"]
@@ -70,7 +83,8 @@ def collect(data):
                     base = dict(fields).get(b"NAME")
                     selected |= bool(base and resolve(uint(base)) in MARKERS)
                 if selected:
-                    records[key] = (typ, flags, fields, world, resolve)
+                    frame = world or next((resolve(label) for kind, label in groups if kind == 6), None)
+                    records[key] = (typ, flags, fields, frame, resolve)
     return records, parents
 
 
@@ -203,10 +217,110 @@ def stage12_roles(script, function, props, quest_aliases, resolve, records):
     return seats
 
 
-def read_function(obj, name):
-    rows = [f for f in obj["functions"] if f["name"] == name and f["state"] == "" and f["flags"] == 0]
+def read_function(obj, name, state=""):
+    rows = [f for f in obj["functions"] if f["name"] == name and f["state"] == state and f["flags"] == 0]
     require(len(rows) == 1, f"Missing original PEX function {name}")
     return rows[0]
+
+
+def keep_door(records, parents, original, destination, frame, base, parent):
+    _, _, fields, located, resolve = record(records, original, "REFR")
+    record(records, base, "DOOR")
+    record(records, parent, "REFR")
+    require(located == frame and resolve(uint(one(fields, b"NAME"))) == base,
+            f"Unexpected Keep door placement {original:08x}")
+    require(parents.get(original) == (parent, 1), "Unexpected inverse Keep door enable parent")
+    target, *landing, flags = struct.unpack("<I6fI", one(fields, b"XTEL"))
+    require(resolve(target) == destination and flags == 0, "Keep door XTEL does not lead to its paired door")
+    require(all(math.isfinite(value) for value in landing), "Invalid Keep door landing")
+    return {"original": original, "worldOrCell": frame, "base": base, "destination": destination,
+            "landingPosition": landing[:3], "landingRotation": landing[3:], "inverseEnableParent": parent}
+
+
+def bound_script(fields, typ, name):
+    script, = vmad(one(fields, b"VMAD"), typ, stage_sources=True)["scripts"]
+    require(script["name"] == name, f"Unexpected script on {typ}")
+    return {p["name"].lower(): p for p in script["properties"]}
+
+
+def check_keep_trigger(obj):
+    # Check both conditions, their false jump destinations, and the three
+    # successful calls. Follow the real temporaries so neither a different
+    # reference nor a different quest property can satisfy the guards.
+    state = "waitingforplayer"
+    require(obj["autoState"] == state and obj["parent"] == "objectreference", "Unexpected Keep trigger state")
+    code = read_function(obj, "ontriggerenter", state)["instructions"]
+    require([op for op, _, _ in code] == [25, 14, 14, 15, 22, 23, 16, 22, 23, 23, 23, 20, 20],
+            "Unexpected Keep trigger control flow")
+    args = [a for _, a, _ in code]
+    quest = (1, obj["properties"]["mq101"]["backing"])
+    stage = (1, obj["properties"]["ifactionstage"]["backing"])
+    require(args[0][:2] == [(1, "game"), (1, "getplayer")] and not code[0][2] and
+            args[1][1] == args[0][2] and args[2][1] == args[1][0] and
+            args[3][1:] == [(1, "triggerref"), args[2][0]] and args[4] == [args[3][0], (3, 9)],
+            "Keep trigger no longer requires the player")
+    require(args[5][:2] == [(1, "getstage"), quest] and not code[5][2] and
+            args[6][1:] == [args[5][2], (3, 200)] and args[7] == [args[6][0], (3, 5)] and
+            args[8][:2] == [(1, "setstage"), quest] and code[8][2] == [stage],
+            "Unexpected Keep trigger stage guard or effect")
+    require(args[9][:2] == [(1, "gotostate"), (1, "self")] and code[9][2] == [(2, "hasbeentriggered")] and
+            args[10][:2] == [(1, "disable"), (1, "self")] and code[10][2] == [(5, 0)] and
+            args[11] == args[12] == [(3, 1)], "Unexpected Keep trigger cleanup")
+
+
+def faction_path(function):
+    # The compiled fragment casts self to MQ101QuestScript, assigns one
+    # integer property on it, then dispatches the shared Keep stage.
+    code = function["instructions"]
+    require([op for op, _, _ in code] == [14, 13, 14, 13, 13, 29, 23], "Unexpected Keep branch fragment")
+    args = [a for _, a, _ in code]
+    source = (1, "self")
+    for dst, src in args[:4]:
+        require(src == source and dst[0] == 1, "FactionPath receiver does not derive from the quest")
+        source = dst
+    dest, value = args[4]
+    require(value[0] == 3 and function["types"].get(source[1]) == "mq101questscript" and
+            args[5] == [(1, "factionpath"), source, dest] and args[6][:2] == [(1, "setstage"), (1, "self")] and
+            code[6][2] == [(3, 200)], "Unexpected FactionPath write or shared Keep stage")
+    return value[1]
+
+
+def keep_entrances(records, parents, aq, resolve_quest, branches, objects):
+    cell = record(records, KEEP, "CELL")[2]
+    require(edid(cell) == "HelgenKeep01" and one(cell, b"DATA")[0] & 1, "Expected the original Keep interior")
+    base = record(records, TRIGGER_BASE, "ACTI")
+    properties = bound_script(base[2], "ACTI", TRIGGER_SCRIPT)
+    owner, = properties["mq101"]["references"]
+    require(owner["alias"] == 0xffff and base[4](owner["form"]) == QUEST, "Trigger base references another quest")
+    check_keep_trigger(objects[TRIGGER_SCRIPT])
+    require(objects["mq101questscript"]["properties"]["factionpath"]["type"] == "int", "FactionPath must be an integer")
+    routes = []
+    for companion, alias, outside, inside, trigger, door_base, stage, path in ENTRANCES:
+        require(resolve_quest(uint(one(aq[alias], b"ALFR"))) == inside, "Swapped MQ101 interior door aliases")
+        outer = keep_door(records, parents, outside, inside, WORLD, 0x31897, 0xF8214)
+        inner = keep_door(records, parents, inside, outside, KEEP, door_base, 0xF8236)
+        _, _, fields, frame, resolve = record(records, trigger, "REFR")
+        primitive = one(fields, b"XPRM")
+        require(frame == KEEP and resolve(uint(one(fields, b"NAME"))) == TRIGGER_BASE and
+                len(primitive) == 32 and uint(primitive[28:]) == 1, "Expected a placed Keep entry trigger box")
+        x, y, z, pitch, roll, yaw = struct.unpack("<6f", one(fields, b"DATA"))
+        half_x, half_y, half_z = struct.unpack_from("<3f", primitive)
+        dx, dy = outer["landingPosition"][0] - x, outer["landingPosition"][1] - y
+        require(pitch == roll == 0 and all(math.isfinite(v) for v in (x, y, z, yaw, half_x, half_y, half_z))
+                and min(half_x, half_y, half_z) > 0 and
+                abs(math.cos(yaw) * dx + math.sin(yaw) * dy) <= half_x and
+                abs(-math.sin(yaw) * dx + math.cos(yaw) * dy) <= half_y,
+                "Exterior landing does not match the horizontal footprint of its Keep trigger")
+        props = bound_script(fields, "REFR", TRIGGER_SCRIPT)
+        require(set(props) == {"ifactionstage"} and props["ifactionstage"].get("integer") == stage,
+                "Wrong MQ101 stage at the Keep entrance")
+        binding, = [f for f in branches if f["stage"] == stage]
+        require(faction_path(read_function(objects[binding["script"]], binding["function"])) == path,
+                "MQ101 branch assigns the wrong FactionPath")
+        routes.append({"companion": companion, "questDoorAlias": alias, "exteriorDoor": outer, "interiorDoor": inner,
+                       "entryTrigger": trigger, "triggerBase": TRIGGER_BASE, "triggerPosition": [x, y, z],
+                       "branchStage": stage, "factionPath": path})
+    return {"cell": KEEP, "triggerStageBelow": 200, "sharedStage": 200, "routes": routes}
 
 
 def verify(data):
@@ -227,7 +341,9 @@ def verify(data):
     metadata = vmad(one(fields, b"VMAD"), stage_sources=True)
     stage10, = [r for r in metadata["fragments"] if r["stage"] == 10 and r["log"] == 0]
     stage12, = [r for r in metadata["fragments"] if r["stage"] == 12 and r["log"] == 0]
+    branches = [r for r in metadata["fragments"] if r["stage"] in (210, 220) and r["log"] == 0]
     bindings = {row["name"]: row["properties"] for row in metadata["scripts"]}
+    require("mq101questscript" in bindings, "MQ101 has no faction-path script")
     wagons, end_events = [], []
     for index, (horse, cart) in enumerate(zip(HORSES, CARTS), start=1):
         horse_alias, cart_alias = 92 + index, 115 + index
@@ -262,15 +378,16 @@ def verify(data):
                 "Unexpected MQ101 patrol intervals")
         wagons.append({"cart": placed(records, cart, "REFR", {CART_BASE}),
                        "horse": placed(records, horse, "ACHR", {HORSE_BASE}), "patrol": route})
-    needed = {s["script"] for s in [stage10, stage12, *end_events]}
+    fragments = [stage10, stage12, *end_events, *branches]
+    needed = {s["script"] for s in fragments} | {TRIGGER_SCRIPT, "mq101questscript"}
     objects = {}
     archive = data / "Skyrim - Misc.bsa"
     for _, filename, payload in bsa_members(archive, lambda folder, name: folder == "scripts" and name.endswith(".pex") and name[:-4] in needed):
         name = filename[:-4]
         require(name not in objects, f"Duplicate script {name}")
         objects[name] = pex(payload, stage_sources=True,
-                            instruction_functions={stage10["function"], stage12["function"], *(e["function"] for e in end_events)})[name]
-    require(needed == objects.keys(), "Missing authored wagon scripts")
+                            instruction_functions={"ontriggerenter", *(r["function"] for r in fragments)})[name]
+    require(needed == objects.keys(), "Missing authored Helgen scripts")
     startup = objects[stage10["script"]]
     root_alias, = [p for p in bindings[stage10["script"]] if p["name"].lower() == "alias_carthorse1"]
     root_ref, = root_alias["references"]
@@ -293,13 +410,14 @@ def verify(data):
         require(op == op2 == 23 and a[:2] == [(1,"getowningquest"),(1,"self")] and not p and
                 b[:2] == [(1,"setstage"),a[2]] and p2 == [(3,stage)], "Unexpected MQ101 package-end stage")
         w["completionStage"], w["seats"] = stage, seats[116+i]
-    return {"quest": QUEST, "enableStage": 10, "seatingStage": 12, "enableRoot": HORSES[0], "enableChildren": sorted(direct), "wagons": wagons}
+    return {"quest": QUEST, "enableStage": 10, "seatingStage": 12, "enableRoot": HORSES[0], "enableChildren": sorted(direct),
+            "wagons": wagons, "keepEscape": keep_entrances(records, parents, aq, resolve, branches, objects)}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data", type=Path)
-    parser.add_argument("--output", type=Path, help="Write the verified route and seat assignments to local JSON")
+    parser.add_argument("--output", type=Path, help="Write the verified wagon and escape routes to local JSON")
     args = parser.parse_args()
     result = verify(args.data)
     if args.output:
@@ -308,3 +426,6 @@ if __name__ == "__main__":
         print(f"Cart {w['cart']['original']:08x} horse {w['horse']['original']:08x}:",
               [len(leg["markers"]) for leg in w["patrol"]], "linked markers per leg,",
               len(w["seats"]), "authored seats, final package stage", w["completionStage"])
+    for r in result["keepEscape"]["routes"]:
+        print(f"{r['companion']}: {r['exteriorDoor']['original']:08x} -> {r['interiorDoor']['original']:08x},",
+              f"trigger {r['entryTrigger']:08x}, stage {r['branchStage']}, FactionPath {r['factionPath']}")

@@ -313,7 +313,8 @@ def pex(data, *, stage_sources=False, instruction_functions=()):
         objname = name()
         size_start, size = c.pos, c.number("I")
         parent = name()
-        name(), c.number("I"), name()
+        name(), c.number("I")
+        auto_state = name()
         types, funcs, props = {}, [], {}
         for _ in range(c.number("H")):
             key, typ = name(), name()
@@ -345,6 +346,8 @@ def pex(data, *, stage_sources=False, instruction_functions=()):
             raise ValueError("Duplicate PEX object")
         result[objname] = {"parent": parent, "types": types,
                            "functions": funcs, "properties": props}
+        if instruction_functions:
+            result[objname]["autoState"] = auto_state
     c.end()
     return result
 
