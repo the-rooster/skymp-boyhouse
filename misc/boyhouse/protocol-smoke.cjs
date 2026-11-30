@@ -13,6 +13,9 @@ const community = process.argv.includes("--community");
 const playerDialogue = process.argv.includes("--player-dialogue");
 if (playerDialogue && !projection) throw Error("--player-dialogue requires --projection");
 const playerRoute = playerDialogue ? require("./player-dialogue-smoke.cjs").routes[process.argv.includes("--shors") ? 1 : 0] : undefined;
+const widerJail = process.argv.includes("--wide-riften");
+if (widerJail && (!playerDialogue || process.argv.includes("--shors")))
+  throw Error("--wide-riften requires the Riften player dialogue fixture");
 const newGame = process.argv.includes("--new-game");
 if (newGame && (!community || !projection || process.argv.includes("--dialogue")))
   throw Error("--new-game requires community projection login");
@@ -48,7 +51,7 @@ fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify({
   loadOrder: ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"].map(name => `/game-data/${name}`),
   ...(community || dialogue || doors || playerRoute ? { archives: ["/game-data/Skyrim - Misc.bsa"] } : {}),
   startPoints: [{ pos: start, worldOrCell: "0x" + cell.toString(16), angleZ: 72 }],
-  boyhouseInstances: { experimental: true, projection, ...((playerRoute || newGame) ? {newGameQuests:"all-supported"} : {}), dialogueTimingFile: timingFile, areas: inn ? [inn.area] : [{ id: "fixture", worldOrCell: cell, center: start, radius: playerRoute ? 16 : phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }] }
+  boyhouseInstances: { experimental: true, projection, ...((playerRoute || newGame) ? {newGameQuests:"all-supported"} : {}), dialogueTimingFile: timingFile, areas: inn ? [inn.area] : [{ id: "fixture", worldOrCell: cell, center: start, radius: widerJail ? 512 : playerRoute ? 16 : phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }] }
 }));
 const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
   cwd: state, stdio: "inherit", timeout: timingFile || group || doors || playerRoute ? 120000 : community ? 90000 : 25000,
@@ -56,6 +59,7 @@ const result = spawnSync(process.execPath, ["--experimental-strip-types", path.j
     BOYHOUSE_BODY_PHASES: bodyPhases ? "1" : "0",
     BOYHOUSE_COMMUNITY_NEW_GAME: newGame ? "1" : "0",
     BOYHOUSE_PLAYER_DIALOGUE: playerRoute?.key ?? "",
+    BOYHOUSE_WIDE_RIFTEN: widerJail ? "1" : "0",
     BOYHOUSE_STORY_PHASES: storyPhases ? "1" : "0",
     BOYHOUSE_STORY_PARTIES: storyParties ? "1" : "0",
     BOYHOUSE_PROTOCOL_SCENE_PHASES: phases ? "1" : "0", BOYHOUSE_CONCURRENT_PARTIES: concurrentParties ? "1" : "0",

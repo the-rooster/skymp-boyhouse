@@ -95,7 +95,7 @@
     "skymp5-server/cpp/server_guest_lib/CampaignReferenceFactory.h": "718ad83e6255b4a9ae57cb1a0f8ce65b4e3800b520fb4a55f4504d8caa1d0a60",
     "skymp5-server/cpp/server_guest_lib/CampaignReferenceQueryApi.cpp": "08d8ccd6eb9bb9ada9737b5f0d1aee6f695baa226f59d4c36cfb18a7f9809058",
     "skymp5-server/cpp/server_guest_lib/CampaignReferenceQueryApi.h": "c7a8d95604f73401e8a1543570c7ae55ce69a8f2da30c0baa26a1acc455281e3",
-    "skymp5-server/cpp/server_guest_lib/CampaignReferenceScripts.cpp": "23b8dba6664c2424ab489e9f207322986bc074f368f56bade8f6b63a4c4776d0",
+    "skymp5-server/cpp/server_guest_lib/CampaignReferenceScripts.cpp": "8051263062969d1b68f7911c77adb628d45e6917fcbeaf047c2df34ee04b6302",
     "skymp5-server/cpp/server_guest_lib/CampaignReferenceScripts.h": "acf4a118c97204d5c0970057fceeb14fc496646dd0b9a585c5b80c5881997da3",
     "skymp5-server/cpp/server_guest_lib/CampaignVisibilityBarrier.cpp": "311624d26eae6783fb46ce78596b50fe241053bde747b29383ae74b0bab3a206",
     "skymp5-server/cpp/server_guest_lib/CampaignVisibilityBarrier.h": "466f0863169af7543f4abd4e893206674c226e9946ed9bbfcdb3d87798cbc157",

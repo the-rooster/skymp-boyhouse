@@ -14,6 +14,7 @@
 #include "libespm/QuestStartSceneIndex.h"
 #include "libespm/StoryEventRouteIndex.h"
 #include "papyrus-vm/Reader.h"
+#include "papyrus-vm/Utils.h"
 #include "papyrus-vm/VirtualMachine.h"
 #include "save_storages/ISaveStorage.h"
 #include "script_classes/PapyrusDebug.h"
@@ -2797,6 +2798,17 @@ TEST_CASE("Only a rendering-only loaded-model guard is projected",
   VirtualMachine vm(QuestScriptRuntime::LoadScripts(world));
   const auto script = vm.GetPexByName("defaultDisableHavokOnLoad").fn();
   const auto& object = script->objectTable.at(0);
+  // Keep the original string table alive while testing a modified winning
+  // ObjectReference definition in a second VM.
+  const auto parent = vm.GetPexByName("ObjectReference").fn();
+  auto changed = std::make_shared<PexScript>();
+  changed->objectTable = parent->objectTable;
+  for (auto& state : changed->objectTable[0].states)
+    for (auto& named : state.functions)
+      if (!Utils::stricmp(named.name.c_str(), "Is3DLoaded"))
+        named.function.flags = 0;
+  VirtualMachine overrideVm(
+    { { "ObjectReference", [changed] { return changed; } } });
   size_t verified = 0;
   for (const auto& state : object.states) {
     for (const auto& fn : state.functions) {
@@ -2805,6 +2817,8 @@ TEST_CASE("Only a rendering-only loaded-model guard is projected",
       if (name != "onload" && name != "oncellattach")
         continue;
       auto body = fn.function;
+      CampaignModelMotion::Prepare(overrideVm, object, name.c_str(), body);
+      REQUIRE(body.code.instructions[3].op == FunctionCode::kOp_CallMethod);
       CampaignModelMotion::Prepare(vm, object, name.c_str(), body);
       REQUIRE(body.code.instructions.size() == 9);
       REQUIRE(body.code.instructions[3].op == FunctionCode::kOp_Jump);

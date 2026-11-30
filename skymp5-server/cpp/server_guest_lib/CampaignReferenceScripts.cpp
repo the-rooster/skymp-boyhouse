@@ -220,11 +220,44 @@ bool OriginalMotionGetter(VirtualMachine& vm, const Object& object)
   const auto script = source.fn ? source.fn() : nullptr;
   if (!script || script->objectTable.size() != 1)
     return false;
-  for (const auto& p : script->objectTable[0].properties) {
+  const auto& reference = script->objectTable[0];
+  if (MotionName(reference.NameIndex) != "objectreference")
+    return false;
+  bool query = false, change = false;
+  for (const auto& state : reference.states) {
+    for (const auto& named : state.functions) {
+      const auto name = MotionName(named.name);
+      if (name != "is3dloaded" && name != "setmotiontype")
+        continue;
+      const auto& method = named.function;
+      if (!state.name.empty() || method.flags != 2 ||
+          !method.code.instructions.empty())
+        return false;
+      if (name == "is3dloaded") {
+        if (query || !method.params.empty() ||
+            MotionName(method.returnType) != "bool")
+          return false;
+        query = true;
+      } else {
+        if (change || method.params.size() != 2 ||
+            MotionName(method.returnType) != "none" ||
+            MotionName(method.params[0].type) != "int" ||
+            MotionName(method.params[1].type) != "bool")
+          return false;
+        change = true;
+      }
+    }
+  }
+  if (!query || !change)
+    return false;
+  for (const auto& p : reference.properties) {
     if (MotionName(p.name) != "motion_keyframed")
       continue;
     const auto& body = p.readHandler.code.instructions;
-    return p.flags == 1 && MotionName(p.type) == "int" && body.size() == 1 &&
+    return p.flags == 1 && !p.readHandler.flags &&
+      p.readHandler.params.empty() &&
+      MotionName(p.readHandler.returnType) == "int" &&
+      MotionName(p.type) == "int" && body.size() == 1 &&
       body[0].op == FunctionCode::kOp_Return && body[0].args.size() == 1 &&
       IntegerArg(body[0].args[0], 4);
   }
