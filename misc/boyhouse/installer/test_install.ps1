@@ -32,6 +32,18 @@ function Invoke-Setup([string]$Name, [string]$Target, [string[]]$Extra, [bool]$S
 function Read-State { Get-Content -LiteralPath (Join-Path $profile 'boyhouse-profile.json') -Raw | ConvertFrom-Json }
 function Check([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Test-Launcher($Root, $State) {
+    # A Windows PowerShell Start-Process -Wait job prevents MO2 from spawning
+    # its child. Check the packaged entry point without starting a game.
+    $entry = Join-Path $Root 'Launch-Profile.ps1'
+    $tree = [Management.Automation.Language.Parser]::ParseFile($entry, [ref]$null, [ref]$null)
+    $starts = @($tree.FindAll({param($node)
+        $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Start-Process'
+    }, $true))
+    Check ($starts.Count -eq 1) 'Expected one Mod Organizer launch'
+    $waitFlag = @($starts[0].CommandElements | Where-Object {
+        $_ -is [Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'Wait'
+    })
+    Check (!$waitFlag.Count) 'The launcher would place Mod Organizer in a child-blocking job'
     . (Join-Path $Root 'Profile-Settings.ps1')
     . (Join-Path $Root 'Server-Window.ps1')
     $view = New-ServerWindow $State

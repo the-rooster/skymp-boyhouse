@@ -38,7 +38,11 @@ try {
     # game's own working directory and maps the selected profile's INIs and saves.
     $env:SteamAppId = '489830'
     $env:SteamGameId = '489830'
-    $process = Start-Process -FilePath $mo -WorkingDirectory (Split-Path -Parent $mo) -WindowStyle Hidden -PassThru -Wait -ArgumentList ('-p Boyhouse run --cwd "{0}" --arguments "-waitforclose" "{1}"' -f $game, $loader)
+    # MO2 starts the loader with CREATE_BREAKAWAY_FROM_JOB. PowerShell's -Wait
+    # creates a process-tree job that denies that request with Win32 error 5.
+    $process = Start-Process -FilePath $mo -WorkingDirectory (Split-Path -Parent $mo) -WindowStyle Hidden -PassThru -ArgumentList ('-p Boyhouse run --cwd "{0}" --arguments "-waitforclose" "{1}"' -f $game, $loader)
+    [void]$process.Handle # Retain the exit code on Windows PowerShell 5.1.
+    $process.WaitForExit()
     if ($process.ExitCode -ne 0) { throw "The multiplayer profile launcher exited with code $($process.ExitCode). Check the Organizer logs under $runtime." }
 } catch {
     Add-Type -AssemblyName System.Windows.Forms
