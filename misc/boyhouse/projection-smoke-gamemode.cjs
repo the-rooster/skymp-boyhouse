@@ -98,6 +98,13 @@ async function finishCreation(p) {
     await require("./automatic-door-smoke.cjs").run({server, sleep, login, acknowledge, prepared, finishCreation, command, scope});
     process.exit(0);
   }
+  if (Number(process.env.BOYHOUSE_REDBELLY_PARTIES)) {
+    await require("./redbelly-parties-smoke.cjs")({
+      server, sleep, login, acknowledge, command, finishCreation, scope,
+      pairs: Number(process.env.BOYHOUSE_REDBELLY_PARTIES),
+    });
+    process.exit(0);
+  }
   if (process.env.BOYHOUSE_PRIVATE_COMBAT) {
     await require("./private-combat-smoke.cjs")({server, sleep, login, acknowledge, command, finishCreation});
     process.exit(0);

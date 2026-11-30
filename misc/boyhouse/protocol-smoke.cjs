@@ -21,7 +21,12 @@ if (redbelly && (!projection || !playerDialogue || !process.argv.includes("--sho
   throw Error("Redbelly requires --projection --player-dialogue --shors");
 const mineAreas = redbellyDoor ? [require("./redbelly-door-smoke.cjs").mine] :
   redbelly ? require("./redbelly-death-smoke.cjs").areas : [];
-const privateCombat = process.argv.includes("--private-combat");
+const partyArg = process.argv.slice(2).find(arg => arg.startsWith("--redbelly-parties"));
+const combatParties = partyArg === undefined ? 0 : Number(partyArg.split("=")[1]);
+if (partyArg && (!projection || !["--redbelly-parties=8", "--redbelly-parties=16"].includes(partyArg) ||
+    process.argv.slice(2).some(arg => arg !== "--projection" && arg !== partyArg)))
+  throw Error("Use --projection --redbelly-parties=8 or --redbelly-parties=16");
+const privateCombat = Boolean(combatParties) || process.argv.includes("--private-combat");
 if (privateCombat && (!projection || playerDialogue || community || doors || changed))
   throw Error("--private-combat requires a dedicated projection scenario");
 if (playerDialogue && !projection) throw Error("--player-dialogue requires --projection");
@@ -62,13 +67,13 @@ fs.writeFileSync(path.join(state, "gamemode.js"), `require(${JSON.stringify(path
   projection ? "projection-smoke-gamemode.cjs" : "protocol-smoke-gamemode.cjs"))});`);
 const settings = {
   name: "Boyhouse protocol smoke", port: phases ? 17799 : dialogue ? 17798 : community ? 17797 : projection ? 17785 : 17781,
-  maxPlayers: community ? 32 : 4, listenHost: "127.0.0.1", uiListenHost: "127.0.0.1",
+  maxPlayers: combatParties ? combatParties * 2 : community ? 32 : 4, listenHost: "127.0.0.1", uiListenHost: "127.0.0.1",
   offlineMode: true, master: "http://127.0.0.1", dataDir: "./data", npcEnabled: false, logLevel: privateCombat || redbelly ? "warn" : "error",
   databaseDriver: "sqlite", databaseName: path.join(state, "world.sqlite3"),
   loadOrder: ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"].map(name => `/game-data/${name}`),
   ...(community || dialogue || doors || changed || privateCombat || playerRoute ? { archives: ["/game-data/Skyrim - Misc.bsa"] } : {}),
   startPoints: [{ pos: start, worldOrCell: "0x" + cell.toString(16), angleZ: 72 }],
-  boyhouseInstances: { experimental: true, projection, ...((playerRoute || newGame || privateCombat) ? {newGameQuests:"all-supported"} : {}), dialogueTimingFile: timingFile, areas: inn ? [inn.area] : [{ id: "fixture", worldOrCell: cell, center: start, radius: widerJail ? 512 : (playerRoute || privateCombat) ? 16 : phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }, ...mineAreas] }
+  boyhouseInstances: { experimental: true, projection, ...((playerRoute || newGame || privateCombat) ? {newGameQuests: combatParties ? ["e49e7:Skyrim.esm","2e11b:Skyrim.esm"] : "all-supported"} : {}), dialogueTimingFile: timingFile, areas: inn ? [inn.area] : [{ id: "fixture", worldOrCell: cell, center: start, radius: widerJail ? 512 : (playerRoute || privateCombat) ? 16 : phaseFixture || group ? 2 : dialogue ? 128 : 512, encounterLevel: 5 }, ...mineAreas] }
 };
 function run(mode) {
   if (changed) {
@@ -79,12 +84,13 @@ function run(mode) {
   }
   fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify(settings));
   const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
-    cwd: state, stdio: "inherit", timeout: redbelly ? 240000 : timingFile || group || doors || changed || privateCombat || playerRoute ? 120000 : community ? 90000 : 25000,
+    cwd: state, stdio: "inherit", timeout: redbelly || combatParties ? 240000 : timingFile || group || doors || changed || privateCombat || playerRoute ? 120000 : community ? 90000 : 25000,
     env: { ...process.env, BOYHOUSE_CHANGED_INTERIORS: mode, BOYHOUSE_AUTOMATIC_DOORS: doors ? "1" : "0", BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
       BOYHOUSE_BODY_PHASES: bodyPhases ? "1" : "0",
       BOYHOUSE_COMMUNITY_NEW_GAME: newGame ? "1" : "0",
       BOYHOUSE_REDBELLY_DOOR: redbellyDoor ? "1" : "",
       BOYHOUSE_REDBELLY: redbelly ? "1" : "",
+      BOYHOUSE_REDBELLY_PARTIES: String(combatParties),
       BOYHOUSE_PRIVATE_COMBAT: privateCombat ? "1" : "",
       BOYHOUSE_PLAYER_DIALOGUE: playerRoute?.key ?? "",
       BOYHOUSE_WIDE_RIFTEN: widerJail ? "1" : "0",
