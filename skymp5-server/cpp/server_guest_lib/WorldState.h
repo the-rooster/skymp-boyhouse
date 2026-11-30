@@ -126,6 +126,7 @@ public:
   {
     MpObjectReference* reference;
     bool disabled;
+    std::optional<bool> harvested{};
   };
   struct CampaignFactionChange
   {
@@ -142,6 +143,7 @@ public:
     std::function<void(MpActor&, bool synchronized)> afterCommit);
   // Metadata-only index, cached for the attached immutable plugin set.
   bool HasCampaignEnableLinks(uint32_t original);
+  bool HasCampaignActivationChildren(uint32_t original);
   // Validate complete faction snapshots against the immutable plugin set.
   void ValidateCampaignFactions(const std::vector<Faction>& factions);
 

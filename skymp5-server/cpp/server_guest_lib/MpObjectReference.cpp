@@ -1255,25 +1255,51 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
     }
 
     // Pillars puzzle Bleak Falls Barrow
-    bool workaroundBypassParentsCheck = &activationSource == this;
-
-    // Block if only activation parents can activate this
-    auto refrId = GetFormId();
-    if (!workaroundBypassParentsCheck && IsEspmForm() && !AsActor()) {
-      auto lookupRes = worldState->GetEspm().GetBrowser().LookupById(refrId);
-      auto data = espm::GetData<espm::REFR>(refrId, worldState);
-      auto it = std::find_if(
-        data.activationParents.begin(), data.activationParents.end(),
-        [&](const espm::REFR::ActivationParentInfo& info) {
-          return lookupRes.ToGlobalId(info.refrId) ==
-            activationSource.GetFormId();
-        });
-      if (it == data.activationParents.end()) {
-        if (data.isParentActivationOnly) {
+    const bool privateTarget =
+      GetDynamicFields().GetValueDump(CampaignReferenceBinding::kProperty) !=
+      "null";
+    uint32_t targetOriginal = GetFormId(),
+             sourceOriginal = activationSource.GetFormId();
+    if (privateTarget) {
+      const auto [owner, original] = CampaignReferenceBinding::Context(*this);
+      targetOriginal = original;
+      if (IsDisabled() || IsDeleted() || activationSource.IsDisabled() ||
+          activationSource.IsDeleted())
+        throw std::runtime_error(
+          "Campaign activation requires active private references");
+      auto* sourceActor = activationSource.AsActor();
+      if (sourceActor &&
+          (sourceActor->GetBaseId() == 7 ||
+           sourceActor->GetProfileId() >= 0)) {
+        if (sourceActor->IsDead() ||
+            &QuestJournal::Owner(*sourceActor) != owner)
           throw std::runtime_error(
-            "Only activation parents can activate this object");
-        }
+            "Campaign activation requires a living participant");
+        sourceOriginal = 0x14;
+      } else {
+        const auto [sourceOwner, originalSource] =
+          CampaignReferenceBinding::Context(activationSource);
+        if (owner != sourceOwner)
+          throw std::runtime_error(
+            "Campaign activation source has another owner");
+        sourceOriginal = originalSource;
       }
+    }
+    // Private allocation changes both handles. XAPR always names the original
+    // placement in the winning target's plugin, never an allocated copy.
+    if (!AsActor() &&
+        (privateTarget || (IsEspmForm() && &activationSource != this))) {
+      const auto record =
+        worldState->GetEspm().GetBrowser().LookupById(targetOriginal);
+      const auto data = espm::GetData<espm::REFR>(targetOriginal, worldState);
+      if (data.isParentActivationOnly &&
+          std::none_of(
+            data.activationParents.begin(), data.activationParents.end(),
+            [&](const espm::REFR::ActivationParentInfo& parent) {
+              return record.ToGlobalId(parent.refrId) == sourceOriginal;
+            }))
+        throw std::runtime_error(
+          "Only activation parents can activate this object");
     }
   }
 
@@ -1290,6 +1316,20 @@ void MpObjectReference::Activate(MpObjectReference& activationSource,
 
     if (!activationBlockedByMpApi &&
         (!activationBlocked || defaultProcessingOnly)) {
+      if (GetDynamicFields().GetValueDump(
+            CampaignReferenceBinding::kProperty) != "null") {
+        const auto base =
+          GetParent()->GetEspm().GetBrowser().LookupById(GetBaseId());
+        if (base.rec && base.rec->GetType() == "MISC") {
+          auto* collector = activationSource.AsActor();
+          if (!collector)
+            throw std::runtime_error(
+              "A private item needs a collecting actor");
+          QuestScriptRuntime::CollectMiscItem(*collector, *this,
+                                              defaultProcessingOnly);
+          return;
+        }
+      }
       ProcessActivateNormal(activationSource);
       ActivateChilds();
     } else {
@@ -2744,9 +2784,8 @@ void MpObjectReference::ProcessActivateNormal(
   } else if (t == espm::CONT::kType && actorActivator) {
     EnsureBaseContainerAdded(loader);
 
-    constexpr float kOccupationReach = 512.f;
-
-    if (CheckIfObjectCanStartOccupyThis(activationSource, kOccupationReach)) {
+    if (CheckIfObjectCanStartOccupyThis(activationSource,
+                                        kInventoryInteractionReach)) {
       if (this->occupant) {
         this->occupant->RemoveEventSink(this->occupantDestroySink);
         this->occupant->RemoveEventSink(this->occupantDisableSink);

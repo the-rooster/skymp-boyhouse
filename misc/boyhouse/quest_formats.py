@@ -89,7 +89,7 @@ def plugin_records(stream, end, groups=(), *, extra_types=()):
             yield tag.decode("ascii"), flags, form, values, groups
 
 
-def vmad(data, record_type="QUST"):
+def vmad(data, record_type="QUST", *, stage_sources=False):
     c = Cursor(data)
     version, objformat = c.number("H"), c.number("H")
 
@@ -143,9 +143,12 @@ def vmad(data, record_type="QUST"):
                 pname, kind, pstatus = c.string(), c.number("B"), c.number("B")
                 if pstatus > 3 or (kind == 0 and pstatus != 3):
                     raise ValueError("Unsupported VMAD property flags/type")
-                refs = value(kind, fmt)
+                integer = c.number("i") if stage_sources and kind == 3 else None
+                refs = [] if integer is not None else value(kind, fmt)
                 if pstatus != 3:
                     props.append({"name": pname, "type": kind, "references": refs})
+                    if integer is not None:
+                        props[-1]["integer"] = integer
             if not status & 2:
                 result.append({"name": name.lower(), "properties": props})
         return result
@@ -193,7 +196,7 @@ ARITY = (0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 3, 3, 3,
          3, 3, 1, 2, 2, -4, -3, -4, 1, 3, 3, 3, 2, 2, 3, 3, 4, 4)
 
 
-def pex(data):
+def pex(data, *, stage_sources=False):
     """Decode declarations and call sites. Literal strings/debug text stay private."""
     c = Cursor(data, ">")
     signature, major, minor, game = (c.number("I"), c.number("B"),
@@ -260,12 +263,19 @@ def pex(data):
                 kind, count = args[-1]
                 if kind != 3 or count < 0 or count > 128:
                     raise ValueError("Invalid PEX call argument count")
-                for _ in range(count):
-                    value()
+                stage_arg = None
+                if (stage_sources and op == 23 and args[0][0] == 1 and
+                        args[0][1] in ("setstage", "setcurrentstageid") and count == 1):
+                    stage_arg = value()
+                else:
+                    for _ in range(count):
+                        value()
             if op in (23, 24, 25, 28, 29):
                 # Only symbolic operands are retained, never arbitrary call arguments.
                 result["calls"].append({"op": op, "instruction": index,
                                         "operands": args[:2]})
+                if op == 23 and stage_arg is not None and stage_arg[0] in (1, 3):
+                    result["calls"][-1]["stageArgument"] = stage_arg
         return result
 
     result = {}
@@ -287,7 +297,10 @@ def pex(data):
                 raise ValueError("Unknown PEX property flags")
             props[key] = {"type": typ, "flags": flags}
             if flags & 4:
-                types[name()] = typ
+                backing = name()
+                types[backing] = typ
+                if stage_sources:
+                    props[key]["backing"] = backing
             else:
                 for bit, suffix in [(1, "get"), (2, "set")]:
                     if flags & bit:

@@ -1521,8 +1521,10 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
     }
     std::vector<WorldState::CampaignVisibilityChange> visibility;
     for (const auto& [id, edit] : local.references)
-      if (edit.initial.isDisabled != edit.current.isDisabled)
-        visibility.push_back({ edit.reference, edit.current.isDisabled });
+      if (edit.initial.isDisabled != edit.current.isDisabled ||
+          edit.initial.isHarvested != edit.current.isHarvested)
+        visibility.push_back({ edit.reference, edit.current.isDisabled,
+                               edit.current.isHarvested });
     std::vector<WorldState::CampaignFactionChange> factions;
     for (const auto& [id, edit] : local.references)
       if (edit.factionsEdited &&
@@ -1621,6 +1623,47 @@ void QuestJournal::EditFactions(
   staged.factionsEdited = true;
 }
 
+uint32_t QuestJournal::CollectMiscItem(MpActor& actor,
+                                       MpObjectReference& target)
+{
+  RequireGameplayWrites();
+  const auto& owner = Owner(actor);
+  const auto [boundOwner, original] =
+    CampaignReferenceBinding::Context(target);
+  if (&actor != &owner || boundOwner != &owner)
+    throw std::runtime_error(
+      "Private pickup requires the collecting character's inventory");
+  if (actor.GetParent()->HasCampaignActivationChildren(original))
+    throw std::runtime_error(
+      "Private pickup requires authored child activation delivery");
+  const auto& collector = ReadReference(actor, actor);
+  constexpr auto reach = MpObjectReference::kInventoryInteractionReach;
+  if (collector.isDead || collector.isDisabled ||
+      actor.GetCellOrWorld() != target.GetCellOrWorld() ||
+      !((actor.GetPos() - target.GetPos()).SqrLength() <= reach * reach))
+    throw std::runtime_error(
+      "Private pickup is unavailable or outside the character's reach");
+  const auto base =
+    actor.GetParent()->GetEspm().GetBrowser().LookupById(target.GetBaseId());
+  if (!base.rec || base.rec->IsDeleted() || base.rec->GetType() != "MISC")
+    throw std::runtime_error("Expected a winning miscellaneous item");
+  auto& item = ReferenceTarget(actor, target).current;
+  if (item.isDisabled || item.isDeleted || item.isHarvested)
+    throw std::runtime_error("Private item already collected or unavailable");
+  const auto count = std::max<uint32_t>(1, item.count);
+  if (count > INT32_MAX)
+    throw std::runtime_error(
+      "Private pickup count exceeds the Papyrus integer range");
+  SetReferenceDisabled(actor, target, true);
+  item.isHarvested = true;
+  EditInventory(actor, actor, [&](Inventory& inventory) {
+    if (inventory.GetItemCount(target.GetBaseId()) > UINT32_MAX - count)
+      throw std::runtime_error("Private pickup inventory count overflow");
+    inventory.AddItem(target.GetBaseId(), count);
+  });
+  return count;
+}
+
 void QuestJournal::SetReferenceDisabled(MpActor& actor,
                                         MpObjectReference& target,
                                         bool disabled)
@@ -1629,6 +1672,13 @@ void QuestJournal::SetReferenceDisabled(MpActor& actor,
   if (&target == &Owner(actor))
     throw std::runtime_error("Campaign visibility cannot disable a player");
   auto& staged = ReferenceTarget(actor, target);
+  if (!disabled && staged.current.isHarvested) {
+    const auto base =
+      actor.GetParent()->GetEspm().GetBrowser().LookupById(target.GetBaseId());
+    if (base.rec && base.rec->GetType() == "MISC")
+      throw std::runtime_error(
+        "Consumed miscellaneous item cannot be enabled");
+  }
   const auto original = CampaignReferenceBinding::Context(target).second;
   if (actor.GetParent()->HasCampaignEnableLinks(original))
     throw std::runtime_error(
