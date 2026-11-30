@@ -27,6 +27,7 @@ try {
     Write-AtomicText $statePath ($state | ConvertTo-Json)
     Write-ClientSettings $settings $state
     if (!$choice.play) { return }
+    Confirm-ProfileManifest $state
     $others = @(Get-Process -Name 'ModOrganizer','SkyrimSE','skse64_loader' -ErrorAction SilentlyContinue)
     if ($others.Count) { throw 'Close Skyrim and Mod Organizer before starting the Boyhouse profile.' }
     $mo = Join-Path $runtime 'Organizer\ModOrganizer.exe'

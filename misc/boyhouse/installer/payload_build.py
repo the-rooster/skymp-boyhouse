@@ -21,6 +21,8 @@ from PIL import Image, ImageDraw, ImageFont
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 REVISION = "7a6ff2626993dd6bbdb5bf28a7a0a01e8a5c662e"
+CLIENT_REVISION = "ac94a4abd53a407818b8bae596be7f65cfa3e455"
+CLIENT_SHA = "0154bc8a554b4a199fec17cd82be4d57d9ea149e69c01341d97bff185aca054c"
 OVERLAY_SHA = "855240e15d73823174865b4cd53e4dde9383531e5594d267a15744d732709665"
 STATUS_SHA = "43a40bd9d9b472fcf7c0a89d0868a46a4504a546de5d026a8dcf1f8699a10f5f"
 CEF_SHA = "13eeb7427acf6f7edecc1a4e6a16a42982f278c87e86bdb529826d110e4585ed"
@@ -143,6 +145,8 @@ def stage(dest, source, build_repo, cache):
             with zipped.open(name) as src, target.open("wb") as dst:
                 shutil.copyfileobj(src, dst)
     native = source / "build/skyrim-platform/_platform_se/bin/Release"
+    js = PLATFORM / "Plugins/skymp5-client.js"
+    copy(require_hash(ROOT / "build/dist/client" / js, CLIENT_SHA), js)
     copy(native / "SkyrimPlatform.dll", "Data/SKSE/Plugins/SkyrimPlatform.dll")
     copy(native / "SkyrimPlatformCEF.exe.hidden", RUNTIME / "SkyrimPlatformCEF.exe.hidden")
     copy(require_hash(source / "client-deps/common/Data/Scripts/MpClientPlugin.pex",
@@ -208,7 +212,7 @@ def main():
         else:
             staging.rename(payload)
         manifest = Path(tmp) / "runtime-files.json"
-        manifest.write_text(json.dumps({"sourceRevision": REVISION, "files": files}, indent=2) + "\n", encoding="utf-8")
+        manifest.write_text(json.dumps({"sourceRevision": REVISION, "clientRevision": CLIENT_REVISION, "files": files}, indent=2) + "\n", encoding="utf-8")
         manifest.replace(out / manifest.name)
     print(f"Verified {len(files)} client files at {payload}")
 

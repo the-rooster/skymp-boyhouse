@@ -11,6 +11,8 @@ Setup includes the Boyhouse client, Skyrim Platform, the browser runtime and the
 
 This profile targets the Boyhouse fork's five-master server and its offline player identities. A friend needs a reachable game port (default UDP 17777) and HTTP manifest (default TCP 17778) to join. The development server on Boyhouse currently listens on its own loopback interfaces.
 
+On **Save and play**, the launcher checks the server's HTTP manifest. Stay at Skyrim's main menu while the multiplayer client connects and loads the server character. Selecting **New** starts a local single-player game.
+
 ## Repair and removal
 
 To repair, run setup again with the same multiplayer folder. The launch and settings commands live in that folder. To remove the standalone profile, close the game and Mod Organizer, back up any multiplayer profile data you want to keep, then remove the dedicated Boyhouse folder and its shortcut.
@@ -20,6 +22,10 @@ To repair, run setup again with the same multiplayer folder. The launch and sett
 Use Python 3.11 or newer with Pillow and Brotli, and Inno Setup 6 with `ExecAndLogOutput` support. The staging script reads the clean client checkout at `7a6ff26` with Release targets `skyrim_platform_entry` and `SkyrimPlatformCEF` built, and the pinned vcpkg tree, verified scripts and client overlay under the build repository. Its defaults use the sibling checkouts `skymp-client-quest-release` and `skymp-boyhouse`. The packager checks every staged file against `runtime-files.json` before embedding the runtime and setup scripts.
 
 ```powershell
+Push-Location skymp5-client
+yarn install --frozen-lockfile
+yarn build
+Pop-Location
 python misc/boyhouse/installer/payload_build.py --output C:\build\friend-installer
 python misc/boyhouse/installer/build_setup.py --payload C:\build\friend-installer\payload --output C:\build\friend-installer\release --address-archive "C:\build\Address Library v13.zip"
 ```

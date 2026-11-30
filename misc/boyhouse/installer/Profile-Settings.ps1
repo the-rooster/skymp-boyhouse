@@ -38,6 +38,19 @@ function Set-ProfileServer($State, [string]$Name, [int]$Port, [string]$HttpUrl) 
     $State.serverHttpUrl = $HttpUrl.TrimEnd('/')
 }
 
+function Confirm-ProfileManifest($State) {
+    $base = Get-ManifestAddress $State.serverHost $State.serverPort $State.serverHttpUrl
+    $url = $base.TrimEnd('/') + '/manifest.json'
+    try {
+        $manifest = Invoke-RestMethod -Uri $url -TimeoutSec 5 -UseBasicParsing -ErrorAction Stop
+    } catch {
+        throw "Could not read the multiplayer manifest at $url. Check the server address and the host's HTTP port. Skyrim has not started."
+    }
+    if ($manifest.mods -isnot [array]) {
+        throw "The response from $url is missing the server's mod list. Check the manifest base URL in Boyhouse settings."
+    }
+}
+
 function Write-ClientSettings([string]$Path, $State) {
     # Leave the endpoint unset until first launch if the installer was run offline.
     $settings = [ordered]@{

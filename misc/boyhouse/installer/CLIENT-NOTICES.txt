@@ -1,12 +1,14 @@
 Boyhouse multiplayer client — sources and notices
 
-The multiplayer overlay, network transport, Skyrim Platform bootstrap, CEF
+The network transport, Skyrim Platform bootstrap, CEF
 subprocess, supporting Papyrus scripts and native implementation are built from
 the Boyhouse fork at 7a6ff2626993dd6bbdb5bf28a7a0a01e8a5c662e. Source,
 build files, dependency recipes and the project's distribution terms:
 https://github.com/the-rooster/skymp-boyhouse/tree/7a6ff2626993dd6bbdb5bf28a7a0a01e8a5c662e
 
-The JavaScript overlay includes EventEmitter3. See eventemitter3.txt.
+The JavaScript overlay is built from the following revision and includes
+EventEmitter3. See eventemitter3.txt.
+https://github.com/the-rooster/skymp-boyhouse/tree/ac94a4abd53a407818b8bae596be7f65cfa3e455/skymp5-client
 https://github.com/primus/eventemitter3
 
 Compiled dependencies use the x64-windows-sp vcpkg triplet. Per-port notices
