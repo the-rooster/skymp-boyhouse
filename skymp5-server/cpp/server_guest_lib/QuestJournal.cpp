@@ -467,7 +467,11 @@ void ValidateBirthStage(const Json& before, const Json& after,
     quest["stages"].push_back(*birth.index);
   }
   expected["quests"][key] = quest;
-  auto vm = SavedHeap(before.value("vm", Json::object()));
+  // Birth starts with no heap. Each accepted stage supplies the canonical
+  // QuestVmState::Save representation for the next stage.
+  auto& vm = expected["vm"];
+  if (vm.is_null())
+    vm = SavedHeap(Json::object());
   for (const auto& [alias, original] : birth.aliases)
     vm["aliases"][key + "/alias:" + std::to_string(alias)] =
       FormDesc::FromFormId(original, files).ToString();
@@ -479,7 +483,6 @@ void ValidateBirthStage(const Json& before, const Json& after,
         "New-game stage requires its original quest and alias scripts");
     vm["scripts"][root] = actual.at(root);
   }
-  expected["vm"] = std::move(vm);
   expected["revision"] = after.at("revision");
   if (expected != after)
     throw std::runtime_error(
@@ -913,8 +916,12 @@ bool QuestJournal::Apply(MpActor& actor, const nlohmann::json& command)
     throw std::runtime_error("Stale quest revision");
   }
   RequireAdapter(actor, id);
-  const auto before = ledger;
+  // Only Reset can also change script state. Keep the previous quest entry
+  // (including its absence) so unrelated quests need no second snapshot.
+  const bool resetHeap = op == "reset" && ledger.contains("vm");
+  const auto previousHeap = resetHeap ? ledger.at("vm") : Json(nullptr);
   auto& quest = ledger["quests"][def.key];
+  const auto previousQuest = quest;
   if (quest.is_null())
     quest = EmptyQuest();
   if (op == "start") {
@@ -986,7 +993,8 @@ bool QuestJournal::Apply(MpActor& actor, const nlohmann::json& command)
   } else {
     throw std::invalid_argument("Unknown quest operation");
   }
-  if (ledger == before)
+  if (quest == previousQuest &&
+      (!resetHeap || ledger.at("vm") == previousHeap))
     return false;
   const auto revision = ledger.at("revision").get<uint64_t>();
   if (revision == kMaxRevision)
@@ -1344,7 +1352,10 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
     validateContext();
     world.GetQuestJobs().ValidateJournalAccess(actor, resumeLease);
   }
-  const auto initial = birthDraft ? *birthDraft : Read(owner);
+  // A new character owns its draft until this synchronous transaction ends.
+  // Borrow the input and give the callback a separate rollback candidate.
+  const auto saved = birthDraft ? Json(nullptr) : Read(owner);
+  const auto& initial = birthDraft ? *birthDraft : saved;
   const auto initialJobs = std::make_shared<const QuestJobState>(
     initial.contains("jobs") ? QuestJobState::Read(initial.at("jobs"))
                              : QuestJobState{});
@@ -1698,7 +1709,11 @@ nlohmann::json QuestJournal::ScriptState(MpActor& actor)
 
 nlohmann::json QuestJournal::PersonalScriptState(MpActor& actor)
 {
-  auto value = Read(actor).value("vm", Json::object());
+  if (transaction && transaction->owner != &actor)
+    throw std::runtime_error("Cross-campaign quest transaction");
+  auto value = transaction
+    ? transaction->ledger.value("vm", Json::object())
+    : Read(actor).value("vm", Json::object());
   if (!value.is_object())
     throw std::runtime_error("Invalid saved quest VM state");
   return value;

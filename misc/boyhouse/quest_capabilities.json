@@ -120,7 +120,7 @@
     "skymp5-server/cpp/server_guest_lib/QuestJobRunner.h": "4096e2ce4cc7c682a8ea9d0a3a59de6f733ac9cd994c62511fe003ff3d5b7858",
     "skymp5-server/cpp/server_guest_lib/QuestJobState.cpp": "967cedaf24f8a31b56d835c7140b89b905cab79679221d0adc7fc9182abef5a4",
     "skymp5-server/cpp/server_guest_lib/QuestJobState.h": "7e085f12a6abe0d33e621d39b5da40ffabe8d25761ff9be90501e3bf2e586f2f",
-    "skymp5-server/cpp/server_guest_lib/QuestJournal.cpp": "68a2d6fbf23676de567c50e64d425e48d7a4f368f561c2f209a0bfed844757de",
+    "skymp5-server/cpp/server_guest_lib/QuestJournal.cpp": "37c92f36ae7a875949f9462cef3a32f0b895cf6d8d51e4193e44ffd1cecfb2b1",
     "skymp5-server/cpp/server_guest_lib/QuestJournal.h": "6e0291e4b20e574bb7aebeff5159a60f71fc15f9ed902d95503e753c6be6f9ca",
     "skymp5-server/cpp/server_guest_lib/QuestNewGameStarts.cpp": "57570f9ec57d93466fb21922591bc1d4ee82308b880e7fa7e70b9346591593b8",
     "skymp5-server/cpp/server_guest_lib/QuestNewGameStarts.h": "87708f25095457adf31d272e45f25c4e1764cbfd8e3380e60addeb31304bcb11",
