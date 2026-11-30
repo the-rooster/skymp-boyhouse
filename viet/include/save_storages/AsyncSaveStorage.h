@@ -1,8 +1,8 @@
 #pragma once
 #include "ISaveStorage.h"
 #include "database_drivers/IDatabase.h"
-#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <list>
 #include <mutex>
 #include <spdlog/logger.h>
@@ -62,6 +62,8 @@ public:
     const std::optional<FilterType> filter;
   };
 
+  // The default saver wakes on new work. A positive explicit interval batches
+  // writes and reads on the requested polling cadence.
   // logger must support multithreaded writing
   AsyncSaveStorage(
     const std::shared_ptr<IDatabase<T, FormDescType, FilterType>>& dbImpl,
@@ -83,7 +85,11 @@ public:
 
   ~AsyncSaveStorage()
   {
-    pImpl->destroyed = true;
+    {
+      std::lock_guard lock(pImpl->work.m);
+      pImpl->work.stopping = true;
+    }
+    pImpl->work.ready.notify_one();
     pImpl->thr->join();
   }
 
@@ -96,8 +102,9 @@ public:
   void Upsert(std::vector<std::optional<T>>&& changeForms,
               const UpsertCallback& cb) override
   {
-    std::lock_guard l(pImpl->share3.m);
-    pImpl->share3.upsertTasks.push_back({ std::move(changeForms), cb, {} });
+    std::lock_guard l(pImpl->work.m);
+    pImpl->work.upsertTasks.push_back({ std::move(changeForms), cb, {} });
+    pImpl->work.ready.notify_one();
   }
 
   bool SupportsUpsertResults() const noexcept override { return true; }
@@ -107,15 +114,17 @@ public:
   {
     if (!cb)
       throw std::invalid_argument("Tracked upsert requires a result callback");
-    std::lock_guard l(pImpl->share3.m);
-    pImpl->share3.upsertTasks.push_back({ std::move(changeForms), {}, cb });
+    std::lock_guard l(pImpl->work.m);
+    pImpl->work.upsertTasks.push_back({ std::move(changeForms), {}, cb });
+    pImpl->work.ready.notify_one();
   }
 
   void Iterate(const IterateCallback& cb,
                const std::optional<FilterType>& filter) override
   {
-    std::lock_guard l(pImpl->share6.m);
-    pImpl->share6.iterateTasks.push_back({ filter, cb });
+    std::lock_guard l(pImpl->work.m);
+    pImpl->work.iterateTasks.push_back({ filter, cb });
+    pImpl->work.ready.notify_one();
   }
 
   uint32_t GetNumFinishedUpserts() const override
@@ -278,9 +287,12 @@ private:
 
     struct
     {
-      std::vector<UpsertTask> upsertTasks;
       std::mutex m;
-    } share3;
+      std::vector<UpsertTask> upsertTasks;
+      std::vector<IterateTask> iterateTasks;
+      std::condition_variable ready;
+      bool stopping = false;
+    } work;
 
     struct
     {
@@ -299,12 +311,6 @@ private:
 
     struct
     {
-      std::vector<IterateTask> iterateTasks;
-      std::mutex m;
-    } share6;
-
-    struct
-    {
       std::vector<std::pair<CallbackGarbageMark, std::function<void()>>>
         preparedUpsertCallbacksToFire;
       std::vector<std::pair<CallbackGarbageMark, std::function<void()>>>
@@ -315,19 +321,18 @@ private:
     } tickStore;
 
     std::unique_ptr<std::thread> thr;
-    std::atomic<bool> destroyed = false;
-    uint32_t sleepTimeMs = 100;
+    uint32_t sleepTimeMs = 0;
   };
 
   std::shared_ptr<Impl> pImpl;
 
   static void ProcessUpserts(Impl* pImpl)
   {
-    decltype(pImpl->share3.upsertTasks) tasks;
+    decltype(pImpl->work.upsertTasks) tasks;
     {
-      std::lock_guard l(pImpl->share3.m);
-      tasks = std::move(pImpl->share3.upsertTasks);
-      pImpl->share3.upsertTasks.clear();
+      std::lock_guard l(pImpl->work.m);
+      tasks = std::move(pImpl->work.upsertTasks);
+      pImpl->work.upsertTasks.clear();
     }
 
     struct TaskArtifact
@@ -413,11 +418,11 @@ private:
 
   static void ProcessIterates(Impl* pImpl)
   {
-    decltype(pImpl->share6.iterateTasks) tasks;
+    decltype(pImpl->work.iterateTasks) tasks;
     {
-      std::lock_guard l(pImpl->share6.m);
-      tasks = std::move(pImpl->share6.iterateTasks);
-      pImpl->share6.iterateTasks.clear();
+      std::lock_guard l(pImpl->work.m);
+      tasks = std::move(pImpl->work.iterateTasks);
+      pImpl->work.iterateTasks.clear();
     }
 
     std::vector<std::function<void()>> callbacksToFire;
@@ -462,9 +467,24 @@ private:
 
   static void SaverThreadMain(Impl* pImpl)
   {
-    while (!pImpl->destroyed) {
-      std::this_thread::sleep_for(
-        std::chrono::milliseconds(pImpl->sleepTimeMs));
+    auto& work = pImpl->work;
+    for (;;) {
+      {
+        std::unique_lock lock(work.m);
+        const auto queued = [&] {
+          return !work.upsertTasks.empty() || !work.iterateTasks.empty();
+        };
+        if (pImpl->sleepTimeMs) {
+          // Enqueues and spurious wakes cannot postpone an explicit deadline.
+          work.ready.wait_for(lock,
+                              std::chrono::milliseconds(pImpl->sleepTimeMs),
+                              [&] { return work.stopping; });
+        } else {
+          work.ready.wait(lock, [&] { return work.stopping || queued(); });
+        }
+        if (work.stopping && !queued())
+          return;
+      }
       ProcessUpserts(pImpl);
       ProcessIterates(pImpl);
     }

@@ -97,7 +97,11 @@ struct ResultStorageFixture
 {
   std::shared_ptr<GatedResultDatabase> database =
     std::make_shared<GatedResultDatabase>();
-  ResultStorage storage{ database, nullptr, "gated-results", 1 };
+  ResultStorage storage;
+  explicit ResultStorageFixture(std::optional<uint32_t> interval = 1)
+    : storage(database, nullptr, "gated-results", interval)
+  {
+  }
 
   // Also unblock the worker when a REQUIRE fails before the explicit release.
   ~ResultStorageFixture() { database->Release(); }
@@ -403,7 +407,8 @@ TEST_CASE("Tracked upserts require explicit support and a callback",
 TEST_CASE("Tracked upsert successes and failures remain correlated on Tick",
           "[save][UpsertResults]")
 {
-  ResultStorageFixture fixture;
+  const bool explicitInterval = GENERATE(false, true);
+  ResultStorageFixture fixture(explicitInterval ? std::optional<uint32_t>{1} : std::nullopt);
   const auto callerThread = std::this_thread::get_id();
   std::vector<std::pair<int, std::exception_ptr>> results;
   std::vector<std::thread::id> callbackThreads;
@@ -538,4 +543,75 @@ TEST_CASE("Throwing tracked result callbacks are consumed without starving "
   REQUIRE_NOTHROW(fixture.storage.Tick());
   REQUIRE(throwingCalls == 1);
   REQUIRE(laterCalls == 1);
+}
+
+TEST_CASE(
+  "Default async storage wakes for each dependent receipt and for reads",
+  "[save][UpsertResults][StorageWake]")
+{
+  auto db = std::make_shared<GatedResultDatabase>();
+  db->Release();
+  ResultStorage storage(db);
+  std::vector<int> seen;
+  std::vector<int> expected;
+  const auto began = std::chrono::steady_clock::now();
+  // These writes deliberately cannot batch. At 100 ms of polling per write
+  // the chain needs at least 2.3 seconds, even if the first write is
+  // immediate.
+  for (int i = 1; i <= 24; ++i) {
+    storage.UpsertWithResult({ i }, [&, i](std::exception_ptr error) {
+      REQUIRE_FALSE(error);
+      seen.push_back(i);
+    });
+    REQUIRE(db->WaitForFinished(i));
+    REQUIRE(seen.size() == size_t(i - 1)); // Results run only on Tick.
+    PollStorageResults([&] { storage.Tick(); },
+                       [&] { return seen.size() == size_t(i); });
+    expected.push_back(i);
+  }
+  REQUIRE(std::chrono::steady_clock::now() - began < std::chrono::seconds(1));
+  REQUIRE(seen == expected);
+  std::vector<int> rows;
+  storage.Iterate([&](const std::vector<int>& snapshot) { rows = snapshot; },
+                  std::nullopt);
+  PollStorageResults([&] { storage.Tick(); }, [&] { return !rows.empty(); });
+  REQUIRE(rows == expected);
+}
+
+TEST_CASE("Continuous enqueues cannot postpone an explicit storage deadline",
+          "[save][UpsertResults][StorageWake]")
+{
+  auto db = std::make_shared<GatedResultDatabase>();
+  db->Release();
+  ResultStorage storage(db, nullptr, "paced", 100);
+  std::jthread producer([&](std::stop_token stop) {
+    for (int i = 0; !stop.stop_requested(); ++i) {
+      storage.Upsert({i}, [] {});
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  });
+  const bool completedWhileEnqueuing = db->WaitForFinished(1);
+  producer.request_stop();
+  producer.join();
+  REQUIRE(completedWhileEnqueuing);
+}
+
+TEST_CASE(
+  "Stopping an explicitly paced saver wakes it and drains accepted writes",
+  "[save][UpsertResults][StorageWake]")
+{
+  auto db = std::make_shared<GatedResultDatabase>();
+  db->Release();
+  bool tickCallback = false;
+  const auto began = std::chrono::steady_clock::now();
+  {
+    ResultStorage storage(db, nullptr, "paced", 10000);
+    storage.Upsert({ 3 }, [&] { tickCallback = true; });
+    storage.UpsertWithResult({ 4 },
+                             [&](std::exception_ptr) { tickCallback = true; });
+    REQUIRE(db->Workers().empty());
+  }
+  REQUIRE(std::chrono::steady_clock::now() - began < std::chrono::seconds(2));
+  REQUIRE(db->Rows() == std::vector<int>{ 3, 4 });
+  REQUIRE_FALSE(tickCallback);
 }
