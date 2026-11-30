@@ -206,26 +206,32 @@ std::string Unsupported(WorldState& world, uint32_t id,
     const auto start = std::find_if(
       life.stages.begin(), life.stages.end(),
       [](const auto& entry) { return entry.flags & Life::Stage::StartUp; });
-    if (start == life.stages.end() || start->flags != Life::Stage::StartUp ||
-        std::any_of(std::next(start), life.stages.end(),
-                    [](const auto& entry) {
-                      return entry.flags & Life::Stage::StartUp;
-                    }) ||
-        std::count_if(
-          life.stages.begin(), life.stages.end(),
-          [&](const auto& entry) { return entry.index == start->index; }) != 1)
-      return "requires a different authored startup stage";
+    if (start != life.stages.end()) {
+      if (start->flags != Life::Stage::StartUp ||
+          std::count_if(life.stages.begin(), life.stages.end(),
+                        [&](const auto& entry) {
+                          return (entry.flags & Life::Stage::StartUp) ||
+                            entry.index == start->index;
+                        }) != 1)
+        return "requires a different authored startup stage";
+      stage.index = start->index;
+    }
     const auto vmad = espm::QuestScriptData::Read(record.rec, cache);
-    if (vmad.scripts.size() != 1 || vmad.scripts.front().status & 2 ||
-        vmad.fragments.empty())
+    if (vmad.scripts.empty())
       return "requires additional startup script handling";
-    const auto root = Lower(vmad.scripts.front().name);
-    if (!root.starts_with("qf_") ||
-        std::any_of(vmad.fragments.begin(), vmad.fragments.end(),
-                    [&](const auto& fragment) {
-                      return Lower(fragment.script) != root;
-                    }))
-      return "requires additional fragment script roots";
+    for (const auto& script : vmad.scripts) {
+      if (script.name.empty() || script.status & 2 ||
+          !stage.roots.insert(Lower(script.name)).second)
+        return "invalid startup quest script root";
+    }
+    if (stage.index && (stage.roots.size() != 1 ||
+                        !stage.roots.begin()->starts_with("qf_") ||
+                        vmad.fragments.empty()))
+      return "requires additional startup script handling";
+    for (const auto& fragment : vmad.fragments) {
+      if (!stage.roots.count(Lower(fragment.script)))
+        return "requires additional fragment script roots";
+    }
     const auto aliases = espm::QuestAliasData::Read(record.rec, cache);
     std::set<uint32_t> selected;
     for (const auto& def : aliases.aliases) {
@@ -237,12 +243,11 @@ std::string Unsupported(WorldState& world, uint32_t id,
     }
     // The original stage-zero class has no startup fragment. A bound-alias
     // stage can run an authored fragment only after VM bytecode verification.
-    if (stage.aliases.empty() &&
+    if (start != life.stages.end() && stage.aliases.empty() &&
         (start->index ||
          std::any_of(vmad.fragments.begin(), vmad.fragments.end(),
                      [&](const auto& f) { return f.stage == start->index; })))
       return "requires startup fragment execution";
-    stage.roots.insert(root);
     for (const auto& binding : vmad.aliases) {
       if (record.ToGlobalId(binding.object.formId) != id ||
           !stage.aliases.count(binding.object.alias))
@@ -256,12 +261,10 @@ std::string Unsupported(WorldState& world, uint32_t id,
           return "invalid startup alias script root";
       }
     }
-    stage.index = start->index;
     stage.quest = id;
   }
   // Only dialogue filters and inert metadata can accompany the initial
-  // running flag. Any stage, objective, script, alias or new field needs its
-  // own lifecycle handling. NEXT separates dialogue CTDAs from story CTDAs.
+  // running flag. Later stage data never executes until a stage is set. NEXT separates dialogue CTDAs from story CTDAs.
   static const std::set<std::string_view> metadata = {
     "EDID", "FULL", "DNAM", "FLTR", "CTDA", "CIS1", "CIS2", "NEXT", "ANAM"
   };
@@ -279,10 +282,10 @@ std::string Unsupported(WorldState& world, uint32_t id,
       const std::string_view field(tag, 4);
       if (!reason.empty())
         return;
-      if (stage.quest && field == "INDX")
+      if (stage.index && field == "INDX")
         atStart = size == 4 &&
           (uint8_t(data[0]) | (uint16_t(uint8_t(data[1])) << 8)) ==
-            stage.index;
+            *stage.index;
       else if (field == "QOBJ" || field == "ANAM")
         atStart = false;
       else if (atStart) {

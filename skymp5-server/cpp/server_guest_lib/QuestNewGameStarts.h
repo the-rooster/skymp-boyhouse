@@ -12,7 +12,7 @@ class WorldState;
 struct QuestBirthStage
 {
   uint32_t quest = 0;
-  uint16_t index = 0;
+  std::optional<uint16_t> index;
   std::map<uint32_t, uint32_t> aliases;
   std::set<std::string> roots;
 };

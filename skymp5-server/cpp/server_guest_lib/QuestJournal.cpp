@@ -462,8 +462,10 @@ void ValidateBirthStage(const Json& before, const Json& after,
   auto expected = before;
   auto quest = EmptyQuest();
   MarkStarted(quest);
-  quest["stage"] = birth.index;
-  quest["stages"].push_back(birth.index);
+  if (birth.index) {
+    quest["stage"] = *birth.index;
+    quest["stages"].push_back(*birth.index);
+  }
   expected["quests"][key] = quest;
   auto vm = SavedHeap(before.value("vm", Json::object()));
   for (const auto& [alias, original] : birth.aliases)
