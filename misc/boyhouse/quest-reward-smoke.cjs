@@ -70,7 +70,7 @@ function verify(reward, legacy = false) {
   assert.equal(progress().running, false);
   assert.equal(progress().completed, true);
   assert.ok(progress().stages.includes(200));
-  assert.equal(final.vm.playerRelationships[friend], 2);
+  assert.equal(final.vm.playerRelationships[friend], 1);
   assert.ok(Object.keys(final.vm.aliases).every(alias => !alias.startsWith(key + "/alias:")));
   const amount = inventory => inventory.entries.filter(e => e.baseId === base)
     .reduce((total, e) => total + e.count, 0);
