@@ -15,9 +15,13 @@ node misc/boyhouse/new-game-start-smoke.cjs
 node misc/boyhouse/new-game-population-smoke.cjs
 node misc/boyhouse/story-selection-smoke.cjs
 node misc/boyhouse/story-dialogue-start-smoke.cjs
+node misc/boyhouse/quest-reward-smoke.cjs
+node misc/boyhouse/player-dialogue-smoke.cjs
 node misc/boyhouse/protocol-smoke.cjs
 node misc/boyhouse/protocol-smoke.cjs --projection
 node misc/boyhouse/protocol-smoke.cjs --projection --automatic-doors
+node misc/boyhouse/protocol-smoke.cjs --projection --player-dialogue
+node misc/boyhouse/protocol-smoke.cjs --projection --player-dialogue --shors
 node misc/boyhouse/protocol-smoke.cjs --projection --community --new-game
 node misc/boyhouse/protocol-smoke.cjs --projection --dialogue
 node misc/boyhouse/storage-smoke.cjs
