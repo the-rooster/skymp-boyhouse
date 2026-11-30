@@ -3,6 +3,7 @@
 #include "CampaignMovement.h"
 #include "CampaignMarkerRead.h"
 #include "CampaignReferenceBinding.h"
+#include "CampaignRewardContext.h"
 #include "MpActor.h"
 #include "QuestJobRunner.h"
 #include "QuestNewGameStarts.h"
@@ -487,6 +488,56 @@ void ValidateBirthStage(const Json& before, const Json& after,
       "New-game stage changed state outside its original quest");
 }
 
+std::optional<uint32_t> CreationLevel(MpActor& owner)
+{
+  auto* world = owner.GetParent();
+  if (!world || !world->HasEspm() || owner.GetBaseId() != 7)
+    return {};
+  const auto player = world->GetEspm().GetBrowser().LookupById(7);
+  if (!player.rec || player.rec->IsDeleted() ||
+      player.rec->GetType() != "NPC_")
+    return {};
+  std::optional<uint32_t> level;
+  bool sawStats = false, invalid = false;
+  espm::RecordHeaderAccess::IterateFields(
+    player.rec,
+    [&](const char* tag, uint32_t size, const char* data) {
+      if (std::memcmp(tag, "ACBS", 4))
+        return;
+      if (sawStats || size != 24) {
+        invalid = true;
+        return;
+      }
+      sawStats = true;
+      uint32_t flags;
+      uint16_t templateFlags;
+      int16_t fixedLevel;
+      std::memcpy(&flags, data, sizeof(flags));
+      std::memcpy(&fixedLevel, data + 8, sizeof(fixedLevel));
+      std::memcpy(&templateFlags, data + 18, sizeof(templateFlags));
+      constexpr uint32_t pcLevelMult = 0x80;
+      if (!(flags & pcLevelMult) && !(templateFlags & espm::NPC_::UseStats) &&
+          fixedLevel > 0)
+        level = static_cast<uint32_t>(fixedLevel);
+    },
+    world->GetEspmCache());
+  return invalid ? std::nullopt : level;
+}
+
+void ValidateRewardContext(const Json& value)
+{
+  const auto word = [](const Json& n) {
+    return n.is_number_unsigned() && n.get<uint64_t>() <= UINT32_MAX;
+  };
+  if (!value.is_object() || value.size() != 4 ||
+      value.at("creationBase") != "7:Skyrim.esm" || !word(value.at("level")) ||
+      value.at("level") == 0 || value.at("level") > UINT16_MAX ||
+      !word(value.at("roll")) || !value.at("seed").is_array() ||
+      value.at("seed").size() != 2 || !word(value.at("seed")[0]) ||
+      !word(value.at("seed")[1]))
+    throw std::runtime_error("Invalid campaign inventory reward context");
+}
+
 void Validate(const Json& ledger, bool validateHeap = true)
 {
   if (!ledger.is_object() || !ledger.at("schemaVersion").is_number_integer() ||
@@ -500,7 +551,8 @@ void Validate(const Json& ledger, bool validateHeap = true)
     for (const auto& [field, value] : ledger.items())
       if (field != "schemaVersion" && field != "revision" &&
           field != "quests" && field != "jobs" && field != "vm" &&
-          field != "referenceInit" && field != "story")
+          field != "referenceInit" && field != "story" &&
+          field != "rewardContext")
         throw std::runtime_error("Unknown private campaign journal field");
     const auto jobs = QuestJobState::Read(ledger.at("jobs"));
     if (validateHeap) {
@@ -526,6 +578,8 @@ void Validate(const Json& ledger, bool validateHeap = true)
     }
   } else if (ledger.contains("jobs"))
     throw std::runtime_error("Quest jobs require private journal schema two");
+  if (ledger.contains("rewardContext"))
+    ValidateRewardContext(ledger.at("rewardContext"));
   if (ledger.contains("story")) {
     const auto& story = ledger.at("story");
     if (!story.is_object() ||
@@ -810,6 +864,17 @@ void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed,
       owner.GetDynamicFields().GetValueDump(kProperty) != "null")
     throw std::runtime_error("New story requires a freshly created player");
   auto journal = ReadDump("null");
+  if (const auto level = CreationLevel(owner)) {
+    journal["rewardContext"] = {
+      { "creationBase",
+        FormDesc::FromFormId(7, owner.GetParent()->espmFiles).ToString() },
+      { "level", *level },
+      { "roll", 0u },
+      { "seed",
+        Json::array(
+          { static_cast<uint32_t>(seed >> 32), static_cast<uint32_t>(seed) }) }
+    };
+  }
   journal["story"] = {
     { "schedule",
       StoryQuestSchedule::Fresh(owner.GetChangeForm().formDesc.ToString(),
@@ -845,6 +910,30 @@ void QuestJournal::InitializeNewStory(MpActor& owner, uint64_t seed,
     }
   }
   owner.SetPropertyValueDump(kProperty, journal.dump(), false, false);
+}
+
+CampaignRewardContext::Roll CampaignRewardContext::Start(MpActor& actor)
+{
+  RequireGameplayWrites();
+  if (!transaction || transaction->owner != &QuestJournal::Owner(actor))
+    throw std::runtime_error(
+      "Leveled reward requires its campaign transaction");
+  auto& ledger = transaction->ledger;
+  if (!ledger.contains("rewardContext"))
+    throw std::runtime_error(
+      "Leveled reward requires a saved campaign player level");
+  auto& context = ledger.at("rewardContext");
+  const auto ordinal = context.at("roll").get<uint32_t>();
+  if (ordinal == UINT32_MAX)
+    throw std::overflow_error("Campaign inventory reward rolls exhausted");
+  const auto revision = ledger.at("revision").get<uint64_t>();
+  if (revision >= kMaxRevision)
+    throw std::overflow_error("Quest revision exhausted");
+  ledger["revision"] = revision + 1;
+  context["roll"] = ordinal + 1;
+  return { context.at("level").get<uint32_t>(),
+           context.at("seed")[0].get<uint32_t>(),
+           context.at("seed")[1].get<uint32_t>(), ordinal };
 }
 
 nlohmann::json QuestJournal::Story(MpActor& owner, uint64_t* journalRevision)

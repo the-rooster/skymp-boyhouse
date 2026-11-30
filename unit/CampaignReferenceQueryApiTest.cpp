@@ -72,7 +72,11 @@ struct QueryFixture
     };
     CampaignReferenceQueryApi::Register(
       vm, *guest, formId, [&](uint32_t id) { return Resolve(id); });
-    CampaignInventoryApi::Register(vm, *guest, formId, [](auto) {});
+    CampaignInventoryApi::Register(
+      vm, *guest, formId, [](auto) {},
+      [](uint32_t) -> float {
+        throw std::runtime_error("Unexpected reward global");
+      });
   }
 
   MpActor& AddPlayer(uint32_t id)

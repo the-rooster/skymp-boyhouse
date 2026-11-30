@@ -2685,11 +2685,20 @@ bool QuestScriptRuntime::Execute(
                                         .ToFormId(world.espmFiles),
             event.added });
     }
-    CampaignInventoryApi::Register(vm, actor, formId, [&](auto event) {
-      if (inventoryEvents.size() >= 4096)
-        throw std::runtime_error("Campaign inventory event limit exceeded");
-      inventoryEvents.push_back(event);
-    });
+    CampaignInventoryApi::Register(
+      vm, actor, formId,
+      [&](auto event) {
+        if (inventoryEvents.size() >= 4096)
+          throw std::runtime_error("Campaign inventory event limit exceeded");
+        inventoryEvents.push_back(event);
+      },
+      [&](uint32_t id) {
+        const auto key = FormDesc::FromFormId(id, world.espmFiles).ToString();
+        const auto saved = state.GetGlobal(key);
+        return saved
+          ? *saved
+          : GlobalDefault(world.GetEspm().GetBrowser().LookupById(id), world);
+      });
 
     for (const auto& [cls, type] :
          std::vector<std::pair<std::string, std::string>>{

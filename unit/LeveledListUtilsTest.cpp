@@ -205,6 +205,30 @@ TEST_CASE("Leveled evaluation rejects cycles and missing child records",
   REQUIRE_THROWS(f.Expand(10));
 }
 
+TEST_CASE("Inventory rewards validate nested list types and metadata",
+          "[LeveledAllocation][CampaignInventory]")
+{
+  SyntheticLists f;
+  f.Add("MISC", 1);
+  f.Add("LVLI", 10, List({ { 1, 11, 2 } }));
+  SECTION("ownership") {
+    auto child = List({ { 1, 1, 1 } });
+    Join(child, Field("COED", Bytes(12, 0)));
+    f.Add("LVLI", 11, child);
+  }
+  SECTION("special loot") {
+    f.Add("LVLI", 11, List({ { 1, 1, 1 } }, 8));
+  }
+  SECTION("nested actor or spell list") {
+    f.Add(GENERATE("LVLN", "LVSP"), 11, List({ { 1, 1, 1 } }));
+  }
+  f.Finish();
+  REQUIRE(f.Expand(10).at(1) == 2);
+  LeveledListUtils::Options options;
+  options.inventoryRewards = true;
+  REQUIRE_THROWS(f.Expand(10, 1, 1, nullptr, &options));
+}
+
 TEST_CASE("NPC template chains reject cycles and an empty leveled selection",
           "[LeveledAllocation]")
 {

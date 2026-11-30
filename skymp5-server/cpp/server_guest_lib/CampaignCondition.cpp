@@ -1,10 +1,10 @@
 #include "CampaignCondition.h"
 #include "CampaignFactionApi.h"
+#include "CampaignInventoryApi.h"
 #include "CampaignReferenceBinding.h"
 #include "MpActor.h"
 #include "QuestJournal.h"
 #include "WorldState.h"
-#include "libespm/LIGH.h"
 #include "libespm/RecordHeaderAccess.h"
 #include "libespm/Utils.h"
 #include <algorithm>
@@ -18,25 +18,6 @@ double Finite(double value)
   if (!std::isfinite(value))
     throw std::runtime_error("Nonfinite campaign condition value");
   return value;
-}
-
-void ValidateItem(MpActor& actor, uint32_t id)
-{
-  auto* world = actor.GetParent();
-  if (!world)
-    throw std::runtime_error("Unregistered campaign condition actor");
-  const auto record = world->GetEspm().GetBrowser().LookupById(id);
-  if (!record.rec || record.rec->IsDeleted() ||
-      !espm::utils::IsItem(record.rec->GetType()))
-    throw std::runtime_error(
-      "Campaign item condition requires a concrete base item");
-  if (record.rec->GetType() == "LIGH" &&
-      !(espm::Convert<espm::LIGH>(record.rec)
-          ->GetData(world->GetEspmCache())
-          .data.flags &
-        espm::LIGH::CanBeCarried))
-    throw std::runtime_error(
-      "Campaign item condition requires a carryable light");
 }
 
 void ValidateReference(MpActor& actor, uint32_t id, bool actorOnly)
@@ -399,7 +380,7 @@ bool CampaignCondition::Evaluate(
                           condition.function == Function::InFaction ||
                           condition.function == Function::FactionRank);
     if (condition.function == Function::ItemCount)
-      ValidateItem(context.actor, condition.parameter1);
+      CampaignInventoryApi::RequireBaseItem(context.actor, condition.parameter1);
     if (condition.function == Function::LocAliasIsLocation)
       StaticOperand(context.actor, condition.parameter2, "LCTN");
     if (condition.function == Function::LocAliasHasKeyword)
