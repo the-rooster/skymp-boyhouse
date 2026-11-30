@@ -19,6 +19,8 @@ Two isolated checks exercise different parts of that opening using the installed
 - `node misc/boyhouse/protocol-smoke.cjs --projection --helgen-wagon` reads the original scripts, routes and seat assignments. A disposable quest exercises the lead horse's enable group for an owner, a guest and an outsider.
 - `node misc/boyhouse/protocol-smoke.cjs --projection --helgen-cart-motion` tests host-to-guest movement for both private carts. A trusted test gamemode starts the session after both clients acknowledge their private world. Removing the guest ends it.
 
+The combined development build passed 992 native tests (538,608 assertions), all 486 JavaScript tests and 71 Python tests. The pre-spawn lobby, wagon visibility and party-only cart motion each passed a three-client native transport test with the same server addon. A rendered shared ride and escape remain unverified.
+
 The two escape routes enter the same Helgen Keep interior (CELL `0x5DE24`). Hadvar's door leads to the stage 210 trigger and sets `FactionPath = 1`. Ralof's leads to the stage 220 trigger and sets `FactionPath = 2`. Both fragments call stage 200. Party travel needs to preserve that choice across the door crossing and commit the interior trigger once in the host campaign. The current private-door router refuses these conditional entrances.
 
 The startup probe currently reaches Hadvar's alias. His private copy exists, but startup still needs to reserve it, apply its temporary faction and run its AI packages. Guest seating, horse tethering, the execution scene, Alduin's attack and the escape still need a continuous two-client playthrough before **Start Helgen** can open.
