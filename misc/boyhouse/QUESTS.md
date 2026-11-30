@@ -46,7 +46,7 @@ The placed High Gate Ruins scroll, `000457AA`, supplies an original interaction 
 python3 misc/boyhouse/quest_activation_sources.py --data-dir /game-data --output build/quest-activation-sources.json
 ```
 
-The inventory identifies direct stage calls in explicitly attached `OnActivate` functions on winning placed REFRs. It resolves the handler's target quest and literal or bound integer stage, checks the winning quest defines that stage once, and retains the Papyrus state and activation-parent restriction. Branches, scene progression, access to the placement and the rest of each quest need independent validation.
+The inventory identifies direct stage calls in explicitly attached `OnActivate` functions on winning placed REFRs. It resolves the handler's target quest and literal or bound integer stage, checks the winning quest defines that stage once, and retains the Papyrus state and activation-parent restriction. The five masters contain 107 such call sites on 76 placements, spanning 71 quest-stage pairs and 43 quests. Four placements have a MISC base, including the High Gate scroll and three Valthume vessels. Branches, scene progression, access to the placement and the rest of each quest need independent validation.
 
 The shipwreck quest's stage-100 fragment completes objective 10. The similarly named jewelry-box PEX requests stage 30 and objective 20 and has no winning attachment in the five masters. The five shipwreck DIALs have no INFO children. Trius's note supplies a BOOK without a quest script. Current evidence provides no ordinary player trigger for that stage.
 

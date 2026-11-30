@@ -63,7 +63,7 @@ def inventory(directory, archives):
             if obj and (sites := list(direct_calls(obj))):
                 calls[name] = sites
 
-    placements, quests = {}, {}
+    placements, quests, misc_items = {}, {}, set()
     for index, master in enumerate(MASTERS):
         path = directory / master
         origins = []
@@ -81,9 +81,12 @@ def inventory(directory, archives):
                 key = origins[raw >> 24] << 24 | raw & 0xffffff
                 placements.pop(key, None)
                 quests.pop(key, None)
+                misc_items.discard(key)
                 if flags & 0x20:
                     continue
-                if typ == "QUST":
+                if typ == "MISC":
+                    misc_items.add(key)
+                elif typ == "QUST":
                     stages = Counter(int.from_bytes(v[:2], "little")
                                      for k, v in values if k == b"INDX")
                     quests[key] = stages
@@ -99,12 +102,23 @@ def inventory(directory, archives):
                             for script in attached
                             for row in bind(script, calls.get(script["name"], []), origins)]
                     if rows:
+                        names = [v for k, v in values if k == b"NAME"]
+                        if len(names) != 1 or len(names[0]) != 4:
+                            raise ValueError(f"Invalid base on stage source {key:08x}")
+                        base = int.from_bytes(names[0], "little")
+                        if not base or base >> 24 >= len(origins):
+                            raise ValueError(f"Invalid base ID on stage source {key:08x}")
+                        for row in rows:
+                            row["baseId"] = origins[base >> 24] << 24 | base & 0xffffff
                         placements[key] = rows
     rows = [r for ref in sorted(placements) for r in placements[ref]
             if quests.get(r["questId"], {}).get(r["stage"]) == 1]
+    for row in rows:
+        row["miscItem"] = row["baseId"] in misc_items
     return {"schemaVersion": 1, "sources": [fingerprint(directory / p) for p in MASTERS]
             + [fingerprint(a) for a in archives],
             "placements": len({r["reference"] for r in rows}),
+            "miscItemPlacements": len({r["reference"] for r in rows if r["miscItem"]}),
             "quests": len({r["questId"] for r in rows}), "sites": rows}
 
 
