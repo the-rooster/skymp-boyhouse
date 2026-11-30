@@ -1,5 +1,6 @@
 #include "CampaignReferenceQueryApi.h"
 #include "CampaignInventoryApi.h"
+#include "CampaignCondition.h"
 #include "CampaignReferenceBinding.h"
 #include "LocationalDataUtils.h"
 #include "QuestJournal.h"
@@ -166,6 +167,129 @@ struct QueryFixture
     throw std::runtime_error("Owned test data has no Tamriel exterior cell");
   }
 };
+}
+
+TEST_CASE("Original INFO GetEquipped and Papyrus read the same private actor",
+          "[CampaignEquipment][CampaignConditions][espm]")
+{
+  QueryFixture f;
+  constexpr uint32_t amuletList = 0xf759c, amulet = 0xf6911;
+  const auto& browser = f.server.worldState.GetEspm().GetBrowser();
+  const auto info = browser.LookupById(0x5326d);
+  REQUIRE(info.rec);
+  std::vector<CampaignCondition> conditions, remapped;
+  espm::RecordHeaderAccess::IterateFields(
+    info.rec,
+    [&](const char* tag, uint32_t size, const char* bytes) {
+      if (std::memcmp(tag, "CTDA", 4))
+        return;
+      REQUIRE(size == sizeof(espm::CTDA));
+      espm::CTDA c;
+      std::memcpy(&c, bytes, size);
+      if (c.functionIndex != 182)
+        return;
+      REQUIRE((c.operatorFlag & 1)); // Test the original arm on its own.
+      REQUIRE(info.ToGlobalId(c.GetDefaultData().firstParameter) ==
+              amuletList);
+      REQUIRE(info.ToGlobalId(c.reference) == 0x14);
+      conditions.push_back(CampaignCondition::Compile(
+        c, [&](uint32_t raw) { return info.ToGlobalId(raw); }));
+      // Model the same operands in an override with a different file
+      // index. Both the receiver and the garment use the INFO's mapping.
+      auto overrideClause = c;
+      const uint32_t localItem = 0x010f759c;
+      overrideClause.reference = 0x01000014;
+      std::memcpy(overrideClause.functionData, &localItem, sizeof(localItem));
+      remapped.push_back(
+        CampaignCondition::Compile(overrideClause, [](uint32_t raw) {
+          REQUIRE((raw >> 24) == 1);
+          return raw & 0xffffff;
+        }));
+      c.runOnType = espm::CTDA::RunOnTypeFlags::Target;
+      REQUIRE_THROWS(
+        CampaignCondition::Compile(c, [](auto raw) { return raw; }));
+    },
+    f.server.worldState.GetEspmCache());
+  REQUIRE(conditions.size() == 1);
+  auto check = [&] {
+    bool value = false;
+    QuestJournal::Atomic(*f.guest, [&] {
+      value = CampaignCondition::Evaluate(conditions,
+                                          { *f.guest, kQuest, {}, {}, {} });
+      REQUIRE(CampaignCondition::Evaluate(
+                remapped, { *f.guest, kQuest, {}, {}, {} }) == value);
+      REQUIRE(static_cast<bool>(f.Inside(
+                0x14, "IsEquipped", { VarValue(f.Resolve(amuletList)) })) ==
+              value);
+    });
+    return value;
+  };
+  Inventory owned;
+  owned.AddItem(amulet, 1);
+  Inventory::Entry worn(amulet, 1);
+  worn.SetWorn(Inventory::Worn::Right);
+  Equipment equipment;
+  equipment.inv.AddItems({ worn });
+  f.owner->SetInventory(owned);
+  f.guest->SetInventory(owned);
+  f.guest->SetEquipment(equipment);
+  f.stranger->SetInventory(owned);
+  f.stranger->SetEquipment(equipment);
+  REQUIRE_THROWS(check()); // Owned but no equipment snapshot yet.
+  Equipment empty;
+  empty.numChanges = 1;
+  f.owner->SetEquipment(empty);
+  REQUIRE_FALSE(check()); // The guest wears their own copy.
+  f.owner->SetEquipment(equipment);
+  REQUIRE(check());
+  // Each leveled reward is a distinct ARMO, while the INFO references one
+  // original FLST. Observe all seven variants across the real condition.
+  for (uint32_t member :
+       { 0x9dff7, 0xf6904, 0xf690d, 0xf690e, 0xf690f, 0xf6910, 0xf6911 }) {
+    f.owner->SetInventory(Inventory().AddItem(member, 1));
+    Inventory::Entry variant(member, 1);
+    variant.SetWorn(Inventory::Worn::Right);
+    Equipment current;
+    current.inv.AddItems({ variant });
+    f.owner->SetEquipment(current);
+    REQUIRE(check());
+    REQUIRE(static_cast<bool>(
+      f.Query(0x14, "IsEquipped", { VarValue(f.Resolve(member)) })));
+  }
+  auto npcWears = [&] {
+    return static_cast<bool>(
+      f.Query(kNpc, "IsEquipped", { VarValue(f.Resolve(amulet)) }));
+  };
+  REQUIRE_FALSE(npcWears());
+  f.npc->SetInventory(owned);
+  f.npc->SetEquipment(equipment);
+  REQUIRE(npcWears());
+  REQUIRE_THROWS(f.Query(0x14, "IsEquipped", { VarValue(f.Resolve(0xf)) }));
+  REQUIRE_THROWS(f.Query(0x14, "IsEquipped", {}));
+  REQUIRE_THROWS(
+    f.Query(kItem, "IsEquipped", { VarValue(f.Resolve(amulet)) }));
+  f.owner->SetInventory({});
+  REQUIRE_THROWS(check()); // A stale equipment row cannot confer ownership.
+  f.owner->SetInventory(owned);
+  worn.name = "Other item";
+  equipment.inv.entries = { worn };
+  f.owner->SetEquipment(equipment);
+  REQUIRE_THROWS(check());
+  worn.name.reset();
+  equipment.inv.entries = { worn, worn };
+  f.owner->SetEquipment(equipment);
+  REQUIRE_THROWS(check());
+  equipment.inv.entries = { worn };
+  f.owner->SetEquipment(equipment);
+  REQUIRE_THROWS(QuestJournal::Atomic(*f.guest, [&] {
+    REQUIRE(CampaignCondition::Evaluate(conditions,
+                                        { *f.guest, kQuest, {}, {}, {} }));
+    f.owner->SetEquipment(empty);
+  }));
+  REQUIRE_FALSE(check());
+  f.guest->SetWorldInstance(f.stranger->GetWorldInstance());
+  REQUIRE_THROWS(npcWears());
+  REQUIRE(check()); // In the other campaign PlayerRef follows its owner.
 }
 
 TEST_CASE(

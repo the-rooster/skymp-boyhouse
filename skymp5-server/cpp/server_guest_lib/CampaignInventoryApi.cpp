@@ -6,10 +6,13 @@
 #include "MpActor.h"
 #include "QuestJournal.h"
 #include "WorldState.h"
+#include "libespm/ARMO.h"
 #include "libespm/LIGH.h"
+#include "libespm/RecordHeaderAccess.h"
 #include "libespm/Utils.h"
 #include <algorithm>
 #include <climits>
+#include <cstring>
 #include <set>
 
 uint32_t CampaignInventoryApi::RequireBaseItem(MpActor& actor, uint32_t id)
@@ -31,6 +34,131 @@ uint32_t CampaignInventoryApi::RequireBaseItem(MpActor& actor, uint32_t id)
     throw std::runtime_error("Campaign inventory requires a carryable light");
   return id;
 }
+namespace {
+uint32_t ArmorSlots(MpActor& actor, uint32_t item)
+{
+  auto* world = actor.GetParent();
+  if (!world || !item || item >= 0xff000000)
+    throw std::runtime_error("GetEquipped requires original wearable armor");
+  const auto record = world->GetEspm().GetBrowser().LookupById(item);
+  const auto* armor = espm::Convert<espm::ARMO>(record.rec);
+  if (!armor || record.rec->IsDeleted())
+    throw std::runtime_error("GetEquipped requires original wearable armor");
+  const auto data = armor->GetData(world->GetEspmCache());
+  const auto slots =
+    data.bod2.present ? data.bod2.bodyPartFlags : data.bodt.bodyPartFlags;
+  if (!slots)
+    throw std::runtime_error("Cannot establish original armor slots");
+  return slots;
+}
+
+struct WearableForms
+{
+  std::set<uint32_t> items;
+  uint32_t slots = 0;
+};
+
+WearableForms WearableOperand(MpActor& actor, uint32_t item)
+{
+  auto* world = actor.GetParent();
+  if (!world || !item || item >= 0xff000000)
+    throw std::runtime_error(
+      "GetEquipped needs an original armor or FormList");
+  const auto operand = world->GetEspm().GetBrowser().LookupById(item);
+  if (!operand.rec || operand.rec->IsDeleted())
+    throw std::runtime_error("Missing original equipment operand");
+  if (operand.rec->GetType() != "FLST")
+    return { { item }, ArmorSlots(actor, item) };
+  WearableForms result;
+  espm::RecordHeaderAccess::IterateFields(
+    operand.rec,
+    [&](const char* tag, uint32_t size, const char* data) {
+      if (!std::memcmp(tag, "EDID", 4))
+        return;
+      if (std::memcmp(tag, "LNAM", 4) || size != sizeof(uint32_t) ||
+          result.items.size() >= 256)
+        throw std::runtime_error("Unsupported original equipment FormList");
+      uint32_t raw;
+      std::memcpy(&raw, data, sizeof(raw));
+      const auto member = operand.ToGlobalId(raw);
+      if (!raw || !result.items.insert(member).second)
+        throw std::runtime_error("Invalid original equipment FormList member");
+    },
+    world->GetEspmCache());
+  if (result.items.empty())
+    throw std::runtime_error("Empty original equipment FormList");
+  // Validate every member, even after a match. Nested and mixed lists need
+  // their own semantics. The private VM has no mutable FormList operations.
+  for (const auto member : result.items)
+    result.slots |= ArmorSlots(actor, member);
+  return result;
+}
+}
+
+void CampaignInventoryApi::ValidateEquipmentOperand(MpActor& actor,
+                                                    uint32_t item)
+{
+  WearableOperand(actor, item);
+}
+
+bool CampaignInventoryApi::IsEquipped(MpActor& actor, uint32_t original,
+                                      uint32_t item)
+{
+  const auto operand = WearableOperand(actor, item);
+  auto& target = CampaignReferenceBinding::Resolve(actor, original);
+  if (!target.AsActor())
+    throw std::runtime_error(
+      "GetEquipped requires a private actor or PlayerRef");
+  const auto& state = QuestJournal::ReadReference(actor, target);
+  if (!state.baseContainerAdded || state.isRaceMenuOpen)
+    throw std::runtime_error(
+      "GetEquipped requires initialized actor equipment");
+  const auto& inventory = QuestJournal::ReadInventory(actor, target);
+  // Old rows with null equipment decode as a default-constructed snapshot.
+  // A player who owns this garment may still be waiting for the first
+  // accepted client update. A completely empty, unversioned row cannot
+  // distinguish that state from explicitly unequipping the item.
+  if (state.equipment == Equipment{} &&
+      std::any_of(operand.items.begin(), operand.items.end(),
+                  [&](auto id) { return inventory.HasItem(id); }))
+    throw std::runtime_error(
+      "Equipped armor awaits a known equipment snapshot");
+  const auto& browser = actor.GetParent()->GetEspm().GetBrowser();
+  bool equipped = false;
+  uint32_t occupied = 0;
+  for (const auto& entry : state.equipment.inv.entries) {
+    if (entry.GetWorn() == Inventory::Worn::None)
+      continue;
+    const auto base = browser.LookupById(entry.baseId);
+    if (!base.rec || base.rec->IsDeleted())
+      throw std::runtime_error("Unknown equipped item in campaign snapshot");
+    if (base.rec->GetType() == "WEAP" || base.rec->GetType() == "AMMO" ||
+        base.rec->GetType() == "LIGH")
+      continue;
+    const auto mask = ArmorSlots(actor, entry.baseId) & operand.slots;
+    if (!mask)
+      continue;
+    if (entry.count != 1 || entry.GetWorn() != Inventory::Worn::Right ||
+        (occupied & mask))
+      throw std::runtime_error("Ambiguous worn armor in campaign snapshot");
+    occupied |= mask;
+
+    // The equipment packet checks base ownership. A quest also needs an
+    // inventory entry backing the actual worn item, including its extras.
+    auto worn = entry;
+    worn.SetWorn(Inventory::Worn::None);
+    if (!std::any_of(inventory.entries.begin(), inventory.entries.end(),
+                     [&](auto owned) {
+                       owned.SetWorn(Inventory::Worn::None);
+                       return owned.count && owned.EqualExceptCount(worn);
+                     }))
+      throw std::runtime_error("Worn armor has no matching owned item");
+    if (operand.items.contains(entry.baseId))
+      equipped = true;
+  }
+  return equipped;
+}
+
 namespace {
 uint32_t Count(const VarValue& value)
 {
@@ -124,6 +252,13 @@ void CampaignInventoryApi::Register(VirtualMachine& vm, MpActor& actor,
                                     std::function<void(Event)> queueEvent,
                                     std::function<float(uint32_t)> readGlobal)
 {
+  vm.RegisterFunction(
+    "Actor", "IsEquipped", FunctionType::Method,
+    [&, formId](VarValue self, std::vector<VarValue> args) {
+      if (args.size() != 1)
+        throw std::invalid_argument("IsEquipped takes one armor form");
+      return VarValue(IsEquipped(actor, formId(self), formId(args[0])));
+    });
   vm.RegisterFunction(
     "Actor", "SetOutfit", FunctionType::Method,
     [&, formId](VarValue self, std::vector<VarValue> args) {

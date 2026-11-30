@@ -616,7 +616,7 @@ class DependencyTests(unittest.TestCase):
         self.assertEqual(report["summary"]["certifiedPlayable"], 0)
 
     def test_item_and_faction_condition_alias_and_package_parameters_are_not_form_ids(self):
-        for function in (47, 71, 73):
+        for function in (47, 71, 73, 182):
             for flags in (2, 8):
                 condition = bytearray(32)
                 condition[0] = flags
@@ -626,6 +626,16 @@ class DependencyTests(unittest.TestCase):
                 quest = summary(values=[(b"CTDA", bytes(condition))])
                 self.assertEqual(quest["refs"], {"Skyrim.esm:000014"})
                 self.assertIn("condition.flags", quest["features"])
+
+    def test_equipment_condition_tracks_original_actor_and_armor(self):
+        condition = bytearray(32)
+        struct.pack_into("<H", condition, 8, 182)
+        struct.pack_into("<IIIIi", condition, 12, 0xf759c, 0, 2, 0x14, -1)
+        item = summary(values=[(b"CTDA", bytes(condition))])
+        self.assertEqual(item["refs"], {"Skyrim.esm:000014", "Skyrim.esm:0F759C"})
+        self.assertNotIn("condition.equipment-operand", item["features"])
+        struct.pack_into("<I", condition, 16, 7)
+        self.assertIn("condition.equipment-operand", summary(values=[(b"CTDA", bytes(condition))])["features"])
 
     def test_transitive_calls_parent_cycles_and_native_subsets(self):
         objects = {}

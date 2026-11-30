@@ -173,7 +173,7 @@ def summarize_record(typ, flags, form, values, groups, origins, plugin):
             index = struct.unpack_from("<H", data, 8)[0]
             run_on, reference, alias_id = struct.unpack_from("<IIi", data, 20)
             stage_log = context.startswith("stage:") and typ == "QUST" and has_stage_log
-            physical = index in (35, 46, 47, 71, 73, 566)
+            physical = index in (35, 46, 47, 71, 73, 182, 566)
             location_alias = index in (605, 610)
             feature(f"condition:{index}", where)
             if op & 0x1a or op >> 5 > 5:
@@ -207,7 +207,9 @@ def summarize_record(typ, flags, form, values, groups, origins, plugin):
                         feature("condition.static-operand", where)
                     else:
                         ref(operand, where)
-            if index in (47, 56, 58, 59, 71, 73, 74, 543, 629) and not op & 0x0a:
+            if index == 182 and (alias_id != -1 or not u32(data[12:16]) or u32(data[16:20])):
+                feature("condition.equipment-operand", where)
+            if index in (47, 56, 58, 59, 71, 73, 74, 182, 543, 629) and not op & 0x0a:
                 ref(struct.unpack_from("<I", data, 12)[0], where)
         elif tag == b"QSDT" and typ == "QUST":
             if len(data) != 1:

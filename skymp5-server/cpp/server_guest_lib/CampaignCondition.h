@@ -57,6 +57,7 @@ private:
     InFaction = 71,
     FactionRank = 73,
     Global = 74,
+    Equipped = 182,
     QuestCompleted = 543,
     IsAliasRef = 566,
     LocAliasIsLocation = 605,

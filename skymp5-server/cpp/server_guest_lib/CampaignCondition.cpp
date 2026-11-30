@@ -102,6 +102,7 @@ CampaignCondition CampaignCondition::Compile(const espm::CTDA& data,
     case 71:
     case 73:
     case 74:
+    case 182:
     case 543:
     case 566:
     case 605:
@@ -115,6 +116,7 @@ CampaignCondition CampaignCondition::Compile(const espm::CTDA& data,
   const bool physical = result.function == Function::Disabled ||
     result.function == Function::Dead ||
     result.function == Function::ItemCount ||
+    result.function == Function::Equipped ||
     result.function == Function::InFaction ||
     result.function == Function::FactionRank ||
     result.function == Function::IsAliasRef;
@@ -152,6 +154,10 @@ CampaignCondition CampaignCondition::Compile(const espm::CTDA& data,
   espm::CTDA::DefaultData parameters{};
   std::memcpy(&parameters, data.functionData, sizeof(parameters));
   result.parameter2 = parameters.secondParameter;
+  if (result.function == Function::Equipped &&
+      (!parameters.firstParameter || parameters.secondParameter ||
+       data.unknown2 != -1))
+    throw std::runtime_error("Unsupported GetEquipped operands");
   if (locationAlias || result.function == Function::IsAliasRef) {
     // The operand at byte 12 is another owning-quest alias ID, independent
     // of the run-on alias at byte 28. Neither is a plugin-relative FormID.
@@ -262,6 +268,11 @@ double CampaignCondition::Read(const Context& context) const
         throw std::runtime_error(
           "Quest condition alias has no logical reference");
     }
+    if (function == Function::Equipped)
+      return CampaignInventoryApi::IsEquipped(context.actor, original,
+                                              parameter1)
+        ? 1.0
+        : 0.0;
     auto& reference =
       CampaignReferenceBinding::Resolve(context.actor, original);
     if (function == Function::InFaction || function == Function::FactionRank) {
@@ -377,8 +388,12 @@ bool CampaignCondition::Evaluate(
     if (condition.selector == Selector::Reference)
       ValidateReference(context.actor, condition.referenceOrAlias,
                         condition.function == Function::Dead ||
+                          condition.function == Function::Equipped ||
                           condition.function == Function::InFaction ||
                           condition.function == Function::FactionRank);
+    if (condition.function == Function::Equipped)
+      CampaignInventoryApi::ValidateEquipmentOperand(context.actor,
+                                                     condition.parameter1);
     if (condition.function == Function::ItemCount)
       CampaignInventoryApi::RequireBaseItem(context.actor, condition.parameter1);
     if (condition.function == Function::LocAliasIsLocation)

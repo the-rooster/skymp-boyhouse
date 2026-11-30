@@ -1,5 +1,6 @@
 #include "database_drivers/SqliteDatabase.h"
 #include "CampaignReferenceBinding.h"
+#include "CampaignInventoryApi.h"
 #include "QuestJournal.h"
 #include "SaveReceipt.h"
 #include "TestUtils.hpp"
@@ -379,7 +380,7 @@ TEST_CASE(
 
 TEST_CASE("Campaign reward transactions reload journals and bound inventories "
           "together",
-          "[SQLite][Quest][CampaignInventory]")
+          "[SQLite][Quest][CampaignInventory][CampaignEquipment]")
 {
   SqliteFiles files;
   constexpr uint32_t ownerId = 0xff002001, npcId = 0xff002010;
@@ -397,7 +398,13 @@ TEST_CASE("Campaign reward transactions reload journals and bound inventories "
                                "[\"4e50d:Skyrim.esm\"]", false, false);
     const auto instance = "campaign:" + std::to_string(ownerId) + ":fixture";
     owner.SetWorldInstance(instance);
-    owner.SetInventory(Inventory().AddItem(0xf, 10));
+    constexpr uint32_t amulet = 0xf6911;
+    owner.SetInventory(Inventory().AddItem(0xf, 10).AddItem(amulet, 1));
+    Inventory::Entry worn(amulet, 1);
+    worn.SetWorn(Inventory::Worn::Right);
+    Equipment equipment;
+    equipment.inv.AddItems({ worn });
+    owner.SetEquipment(equipment);
     server.worldState.AddForm(
       std::make_unique<MpActor>(
         LocationalData{ { 1, 2, 3 }, { 0, 0, 0 }, FormDesc::Tamriel() },
@@ -436,6 +443,10 @@ TEST_CASE("Campaign reward transactions reload journals and bound inventories "
   auto& npc = restarted.worldState.GetFormAt<MpActor>(npcId);
   REQUIRE(owner.GetInventory().GetItemCount(0xf) == 16);
   REQUIRE(npc.GetInventory().GetItemCount(0xf) == 14);
+  QuestJournal::Atomic(owner, [&] {
+    REQUIRE(CampaignInventoryApi::IsEquipped(owner, 0x14, 0xf759c));
+    REQUIRE_FALSE(CampaignInventoryApi::IsEquipped(owner, 0x1a677, 0xf759c));
+  });
   REQUIRE(QuestJournal::Get(owner, 0x4e50d).at("stage") == 10);
   REQUIRE(QuestJournal::ScriptState(owner).at("fixture") == 42);
   REQUIRE(&CampaignReferenceBinding::Resolve(owner, 0x1a677) == &npc);

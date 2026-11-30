@@ -15,6 +15,8 @@ public:
   };
   // Accept only winning carryable inventory bases, including keys.
   static uint32_t RequireBaseItem(MpActor& actor, uint32_t id);
+  static void ValidateEquipmentOperand(MpActor& actor, uint32_t item);
+  static bool IsEquipped(MpActor& actor, uint32_t original, uint32_t item);
   using FormId = std::function<uint32_t(const VarValue&)>;
   static void Register(VirtualMachine& vm, MpActor& actor, FormId formId,
                        std::function<void(Event)> queueEvent,

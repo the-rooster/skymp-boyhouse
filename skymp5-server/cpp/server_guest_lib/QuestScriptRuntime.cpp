@@ -2521,6 +2521,12 @@ PlayerDialogueRecord ReadPlayerDialogue(MpActor& actor, MpActor& speaker,
         throw std::runtime_error("Malformed dialogue condition");
       std::memcpy(&c, data, size);
       const auto params = c.GetDefaultData();
+      if (c.functionIndex == 182 && !(c.operatorFlag & 0x1f) &&
+          c.runOnType == espm::CTDA::RunOnTypeFlags::Reference) {
+        predicates.push_back(CampaignCondition::Compile(
+          c, [&](uint32_t raw) { return info.ToGlobalId(raw); }));
+        return;
+      }
       if ((c.operatorFlag & 0x1f) ||
           c.runOnType != espm::CTDA::RunOnTypeFlags::Subject || c.reference ||
           params.secondParameter || !params.firstParameter)
