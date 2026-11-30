@@ -58,7 +58,7 @@ async function login(profile, session, scenePhaseVersion, sceneFacingVersion) {
   const user = bot.getUserId();
   assert.equal(server.getGameplayBlocked(user), true, "Native gameplay gate starts before login");
   const replica = new WorldProjectionReplica(); replica.begin(session);
-  packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session, scenePhaseVersion, sceneFacingVersion, playerDialogueVersion: process.env.BOYHOUSE_PLAYER_DIALOGUE ? 2 : 0 });
+  packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session, scenePhaseVersion, sceneFacingVersion, playerDialogueVersion: process.env.BOYHOUSE_PLAYER_DIALOGUE ? 2 : 0, linkedDialogueVersion: process.env.BOYHOUSE_REDBELLY ? 1 : 0 });
   packet(bot, { customPacketType: "loginWithSkympIo", gameData: { profileId: profile } });
   await sleep(300);
   const actor = server.getUserActor(user); assert.ok(actor);
@@ -97,7 +97,9 @@ async function finishCreation(p) {
     process.exit(0);
   }
   if (process.env.BOYHOUSE_PLAYER_DIALOGUE) {
-    await require("./player-dialogue-network-smoke.cjs")({server, sleep, login, acknowledge, command, finishCreation});
+    const dialogue = await require("./player-dialogue-network-smoke.cjs")({server, sleep, login, acknowledge, command, finishCreation});
+    if (process.env.BOYHOUSE_REDBELLY)
+      await require("./redbelly-death-smoke.cjs").run({server, sleep, ...dialogue, acknowledge, command});
     process.exit(0);
   }
   if (guestRestart) {

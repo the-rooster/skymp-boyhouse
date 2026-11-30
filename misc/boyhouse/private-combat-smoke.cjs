@@ -47,26 +47,16 @@ module.exports = async ({server, sleep, login, acknowledge, command, finishCreat
     assert.deepEqual(p.bot.pollActorHealthTrace(), [{epoch: p.replica.packetEpoch, health: after}]);
   assert.deepEqual(outsider.bot.pollActorHealthTrace(), []);
   const damage = before - after;
-  // An ordinary successful hit records its cadence. Once the next hit would
-  // kill, the unsupported death transaction must leave the original alive.
   const limit = Math.ceil(after / damage) + 1;
-  assert.ok(limit < 90, "Unexpected unarmed damage against the original spider");
-  let held = false;
-  for (let i = 0; i <= limit; i++) {
-    const previous = health(target);
+  assert.ok(limit < 90);
+  for (let i = 0; i <= limit && !server.get(target, "isDead"); ++i) {
     await sleep(1150);
     hit(visitor, target);
-    await sleep(100);
-    const current = health(target);
-    if (previous <= damage + 1e-5 && current === previous) {
-      held = true;
-      break;
-    }
-    assert.ok(current > 0 && current < previous, "A nonlethal hit must reduce health");
+    await sleep(150);
   }
-  assert.equal(held, true, "Lethal damage must wait for the authored death transaction");
-  assert.equal(server.get(target, "isDead"), false);
+  assert.equal(server.get(target, "isDead"), true, "Physical death must share the original quest transaction");
+  assert.equal(health(target), 0);
   assert.equal(health(outside), otherBefore);
   assert.equal(server.get(owner.actor, "private.boyhouse.questJournal").quests["e49e7:Skyrim.esm"].stage, 10);
-  require("node:fs").writeSync(1, JSON.stringify({originalSpider:0xd53ff, guestUnarmedHit:true, before, after, lethalHeldAt:health(target), outsiderHealth:health(outside)}) + "\n");
+  require("node:fs").writeSync(1, JSON.stringify({originalSpider:0xd53ff, guestUnarmedHit:true, before, after, dead:server.get(target,"isDead"), outsiderHealth:health(outside)}) + "\n");
 };

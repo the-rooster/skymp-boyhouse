@@ -15,6 +15,9 @@ public:
   };
   // Accept only winning carryable inventory bases, including keys.
   static uint32_t RequireBaseItem(MpActor& actor, uint32_t id);
+  static void AddDeathItems(MpActor& actor, MpActor& corpse, uint32_t original,
+                            const std::function<void(Event)>& queueEvent,
+                            const std::function<float(uint32_t)>& readGlobal);
   using FormId = std::function<uint32_t(const VarValue&)>;
   static void Register(VirtualMachine& vm, MpActor& actor, FormId formId,
                        std::function<void(Event)> queueEvent,

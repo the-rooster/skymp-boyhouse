@@ -76,6 +76,7 @@ public:
   void RemoveFromFaction(FormDesc factionForm, bool lazyLoad = true);
   // Publish the already committed complete snapshot, never a staged delta.
   void SendCampaignFactionsUpdate();
+  void NotifyCampaignDeath(MpActor& killer, const ActorValues& previous);
 
   void VisitProperties(CreateActorMessage& message,
                        VisitPropertiesMode mode) override;

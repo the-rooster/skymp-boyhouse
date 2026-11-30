@@ -742,7 +742,7 @@ std::shared_ptr<const SaveReceipt> WorldState::CommitCampaignInventory(
   const std::vector<CampaignVisibilityChange>& visibility,
   const std::vector<CampaignFactionChange>& factions,
   const std::function<void()>& validateReads, bool durable,
-  const std::shared_ptr<CampaignMovementPlan>& movement)
+  const std::shared_ptr<CampaignMovementPlan>& movement, MpActor* dying)
 {
   const auto storage = pImpl->saveStorage;
   if (durable)
@@ -837,13 +837,24 @@ std::shared_ptr<const SaveReceipt> WorldState::CommitCampaignInventory(
     entry.factionsChanged = true;
     entry.live.factions = change.factions;
   }
+  if (dying) {
+    if (!durable || movement || dying == &owner || dying->IsDead() ||
+        dying->IsDisabled() || dying->GetProfileId() >= 0 ||
+        CampaignReferenceBinding::Context(*dying).first != &owner)
+      throw std::runtime_error("Invalid private death participant");
+    auto& death = prepare(*dying).live;
+    death.isDead = true;
+    death.actorValues.healthPercentage = 0.f;
+    death.actorValues.magickaPercentage = 0.f;
+    death.actorValues.staminaPercentage = 0.f;
+  }
   const bool changesVisibility =
     std::any_of(prepared.begin(), prepared.end(), [](const auto& item) {
       return item.second.visibilityChanged;
     });
   auto beforeVisibility = pImpl->beforeCampaignVisibility;
   auto afterVisibility = pImpl->afterCampaignVisibility;
-  const bool requiresBarrier = changesVisibility || !factions.empty();
+  const bool requiresBarrier = changesVisibility || !factions.empty() || dying;
   if (requiresBarrier &&
       (!beforeVisibility || !afterVisibility ||
        pImpl->campaignVisibilityCommitting))
@@ -973,6 +984,8 @@ std::shared_ptr<const SaveReceipt> WorldState::CommitCampaignInventory(
   static_assert(noexcept(hosters.swap(*nextHosters)));
   for (auto& [id, entry] : prepared) {
     entry.reference->CommitPreparedCampaignChange(entry.live);
+    if (entry.reference == dying)
+      dying->CommitPreparedActorDeath();
     if (entry.factionsChanged)
       entry.reference->AsActor()->factionsLoaded = true;
   }

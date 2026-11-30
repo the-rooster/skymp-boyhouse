@@ -193,7 +193,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         if (speaker?.getFormID() === local && player && player.getDistance(speaker) <= 256) return copy;
     }
 
-    playerDialogueText(copy: number, epoch: string, choice: {topic: number; info: number}, response: boolean):
+    playerDialogueText(copy: number, epoch: string, choice: {topic: number; info: number; continuation?: unknown}, response: boolean):
         { name: string; prompt: string; lines: string[] } | undefined {
         const speaker = this.playerDialogueSpeaker(copy, epoch);
         if (!speaker) return;
@@ -201,10 +201,16 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         const prompt = topic?.getName();
         if (!prompt) return;
         const id = speaker.getFormID();
-        return {
-            name: speaker.getDisplayName(), prompt,
-            lines: response ? this.sp.getPlayerDialogueResponse(id, this.sp.getReferenceHandle(id), choice.topic, choice.info) : [],
-        };
+        const handle = this.sp.getReferenceHandle(id);
+        const lines = response ? this.sp.getPlayerDialogueResponse(id, handle, choice.topic, choice.info) : [];
+        if (response && choice.continuation !== undefined) {
+            const next = choice.continuation as {topic?: number; info?: number} | null;
+            const valid = (n: unknown): n is number =>
+                typeof n === 'number' && Number.isInteger(n) && n > 0 && n < 0xff000000;
+            if (!next || !valid(next.info) || !valid(next.topic) || next.info === choice.info) return;
+            lines.push(...this.sp.getPlayerDialogueResponse(id, handle, next.topic, next.info));
+        }
+        return { name: speaker.getDisplayName(), prompt, lines };
     }
 
     presentSceneDialogue(cue: SceneDialogueCue): 'submitted' | 'missing' | 'unloaded' | 'ineligible' {

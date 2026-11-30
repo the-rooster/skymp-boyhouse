@@ -167,6 +167,11 @@ public:
 
 private:
   friend class QuestScriptRuntime;
+  // One original physical death, inside the attacker's verified transaction.
+  static void StagePrivateDeath(MpActor& actor, MpActor& target,
+                                const std::function<bool()>& current);
+  static void AuthorizeDeathStage(MpActor& actor, uint32_t quest, uint16_t stage);
+  static void RequireDeathStage(MpActor& actor, uint32_t quest, uint16_t stage);
   static void AuthorizeDialogueFragment(MpActor& actor, uint32_t quest);
   // Successful runtime return is the only publisher of a builder capture.
   // Generic execution leases do not use this admission-only handshake.

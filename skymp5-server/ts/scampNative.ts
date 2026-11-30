@@ -70,8 +70,12 @@ export interface WorldBaseline {
 
 export interface ScampServer {
   on(event: "playerDialogueActivate", handler: (user: number, actor: number, speaker: number) => void): void;
-  playerDialogueChoices(actor: number, speaker: number, path: number[]): { info: number; topic: number }[];
-  capturePlayerDialogue(actor: number, speaker: number, path: number[]): { topic: number; finish(): boolean };
+  playerDialogueChoices(actor: number, speaker: number, path: number[]): { info: number; topic: number; linkedReply?: boolean }[];
+  capturePlayerDialogue(actor: number, speaker: number, path: number[]): {
+    topic: number;
+    continuation?: { topic: number; info: number };
+    finish(): boolean;
+  };
   on(event: "connect", handler: (userId: number) => void): void;
   on(event: "disconnect", handler: (userId: number) => void): void;
   on(

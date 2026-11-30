@@ -6,8 +6,9 @@
 DeathEvent::DeathEvent(MpActor* actor_, MpActor* optionalKiller_,
                        float healthPercentageBeforeDeath_,
                        float magickaPercentageBeforeDeath_,
-                       float staminaPercentageBeforeDeath_)
-  : actor(actor_)
+                       float staminaPercentageBeforeDeath_, bool defaultRespawn_)
+  : defaultRespawn(defaultRespawn_)
+  , actor(actor_)
   , optionalKiller(optionalKiller_)
   , healthPercentageBeforeDeath(healthPercentageBeforeDeath_)
   , magickaPercentageBeforeDeath(magickaPercentageBeforeDeath_)
@@ -64,7 +65,7 @@ float DeathEvent::GetStaminaPercentageBeforeDeath() const noexcept
 
 void DeathEvent::OnFireSuccess(WorldState*)
 {
-  if (actor) {
+  if (actor && defaultRespawn) {
     actor->RespawnWithDelay();
   }
 };

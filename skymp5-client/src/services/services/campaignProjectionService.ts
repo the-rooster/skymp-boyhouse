@@ -175,7 +175,7 @@ export class CampaignProjectionService extends ClientListener {
                 const text = engine.playerDialogueText(
                     speaker,
                     epoch,
-                    { topic: content.topic, info: content.info },
+                    { topic: content.topic, info: content.info, continuation: content.continuation },
                     true
                 );
                 if (text) {
@@ -264,7 +264,7 @@ export class CampaignProjectionService extends ClientListener {
                 const text = engine.playerDialogueText(
                     speaker,
                     epoch,
-                    { topic: content.topic, info: content.info },
+                    { topic: content.topic, info: content.info, continuation: content.continuation },
                     true
                 );
                 if (!text || !text.lines.length) throw Error('Original dialogue reply unavailable');

@@ -137,3 +137,18 @@ test('a rejected branch, cancelled menu, epoch reset, lost membership or expiry 
   f.p.activate(2, 2, 8);
   assert.deepEqual(f.packets, []);
 });
+
+test('only capable participants receive a composite original dialogue turn', () => {
+  const f = fixture();
+  const continuation = {topic: 110, info: 111};
+  f.p.adapter.choices = () => [{info: 11, topic: 22, linkedReply: true}];
+  f.p.adapter.capture = () => ({topic: 22, continuation, finish: () => true});
+  f.p.activate(2, 2, 8);
+  assert.equal(f.packets.length, 0);
+  f.advance(350);
+  f.views.get(2).release.linkedDialogueVersion = 1;
+  f.p.activate(2, 2, 8);
+  f.send('begin', 1, 11);
+  assert.deepEqual(f.packets.find(([,m]) => m.action === 'read')[1].continuation, continuation);
+  assert.equal(f.packets.some(([,m]) => m.action === 'observe'), false);
+});

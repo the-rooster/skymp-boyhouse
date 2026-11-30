@@ -1872,12 +1872,12 @@ void ActionListener::OnWeaponHit(MpActor* aggressor,
     std::vector<espm::ActorValue>{ espm::ActorValue::Health };
   if (privateNpc) {
     QuestScriptRuntime::ValidateNonlethalPlayerHit(*aggressor, targetActor);
-    if (!std::isfinite(currentActorValues.healthPercentage) ||
-        currentActorValues.healthPercentage <= 0.f) {
-      targetActor.NetSendChangeValues(targetActor.GetActorValues(),
-                                      healthFilter);
-      throw std::runtime_error(
-        "Private lethal hit requires an atomic death, loot and quest event");
+    if (!std::isfinite(currentActorValues.healthPercentage))
+      throw std::runtime_error("Private weapon damage is not finite");
+    if (currentActorValues.healthPercentage <= 0.f) {
+      QuestScriptRuntime::KillPrivateActor(*aggressor, targetActor, healthPercentage);
+      aggressor->SetLastHitTime(targetActor.GetFormId(), currentHitTime);
+      return;
     }
     auto latest = targetActor.GetActorValues();
     if (latest.healthPercentage != healthPercentage)

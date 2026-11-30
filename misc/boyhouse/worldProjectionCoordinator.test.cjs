@@ -912,6 +912,16 @@ test('original player dialogue reads only the released blocked actor and revalid
   assert.equal(f.engine.playerDialogueText(copy, epoch, choice, false).prompt, 'Original choice');
   assert.equal(calls, 0);
   assert.deepEqual(Array.from(read().lines), ['Original line']);
+  const direct = f.sp.getPlayerDialogueResponse;
+  const continuation = {topic: 0xe48f0, info: 0xe4905};
+  f.sp.getPlayerDialogueResponse = (...args) => {
+    if (args[2] === choice.topic) return direct(...args);
+    assert.deepEqual(args, [local, 31, continuation.topic, continuation.info]);
+    return ['Linked line'];
+  };
+  assert.deepEqual(Array.from(f.engine.playerDialogueText(copy, epoch,
+    {...choice, continuation}, true).lines), ['Original line', 'Linked line']);
+  f.sp.getPlayerDialogueResponse = direct;
   speaker.x = 257;
   assert.equal(reachable(), undefined);
   assert.equal(read().name, 'Speaker', 'Same-cell observer can read from outside interaction range');
@@ -926,5 +936,5 @@ test('original player dialogue reads only the released blocked actor and revalid
   delete speaker.world;
   speaker.handle = 32;
   assert.equal(read(), undefined);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
 });

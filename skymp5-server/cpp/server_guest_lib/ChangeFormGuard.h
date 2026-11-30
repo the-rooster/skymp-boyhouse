@@ -51,6 +51,14 @@ public:
     lastSaveRequest = std::chrono::system_clock::now();
   }
 
+  void CommitPreparedActorDeath() noexcept
+  {
+    changeForm.isDead = true;
+    changeForm.actorValues.healthPercentage = 0.f;
+    changeForm.actorValues.magickaPercentage = 0.f;
+    changeForm.actorValues.staminaPercentage = 0.f;
+  }
+
   void SwapPreparedCampaignPhase(std::string& next) noexcept
   {
     changeForm.worldInstance.swap(next);

@@ -1,4 +1,5 @@
 #include "QuestJournal.h"
+#include "CampaignDialogueHistory.h"
 #include "CampaignFactionApi.h"
 #include "CampaignMarkerRead.h"
 #include "CampaignMovement.h"
@@ -75,6 +76,8 @@ struct Transaction
   const Json* initialLedger = nullptr;
   uint32_t birthQuest = 0;
   uint32_t dialogueQuest = 0;
+  MpActor* dying = nullptr;
+  std::set<std::pair<uint32_t, uint16_t>> deathStages;
 };
 thread_local Transaction* transaction = nullptr;
 
@@ -556,7 +559,8 @@ void Validate(const Json& ledger, bool validateHeap = true)
       if (field != "schemaVersion" && field != "revision" &&
           field != "quests" && field != "jobs" && field != "vm" &&
           field != "referenceInit" && field != "story" &&
-          field != "rewardContext" && field != "originalStarts")
+          field != "rewardContext" && field != "originalStarts" &&
+          field != "completedDialogue")
         throw std::runtime_error("Unknown private campaign journal field");
     const auto jobs = QuestJobState::Read(ledger.at("jobs"));
     if (validateHeap) {
@@ -582,6 +586,16 @@ void Validate(const Json& ledger, bool validateHeap = true)
     }
   } else if (ledger.contains("jobs"))
     throw std::runtime_error("Quest jobs require private journal schema two");
+  if (ledger.contains("completedDialogue")) {
+    const auto& completed = ledger.at("completedDialogue");
+    if (!completed.is_object() || completed.size() > 100000)
+      throw std::runtime_error("Invalid completed dialogue history");
+    for (const auto& [key, value] : completed.items()) {
+      const auto form = FormDesc::FromString(key);
+      if (form.file.empty() || form.ToString() != key || value != true)
+        throw std::runtime_error("Invalid completed dialogue response");
+    }
+  }
   if (ledger.contains("rewardContext"))
     ValidateRewardContext(ledger.at("rewardContext"));
   if (ledger.contains("story")) {
@@ -1695,7 +1709,7 @@ std::shared_ptr<const SaveReceipt> QuestJournal::AtomicImpl(
         !factions.empty())
       return world.CommitCampaignInventory(owner, dump, changes, visibility,
                                            factions, validateReads, durable,
-                                           local.movement);
+                                           local.movement, local.dying);
     else if (local.ledger != initial)
       owner.SetPropertyValueDump(kProperty, dump, false, false);
     return {};
@@ -1714,6 +1728,48 @@ const Inventory& QuestJournal::ReadInventory(MpActor& actor,
 bool QuestJournal::HasActiveTransaction() noexcept
 {
   return transaction != nullptr;
+}
+
+void QuestJournal::AuthorizeDeathStage(MpActor& actor, uint32_t quest, uint16_t stage)
+{
+  if (!transaction || transaction->requester != &actor || !transaction->dying ||
+      !OriginallyStarted(actor, quest) || Get(actor, quest).at("running") != true)
+    throw std::runtime_error("Death requires the originally started quest");
+  transaction->deathStages.emplace(quest, stage);
+}
+
+void QuestJournal::RequireDeathStage(MpActor& actor, uint32_t quest, uint16_t stage)
+{
+  if (transaction && transaction->dying &&
+      (transaction->requester != &actor || !transaction->deathStages.contains({quest, stage})))
+    throw std::runtime_error("Death handler cannot enter another quest stage");
+}
+
+void QuestJournal::StagePrivateDeath(MpActor& actor, MpActor& target,
+                                     const std::function<bool()>& current)
+{
+  RequireGameplayWrites();
+  auto& owner = Owner(actor);
+  if (!transaction || transaction->owner != &owner ||
+      transaction->requester != &actor || !transaction->durable ||
+      transaction->jobId || transaction->birthQuest || transaction->dialogueQuest ||
+      transaction->dying || transaction->guestPickupCurrent ||
+      &target == &owner || target.GetProfileId() >= 0 ||
+      !current || !current())
+    throw std::runtime_error("Death requires the current private combat transaction");
+  auto& staged = ReferenceTarget(actor, target).current;
+  if (staged.isDisabled || staged.isDead || !(staged.actorValues.healthPercentage > 0.f))
+    throw std::runtime_error("Private actor is unavailable for death");
+  staged.isDead = true;
+  staged.actorValues.healthPercentage = 0.f;
+  staged.actorValues.staminaPercentage = 0.f;
+  staged.actorValues.magickaPercentage = 0.f;
+  transaction->dying = &target;
+  transaction->guestPickupCurrent = current;
+  const auto revision = transaction->ledger.at("revision").get<uint64_t>();
+  if (revision >= kMaxRevision)
+    throw std::overflow_error("Quest revision exhausted");
+  transaction->ledger["revision"] = revision + 1;
 }
 
 void QuestJournal::EditInventory(MpActor& actor, MpObjectReference& target,
@@ -2332,6 +2388,23 @@ void QuestJournal::MarkReferenceInitialized(MpActor& actor, uint32_t original)
   ledger["revision"] = revision + 1;
 }
 
+bool CampaignDialogueHistory::Completed(MpActor& actor, uint32_t info)
+{
+  if (!transaction || transaction->owner != &QuestJournal::Owner(actor))
+    throw std::logic_error("Dialogue history requires its campaign transaction");
+  const auto& ledger = transaction->ledger;
+  const auto key = FormDesc::FromFormId(info, actor.GetParent()->espmFiles).ToString();
+  return ledger.contains("completedDialogue") && ledger.at("completedDialogue").contains(key);
+}
+
+void CampaignDialogueHistory::Complete(MpActor& actor, uint32_t info)
+{
+  if (Completed(actor, info) || !transaction->durable || !transaction->dialogueQuest)
+    throw std::logic_error("Invalid single-use dialogue completion");
+  const auto key = FormDesc::FromFormId(info, actor.GetParent()->espmFiles).ToString();
+  transaction->ledger["completedDialogue"][key] = true;
+}
+
 bool QuestJournal::OriginallyStarted(MpActor& actor, uint32_t questId)
 {
   auto& owner = Owner(actor);
@@ -2373,6 +2446,13 @@ bool QuestJournal::HasExplicitAdapter(MpActor& actor, uint32_t questId)
 void QuestJournal::RequireAdapter(MpActor& actor, uint32_t questId)
 {
   auto& owner = Owner(actor);
+  if (transaction && transaction->dying) {
+    if (transaction->owner == &owner && transaction->requester == &actor &&
+        std::any_of(transaction->deathStages.begin(), transaction->deathStages.end(),
+                    [&](const auto& entry) { return entry.first == questId; }))
+      return;
+    throw std::runtime_error("Death handler cannot access an unrelated quest adapter");
+  }
   if (transaction && transaction->owner == &owner &&
       transaction->dialogueQuest && transaction->dialogueQuest == questId)
     return;
