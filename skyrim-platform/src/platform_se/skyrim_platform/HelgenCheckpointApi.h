@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LoadGame.h"
+#include "HelgenSurvivorApi.h"
 #include "NapiHelper.h"
 #include "savefile/SSECheckpoint.h"
 #include <fstream>
@@ -76,6 +77,8 @@ inline Napi::Value Checkpoint(const Napi::CallbackInfo& info)
 
 inline void Register(Napi::Env env, Napi::Object& exports)
 {
+  exports.Set("nativeHelgenSurvivor", Napi::Function::New(
+    env, NapiHelper::WrapCppExceptions(HelgenSurvivorApi::Survivor)));
   exports.Set("nativeHelgenCheckpoint", Napi::Function::New(
     env, NapiHelper::WrapCppExceptions(Checkpoint)));
 }
