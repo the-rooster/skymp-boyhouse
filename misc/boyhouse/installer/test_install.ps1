@@ -71,11 +71,10 @@ function Test-Launcher($Root, $State) {
     $destination = $view.FindName('Destination')
     Check ($destination.SelectedValue -eq 'custom') 'Saved custom server was not selected'
     Check ($hostField.Text -eq $State.serverHost -and $portField.Text -eq [string]$State.serverPort) 'Stored server was not shown'
-    $destination.SelectedValue = 'shared'
-    Check ($portField.Text -eq '17787' -and $view.FindName('Hint').Text -like '*17787*') 'Shared world selected the wrong game port'
-    $destination.SelectedValue = 'rehearsal'
-    Check ($hostField.Text -eq '192.168.1.94' -and $portField.Text -eq '17789' -and $manifest.Text -eq '') 'Rehearsal selected the wrong destination'
-    Check ($view.FindName('EndpointFields').Visibility -eq 'Collapsed' -and $view.FindName('JoinHint').Text -like '*parked wagons*') 'Rehearsal instructions are missing'
+    Check ($destination.Items.Count -eq 2) 'Expected one Boyhouse destination and the custom choice'
+    $destination.SelectedValue = 'boyhouse'
+    Check ($hostField.Text -eq '192.168.1.94' -and $portField.Text -eq '17787' -and $manifest.Text -eq '') 'Boyhouse selected the wrong destination'
+    Check ($view.FindName('EndpointFields').Visibility -eq 'Collapsed' -and $view.FindName('Hint').Text -like '*17787*') 'Boyhouse endpoint is missing'
     $destination.SelectedValue = 'custom'
     Check ($hostField.Text -eq $State.serverHost -and $portField.Text -eq [string]$State.serverPort) 'Switching presets discarded the custom endpoint'
     $hostField.Text = '2001:db8::3'
@@ -90,13 +89,13 @@ function Test-Launcher($Root, $State) {
     $manifest.Text = 'https://manifest.example.invalid/game'
     $play.RaiseEvent([Windows.RoutedEventArgs]::new($click))
     Check ($view.Tag.play -and $view.Tag.serverPort -eq 65535 -and $view.Tag.serverHttpUrl -eq $manifest.Text) 'Save and play did not select the custom endpoint'
-    $rehearsal = New-ServerWindow $view.Tag
-    $rehearsal.FindName('Destination').SelectedValue = 'rehearsal'
-    $rehearsal.FindName('PlayButton').RaiseEvent([Windows.RoutedEventArgs]::new($click))
-    Check ($rehearsal.Tag.play -and $rehearsal.Tag.serverPort -eq 17789 -and $rehearsal.Tag.customServer.serverHttpUrl -eq $manifest.Text) 'Playing the rehearsal discarded the previous custom connection'
-    Check ((Get-ManifestAddress $rehearsal.Tag.serverHost $rehearsal.Tag.serverPort $rehearsal.Tag.serverHttpUrl) -eq 'http://192.168.1.94:17790') 'Rehearsal uses the wrong manifest'
-    $reopened = New-ServerWindow $rehearsal.Tag
-    Check ($reopened.FindName('Destination').SelectedValue -eq 'rehearsal') 'Reopening reset the rehearsal choice'
+    $boyhouse = New-ServerWindow $view.Tag
+    $boyhouse.FindName('Destination').SelectedValue = 'boyhouse'
+    $boyhouse.FindName('PlayButton').RaiseEvent([Windows.RoutedEventArgs]::new($click))
+    Check ($boyhouse.Tag.play -and $boyhouse.Tag.serverPort -eq 17787 -and $boyhouse.Tag.customServer.serverHttpUrl -eq $manifest.Text) 'Playing on Boyhouse discarded the previous custom connection'
+    Check ((Get-ManifestAddress $boyhouse.Tag.serverHost $boyhouse.Tag.serverPort $boyhouse.Tag.serverHttpUrl) -eq 'http://192.168.1.94:17788') 'Boyhouse uses the wrong manifest'
+    $reopened = New-ServerWindow $boyhouse.Tag
+    Check ($reopened.FindName('Destination').SelectedValue -eq 'boyhouse') 'Reopening reset the Boyhouse destination'
     $reopened.FindName('Destination').SelectedValue = 'custom'
     Check ($reopened.FindName('ManifestUrl').Text -eq $manifest.Text -and $reopened.FindName('GamePort').Text -eq '65535') 'Reopening lost the saved custom endpoint'
     $reopened.Close()
@@ -111,20 +110,49 @@ function Test-Launcher($Root, $State) {
     $cancel.Close()
     Check ($null -eq $cancel.Tag -and $State.serverHost -ne 'discard.invalid') 'Closing the launcher committed an edit'
 }
+function Test-LegacyDestinations {
+    $lan = '192.168.1.94'
+    foreach ($url in '','http://192.168.1.94:17790') {
+        $old = [pscustomobject]@{serverHost=$lan;serverPort=17789;serverHttpUrl=$url}
+        $window = New-ServerWindow $old
+        Check ($window.FindName('Destination').SelectedValue -eq 'boyhouse' -and $window.FindName('GamePort').Text -eq '17787') 'Old wagon preset was not migrated in the launcher'
+        $window.Close()
+        Update-ProfileDestination $old
+        Check ($old.serverDestination -eq 'boyhouse' -and $old.serverPort -eq 17787 -and !$old.serverHttpUrl) 'Old automatic manifest prevented endpoint migration'
+    }
+    $explicit = [pscustomobject]@{serverHost=$lan;serverPort=17789;serverHttpUrl='https://custom.invalid/Mods'}
+    Update-ProfileDestination $explicit
+    Check ($explicit.serverDestination -eq 'custom' -and $explicit.serverPort -eq 17789 -and $explicit.serverHttpUrl -ceq 'https://custom.invalid/Mods') 'Migration overwrote a custom manifest'
+    $legacyCustom = [pscustomobject]@{serverHost=$lan;serverPort=17789;serverHttpUrl='';customServer=[pscustomobject]@{serverHost=$lan;serverPort=17789;serverHttpUrl=''}}
+    Update-ProfileDestination $legacyCustom
+    Check ($legacyCustom.serverDestination -eq 'custom' -and $legacyCustom.serverPort -eq 17789) 'Migration overwrote a saved custom port'
+}
 try {
     Invoke-Setup 'fresh-install' $profile @() $true
     $before = Read-State
     Test-WagonPayload $before
     . (Join-Path $profile 'Profile-Settings.ps1')
     . (Join-Path $profile 'Server-Window.ps1')
+    Test-LegacyDestinations
     $firstWindow = New-ServerWindow $before
-    Check ($firstWindow.FindName('Destination').SelectedValue -eq 'rehearsal' -and $firstWindow.FindName('GamePort').Text -eq '17789') 'Fresh launcher did not offer the wagon rehearsal'
+    Check ($firstWindow.FindName('Destination').SelectedValue -eq 'boyhouse' -and $firstWindow.FindName('GamePort').Text -eq '17787') 'Fresh launcher did not select Boyhouse'
     $firstWindow.Close()
     $oldRuntime = Join-Path $profile $before.runtime
-    Check ($before.serverHost -eq '' -and $before.profileId -gt 0) 'Expected an unconfigured server with a persistent player identity'
+    Check ($before.serverHost -eq '192.168.1.94' -and $before.serverPort -eq 17787 -and $before.profileId -gt 0) 'Expected the persistent endpoint and a player identity'
     $playerData = Join-Path $profile 'Player/profiles/Boyhouse/saves'
     $sentinel = Join-Path $playerData 'repair-test.txt'
     [IO.File]::WriteAllText($sentinel, $testId)
+    # Repair a saved profile written by the original two-preset launcher.
+    $before.PSObject.Properties.Remove('serverDestination')
+    Set-ProfileServer $before '192.168.1.94' 17789 ''
+    Write-AtomicText (Join-Path $profile 'boyhouse-profile.json') ($before | ConvertTo-Json)
+    Invoke-Setup 'legacy-destination-repair' $profile @() $true
+    $migrated = Read-State
+    Check ($migrated.serverDestination -eq 'boyhouse' -and $migrated.serverPort -eq 17787 -and $migrated.profileId -eq $before.profileId) 'Repair did not migrate the old preset with its original identity'
+    $oldRuntime = Join-Path $profile $migrated.runtime
+    $migratedSettings = Get-Content -Raw -LiteralPath (Join-Path $oldRuntime 'Game/Data/Platform/Plugins/skymp5-client-settings.txt') | ConvertFrom-Json
+    Check ($migratedSettings.'server-port' -eq 17787 -and $migratedSettings.'server-http-url' -eq 'http://192.168.1.94:17788') 'Runtime still targets the old rehearsal endpoint'
+    $before = $migrated
     Set-ProfileServer $before 'friend.example.invalid' 17777 ''
     $before | Add-Member NoteProperty customServer ([pscustomobject]@{serverHost='friend.example.invalid';serverPort=17777;serverHttpUrl=''})
     Write-AtomicText (Join-Path $profile 'boyhouse-profile.json') ($before | ConvertTo-Json)

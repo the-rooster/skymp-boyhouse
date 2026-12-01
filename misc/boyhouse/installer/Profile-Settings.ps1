@@ -38,6 +38,34 @@ function Set-ProfileServer($State, [string]$Name, [int]$Port, [string]$HttpUrl) 
     $State.serverHttpUrl = $HttpUrl.TrimEnd('/')
 }
 
+function Get-BoyhouseServer {
+    [pscustomobject]@{serverHost='192.168.1.94'; serverPort=17787; serverHttpUrl=''}
+}
+
+function Get-ProfileDestination($State) {
+    if ($State.PSObject.Properties['serverDestination'] -and $State.serverDestination -eq 'custom') { return 'custom' }
+    if (!$State.serverHost) { return 'boyhouse' }
+    $server = Get-BoyhouseServer
+    if ($State.serverHost -ne $server.serverHost -or $State.serverPort -notin $server.serverPort,17789) { return 'custom' }
+    $url = [string]$State.serverHttpUrl
+    if ($url -and $url.TrimEnd('/') -cne (Get-ManifestAddress $State.serverHost $State.serverPort '')) { return 'custom' }
+    # The old launcher kept a separate copy of endpoints entered under Custom server.
+    if (!$State.PSObject.Properties['serverDestination'] -and $State.PSObject.Properties['customServer'] -and $State.customServer) {
+        $custom = $State.customServer
+        if ($custom.serverHost -eq $State.serverHost -and $custom.serverPort -eq $State.serverPort -and $custom.serverHttpUrl -ceq $url) { return 'custom' }
+    }
+    return 'boyhouse'
+}
+
+function Update-ProfileDestination($State) {
+    $destination = Get-ProfileDestination $State
+    if ($destination -eq 'boyhouse') {
+        $server = Get-BoyhouseServer
+        Set-ProfileServer $State $server.serverHost $server.serverPort $server.serverHttpUrl
+    }
+    $State | Add-Member -Force NoteProperty serverDestination $destination
+}
+
 function Confirm-ProfileManifest($State) {
     $base = Get-ManifestAddress $State.serverHost $State.serverPort $State.serverHttpUrl
     $url = $base.TrimEnd('/') + '/manifest.json'
@@ -52,7 +80,6 @@ function Confirm-ProfileManifest($State) {
 }
 
 function Write-ClientSettings([string]$Path, $State) {
-    # Leave the endpoint unset until first launch if the installer was run offline.
     $settings = [ordered]@{
         'server-ip' = $State.serverHost
         'server-port' = [int]$State.serverPort

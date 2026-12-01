@@ -128,7 +128,7 @@ begin
   Downloads.Values[0] := ExpandConstant('{param:SKSE|}');
   AddSkseButton;
   Server := CreateInputQueryPage(Downloads.ID, 'Multiplayer server', 'Optional custom server',
-    'Leave the address blank to choose Helgen wagon rehearsal or Boyhouse shared world in Play Boyhouse. For a custom server, enter the details from your host.');
+    'Leave the address blank to play on Boyhouse. For a custom server, enter the details from your host.');
   Server.Add('Server hostname or IP address (optional)', False);
   Server.Add('Game port', False);
   Server.Add('HTTP manifest base URL (optional, supplied by the host)', False);

@@ -155,7 +155,6 @@ try {
         }
         $oldRuntime = Join-Path $root $state.runtime
         AssertOwnedRuntime $oldRuntime $root $ownerId
-        if ($ServerHost) { Set-ProfileServer $state $ServerHost $ServerPort $ServerHttpUrl }
     } else {
         $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
         try {
@@ -163,8 +162,12 @@ try {
             do { $rng.GetBytes($bytes); $id = [BitConverter]::ToInt32($bytes,0) -band [int]::MaxValue } while (!$id)
         } finally { $rng.Dispose() }
         $state = [pscustomobject]@{ type='Boyhouse.SkyrimProfile.1'; owner=$ownerId; runtime=''; profileId=$id; serverHost=''; serverPort=$ServerPort; serverHttpUrl='' }
-        Set-ProfileServer $state $ServerHost $ServerPort $ServerHttpUrl
     }
+    if ($ServerHost) {
+        Set-ProfileServer $state $ServerHost $ServerPort $ServerHttpUrl
+        $state | Add-Member -Force NoteProperty serverDestination 'custom'
+    }
+    Update-ProfileDestination $state
     # Each install is a new, unpublished runtime. The last state-file rename is
     # the commit point. A failed install can never select a half-copied game.
     foreach ($entry in Get-ChildItem -LiteralPath $root -Filter 'Runtime-*' -Directory) {

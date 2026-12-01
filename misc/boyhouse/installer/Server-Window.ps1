@@ -23,8 +23,7 @@ function New-ServerWindow($State, [switch]$Configure) {
     <Separator Margin="0,14,0,20" Background="#71796C"/>
     <Label Content="_Destination" Target="{Binding ElementName=Destination}"/>
     <ComboBox x:Name="Destination" SelectedValuePath="Tag" Padding="8,5">
-      <ComboBoxItem Tag="rehearsal" Content="Helgen wagon rehearsal"/>
-      <ComboBoxItem Tag="shared" Content="Boyhouse shared world"/>
+      <ComboBoxItem Tag="boyhouse" Content="Boyhouse"/>
       <ComboBoxItem Tag="custom" Content="Custom server"/>
     </ComboBox>
     <StackPanel x:Name="EndpointFields" Margin="0,16,0,0">
@@ -65,24 +64,18 @@ function New-ServerWindow($State, [switch]$Configure) {
     $destination = $window.FindName('Destination')
     $fields = $window.FindName('EndpointFields')
     $join = $window.FindName('JoinHint')
-    $lanHost = '192.168.1.94'
-    $presetPorts = @{rehearsal=17789; shared=17787}
-    $initial = 'custom'
+    $server = Get-BoyhouseServer
+    $initial = Get-ProfileDestination $State
     $custom = [pscustomobject]@{serverHost='';serverPort='7777';serverHttpUrl=''}
     if ($State.PSObject.Properties['customServer'] -and $State.customServer) {
         $custom.serverHost = [string]$State.customServer.serverHost
         $custom.serverPort = [string]$State.customServer.serverPort
         $custom.serverHttpUrl = [string]$State.customServer.serverHttpUrl
     }
-    $override = [string]$State.serverHttpUrl
-    if ($override -eq (Get-ManifestAddress $State.serverHost $State.serverPort '')) { $override = '' }
-    if (!$State.serverHost) { $initial = 'rehearsal' }
-    elseif ($State.serverHost -eq $lanHost -and !$override -and $presetPorts.ContainsValue([int]$State.serverPort)) {
-        $initial = if ($State.serverPort -eq $presetPorts.rehearsal) { 'rehearsal' } else { 'shared' }
-    } else {
+    if ($initial -eq 'custom') {
         $custom.serverHost = [string]$State.serverHost
         $custom.serverPort = [string]$State.serverPort
-        $custom.serverHttpUrl = $override
+        $custom.serverHttpUrl = [string]$State.serverHttpUrl
     }
     $mode = @{current=''}
     # Event closures run in their own PowerShell module after this function returns.
@@ -91,7 +84,7 @@ function New-ServerWindow($State, [switch]$Configure) {
     $refresh = {
         $errorText.Visibility = 'Collapsed'
         if ($mode.current -ne 'custom') {
-            $hint.Text = "$lanHost   UDP $($presetPorts[$mode.current])"
+            $hint.Text = "$($server.serverHost)   UDP $($server.serverPort)"
             return
         }
         $parsed = 0
@@ -120,14 +113,10 @@ function New-ServerWindow($State, [switch]$Configure) {
             $join.Text = 'Wait at the main menu for the server lobby.'
         } else {
             $fields.Visibility = 'Collapsed'
-            $hostname.Text = $lanHost
-            $port.Text = [string]$presetPorts[$next]
+            $hostname.Text = $server.serverHost
+            $port.Text = [string]$server.serverPort
             $manifest.Text = ''
-            $join.Text = if ($next -eq 'rehearsal') {
-                'Try the parked wagons solo or meet your party in the lobby. Up to 32 players can join.'
-            } else {
-                'Join the regular shared world with your campaign character.'
-            }
+            $join.Text = 'Meet your party in the lobby or play solo. Returning characters resume their campaign.'
         }
         & $refresh
     }.GetNewClosure()
@@ -139,9 +128,9 @@ function New-ServerWindow($State, [switch]$Configure) {
             if (!$hostname.Text.Trim()) { throw 'Enter the server hostname or IP address.' }
             $parsed = 0
             if (![int]::TryParse($port.Text, [ref]$parsed)) { throw 'Enter a whole number from 1 to 65535 for the UDP port.' }
-            $choice = [pscustomobject]@{serverHost=''; serverPort=0; serverHttpUrl=''; play=($sender -eq $play); customServer=$null}
+            $choice = [pscustomobject]@{serverHost=''; serverPort=0; serverHttpUrl=''; serverDestination=$mode.current; play=($sender -eq $play); customServer=$null}
             & $setServer $choice $hostname.Text $parsed $manifest.Text.Trim()
-            # Remember a valid custom endpoint when the player visits either Boyhouse preset.
+            # Keep the saved custom endpoint when the player visits Boyhouse.
             $remember = [pscustomobject]@{serverHost='';serverPort=0;serverHttpUrl=''}
             if ($mode.current -eq 'custom') {
                 & $setServer $remember $choice.serverHost $choice.serverPort $choice.serverHttpUrl

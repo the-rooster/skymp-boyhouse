@@ -24,6 +24,7 @@ try {
     $choice = $window.Tag
     if (!$choice) { return }
     Set-ProfileServer $state $choice.serverHost $choice.serverPort $choice.serverHttpUrl
+    $state | Add-Member -Force NoteProperty serverDestination $choice.serverDestination
     if ($choice.customServer) { $state | Add-Member -Force NoteProperty customServer $choice.customServer }
     Write-AtomicText $statePath ($state | ConvertTo-Json)
     Write-ClientSettings $settings $state
