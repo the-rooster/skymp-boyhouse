@@ -1,3 +1,4 @@
+import { NativeHelgenNaming } from '../../campaign/nativeHelgenNaming';
 import { isLobbyState } from '../../campaign/lobbyState';
 import { NativeHelgenEncounter } from '../../campaign/nativeHelgenEncounter';
 import { NativeHelgenCheckpoints, captureHelgenCharacter } from '../../campaign/nativeHelgenCheckpoints';
@@ -10,9 +11,11 @@ import { ClientListener, CombinedController, Sp } from './clientListener';
 const channel = 'boyhouse.nativeHelgen';
 const key = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
 type Offer = {run:string; token:string; checkpointKey:string; self:number; leader:number; party:PartyMember[];
-    resume:boolean; checkpoint:number; overflow?:boolean; adoptionAck?:boolean};
+    resume:boolean; checkpoint:number; overflow?:boolean; adoptionAck?:boolean; namingRendezvous?:boolean; namingReleased?:boolean; named?:boolean};
 export function validOffer(p: Offer): boolean {
     if (!key(p.run) || !key(p.token) || !key(p.checkpointKey) || typeof p.resume !== 'boolean' ||
+        (p.namingRendezvous !== undefined && (p.namingRendezvous !== true || !Array.isArray(p.party) || p.party.length<2 ||
+            typeof p.namingReleased !== 'boolean' || typeof p.named !== 'boolean')) ||
         (p.adoptionAck !== undefined && typeof p.adoptionAck !== 'boolean') ||
         !Number.isInteger(p.checkpoint) || p.checkpoint < 0 || p.checkpoint > 4 ||
         !Array.isArray(p.party) || p.party.length < 1 || p.party.length > (p.overflow === true ? 32 : 4) ||
@@ -52,14 +55,17 @@ export class NativeHelgenService extends ClientListener {
     private resuming = false;
     private loadingEscape = false;
     private respawn = false;
+    private lastStage = 0;
+    private naming: NativeHelgenNaming;
 
     constructor(private sp:Sp, private controller:CombinedController) {
         super();
+        this.naming = new NativeHelgenNaming(sp,()=>this.send('named'));
         controller.emitter.on('connectionAccepted', () => {
             this.connected = true; this.offer = undefined; this.sequence = 0; this.peers?.resetSequences();
         });
         for (const e of ['connectionFailed','connectionDisconnect','connectionDenied'] as const)
-            controller.emitter.on(e, () => { this.connected = false; this.offer = undefined; });
+            controller.emitter.on(e, () => { this.connected = false; this.offer = undefined; this.naming.stop(); });
         controller.emitter.on('customPacketMessage', ({message}) => {
             if (!this.connected) return;
             let p;
@@ -80,7 +86,8 @@ export class NativeHelgenService extends ClientListener {
         controller.on('tick', () => {
             try { this.tick(); } catch (error) { this.fail(error); }
         });
-        controller.on('preLoadGame', () => { this.peers?.forgetWorld(); this.encounter?.forgetWorld(); });
+        controller.on('preLoadGame', () => { this.peers?.forgetWorld(); this.encounter?.forgetWorld();
+            if (this.naming.gamePaused) this.naming.stop(); });
         controller.on('deathStart', e => {
             if (this.liveRun && this.state === 'playing' && e.actorDying?.getFormID() === 0x14) this.respawn = true;
         });
@@ -91,7 +98,7 @@ export class NativeHelgenService extends ClientListener {
             }
             if (this.state !== 'loading' || !this.offer) return;
             this.liveRun = this.offer.run; this.state = 'playing';
-            this.creatorOpen = this.namedHere = false;
+            this.creatorOpen = this.namedHere = false; this.lastStage = 0;
             this.named = this.resuming; // Only post-naming milestones write our managed save slots.
             if (this.loadingEscape) this.saved = 4;
             this.loadingEscape = false;
@@ -104,6 +111,7 @@ export class NativeHelgenService extends ClientListener {
         controller.on('menuClose', e => {
             if (this.liveRun && this.creatorOpen && e.name === 'RaceSex Menu') {
                 this.creatorOpen = false; this.named = this.namedHere = true;
+                if (this.lastStage===75) this.naming.named(true);
             }
         });
         controller.on('update', () => {
@@ -127,12 +135,13 @@ export class NativeHelgenService extends ClientListener {
     }
     private fail(error:unknown): void {
         if (this.state === 'error') return;
-        this.state = 'error';
+        this.state = 'error'; this.naming.stop();
         const reason = 'Helgen could not continue. '+String(error);
         this.log(reason); this.sp.printConsole(reason);
         this.controller.once('update', () => this.sp.Debug.notification(reason));
     }
     private reset(): void {
+        this.naming.stop();
         this.offer = this.liveRun = undefined; this.save = undefined;
         this.encounter = undefined;
         this.state = 'waiting'; this.checkpoint = this.saved = this.waitForSave = 0;
@@ -147,6 +156,8 @@ export class NativeHelgenService extends ClientListener {
             if (!validOffer(p) || (this.offer && this.offer.run !== p.run) ||
                 (this.liveRun && this.liveRun !== p.run)) return;
             if (this.offer?.token === p.token) return;
+            if (p.namingRendezvous && typeof this.sp.setNativeHelgenNamingPause !== 'function') return;
+            this.naming.configure(p.namingRendezvous===true,p.namingReleased===true);
             this.offer = p; this.sequence = 0; this.state = 'waiting';
             this.checkpoint = p.checkpoint; this.appearanceSent = false; this.sentCharacter = false;
             this.appearanceAttempts = this.nextAppearance = 0;
@@ -173,7 +184,8 @@ export class NativeHelgenService extends ClientListener {
             if (!started)
                 throw Error('Skyrim could not start its New Game menu or load the Helgen checkpoint.');
             this.log(this.resuming ? 'Loading local Helgen checkpoint.' : 'Starting Skyrim New Game from the title menu.');
-        } else if (p.op === 'peer') this.peers?.receive(p.peer,p.seq,p);
+        } else if (p.op === 'namedRelease' && this.offer.namingRendezvous) this.naming.release();
+        else if (p.op === 'peer') this.peers?.receive(p.peer,p.seq,p);
         else if (p.op === 'peerAppearance') this.peers?.appearance(p.peer,p.appearance,p.armor);
         else if (p.op === 'encounterState') this.encounter?.receive(p);
         else if (p.op === 'peerLeft') this.peers?.left(p.peer);
@@ -201,6 +213,7 @@ export class NativeHelgenService extends ClientListener {
         else if (p.op === 'error') this.fail(typeof p.message === 'string' ? p.message : 'The server rejected the Helgen handoff.');
     }
     private tick(): void {
+        this.naming.tick();
         if (!this.offer || this.state !== 'waiting') return;
         if (!this.liveRun && !this.sp.nativeHelgenMainMenu(false)) return;
         this.state = 'ready'; this.send('ready');
@@ -228,6 +241,7 @@ export class NativeHelgenService extends ClientListener {
             if (!this.connected) this.peers?.clear();
             return;
         }
+        if (this.naming.gamePaused) return;
         if (this.respawn) {
             this.respawn = false;
             if (this.save!.available()) {
@@ -255,7 +269,13 @@ export class NativeHelgenService extends ClientListener {
             pos:[player.getPositionX(),player.getPositionY(),player.getPositionZ()],
             rot:[player.getAngleX(),player.getAngleY(),player.getAngleZ()],sit:player.getSitState()};
         if (!validSample(sample)) return;
+        this.lastStage = sample.stage;
         this.send('observe',{seq:++this.sequence,...sample});
+        if (this.named && sample.stage >= 75 && !this.sp.Ui.isMenuOpen('RaceSex Menu') &&
+            !this.sp.Ui.isMenuOpen('MessageBoxMenu')) {
+            this.naming.named(sample.stage===75 && sample.sit===0 && sample.world===0x3c);
+            if (this.naming.gamePaused) return;
+        }
         this.encounter?.update(player,sample);
         if (this.named && !this.appearanceSent && this.appearanceAttempts<3 && now>=this.nextAppearance &&
             !this.sp.Ui.isMenuOpen('RaceSex Menu') && !this.sp.Ui.isMenuOpen('MessageBoxMenu')) {

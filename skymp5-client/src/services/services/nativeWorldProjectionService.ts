@@ -34,6 +34,10 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         return typeof this.sp.nativeHelgenMainMenu === 'function' && typeof this.sp.nativeHelgenCheckpoint === 'function';
     }
 
+    get supportsNativeHelgenRendezvous(): boolean {
+        return this.supportsNativeHelgen && typeof this.sp.setNativeHelgenNamingPause === 'function';
+    }
+
     get supportsNativeHelgenOverflow(): boolean {
         return this.supportsNativeHelgen && this.supportsHelgenProcession &&
             this.sp.settings['skymp5-client']['campaign-native-helgen-overflow'] === true;

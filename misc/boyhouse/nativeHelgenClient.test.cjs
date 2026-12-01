@@ -39,6 +39,7 @@ function fixture(){
     escapeAvailable(){return escaped;}
   }
   const {NativeHelgenService,validOffer}=load('services/services/nativeHelgenService.ts',{
+    '../../campaign/nativeHelgenNaming':load('campaign/nativeHelgenNaming.ts',{},()=>now),
     '../../campaign/lobbyState':load('campaign/lobbyState.ts',{},()=>now),
     '../../campaign/nativeHelgenEncounter':{NativeHelgenEncounter:class { update(){} forgetWorld(){} }},
     '../../campaign/nativeHelgenCheckpoints':{NativeHelgenCheckpoints:Save,captureHelgenCharacter:()=>({actual:true})},
@@ -195,5 +196,43 @@ test('a disconnected import confirmed by the returning lobby resumes through the
   lobby(true);assert.equal(f.sp.storage.boyhouseNativeHelgenActive,true);
   lobby(false);assert.equal(f.sp.storage.boyhouseNativeHelgenActive,false);
   assert.equal(f.sp.storage.boyhouseAdoptNativeHelgen,undefined); // Normal exact .ess restoration.
+});
+
+
+function namingFixture() {
+  const f=fixture(),calls=f.calls;
+  Object.assign(f.sp,{
+    setNativeHelgenNamingPause:value=>(calls.push(['pause',value]),true),
+    getTextsVisibility:()=> 'inheritBrowser',setTextsVisibility:v=>calls.push(['visibility',v]),
+    createText:()=>0,setTextSize:()=>{},destroyText:id=>calls.push(['destroyText',id]),
+  });
+  f.bus.emit('connectionAccepted');f.packet('offer',{namingRendezvous:true,namingReleased:false,named:false});
+  f.tick();f.start();f.packet('checkpoint',{checkpoint:2});f.stage(75,300,60);f.update();
+  f.events.emit('menuOpen',{name:'RaceSex Menu'});
+  return f;
+}
+test('a slower creator remains untouched while the named party member pauses through real-time network ticks',()=>{
+  const quick=namingFixture(),slow=namingFixture();
+  quick.events.emit('menuClose',{name:'RaceSex Menu'});
+  quick.update(10000);quick.tick();slow.update(10000);slow.tick();
+  assert.deepEqual(quick.calls.filter(c=>c[0]==='pause'),[['pause',true]]);
+  assert.equal(quick.sent.filter(p=>p.op==='named').length,2);
+  assert.equal(slow.calls.some(c=>c[0]==='pause'),false);
+  quick.packet('namedRelease',{token:'a'.repeat(32)});
+  assert.equal(quick.calls.filter(c=>c[0]==='pause').length,1);
+  slow.events.emit('menuClose',{name:'RaceSex Menu'});
+  for(const f of [quick,slow]) {
+    f.packet('namedRelease');f.packet('namedRelease');f.update();f.tick();
+    assert.deepEqual(f.calls.filter(c=>c[0]==='pause'),[['pause',true],['pause',false]]);
+    assert.deepEqual(f.calls.filter(c=>c[0]==='destroyText'),[['destroyText',0]]);
+    assert.ok(f.calls.some(c=>c[0]==='save'));
+  }
+});
+test('loss of connection and a lost party release cannot leave the native game paused',()=>{
+  for(const mode of ['disconnect','timeout']) {
+    const f=namingFixture();f.events.emit('menuClose',{name:'RaceSex Menu'});
+    if(mode==='disconnect')f.bus.emit('connectionDisconnect');else {f.update(126000);f.tick();}
+    assert.deepEqual(f.calls.filter(c=>c[0]==='pause'),[['pause',true],['pause',false]]);
+  }
 });
 
