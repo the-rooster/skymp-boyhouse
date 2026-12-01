@@ -14,7 +14,7 @@ export function validOffer(p: Offer): boolean {
     if (!key(p.run) || !key(p.token) || !key(p.checkpointKey) || typeof p.resume !== 'boolean' ||
         !Number.isInteger(p.checkpoint) || p.checkpoint < 0 || p.checkpoint > 4 ||
         !Array.isArray(p.party) || p.party.length < 1 || p.party.length > (p.overflow === true ? 32 : 4) ||
-        (p.overflow !== undefined && p.overflow !== true)) return false;
+        (p.overflow !== undefined && (p.overflow !== true || p.party.length <= 4))) return false;
     const ids = new Set<number>();
     for (const m of p.party) {
         if (!m || !Number.isSafeInteger(m.id) || m.id < 1 || m.id > 32 || ids.has(m.id) ||
