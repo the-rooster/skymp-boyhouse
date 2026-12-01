@@ -32,6 +32,12 @@ export interface Appearance {
   name: string;
 }
 
+// TESNPC::FaceData::Morphs has 18 named face sliders and a reserved
+// nineteenth float (NAM9 kUnk). Vanilla NPCs store either 0 or FLT_MAX
+// there. Only the latter is a sentinel; it does not represent a face slider.
+const reservedFaceMorph = 18;
+const unusedFaceMorph = 3.4028234663852886e38;
+
 export const getAppearance = (actor: Actor): Appearance => {
   const base = ActorBase.from(actor.getBaseObject()) as ActorBase;
 
@@ -63,7 +69,8 @@ export const getAppearance = (actor: Actor): Appearance => {
   }
 
   for (let i = 0; i < newAppearance.options.length; ++i) {
-    newAppearance.options[i] = base.getFaceMorph(i);
+    const value = base.getFaceMorph(i);
+    newAppearance.options[i] = i === reservedFaceMorph && value === unusedFaceMorph ? 0 : value;
   }
 
   for (let i = 0; i < newAppearance.presets.length; ++i) {
@@ -140,7 +147,13 @@ const applyAppearanceCommon = (appearance: Appearance, npc: ActorBase): void => 
   headparts.forEach((v, i) => npc.setNthHeadPart(v, i));
   npc.setFaceTextureSet(TextureSet.from(Game.getFormEx(appearance.headTextureSetId))); // setFaceTextureSet supports null argument
   npc.setVoiceType(VoiceType.from(Game.getFormEx(silentVoiceTypeId)));
-  appearance.options.forEach((v, i) => npc.setFaceMorph(v, i));
+  appearance.options.slice(0,reservedFaceMorph+1).forEach((value,i) => {
+    // Leave the original reserved state intact on a stock player or NPC.
+    // Older saved appearances may still contain the actual sentinel.
+    if (i === reservedFaceMorph && (value === unusedFaceMorph ||
+        (value === 0 && npc.getFaceMorph(i) === unusedFaceMorph))) return;
+    npc.setFaceMorph(value,i);
+  });
   appearance.presets.forEach((v, i) => npc.setFacePreset(v, i));
   if (appearance.name) {
     npc.setName(appearance.name);
