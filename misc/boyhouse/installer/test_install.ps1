@@ -139,6 +139,11 @@ try {
     $firstWindow.Close()
     $oldRuntime = Join-Path $profile $before.runtime
     Check ($before.serverHost -eq '192.168.1.94' -and $before.serverPort -eq 17787 -and $before.profileId -gt 0) 'Expected the persistent endpoint and a player identity'
+    $prefsFile = Join-Path $profile 'Player/profiles/Boyhouse/skyrimprefs.ini'
+    $freshPrefs = [IO.File]::ReadAllText($prefsFile)
+    Check ($freshPrefs -match '(?im)^bFreebiesSeen=1\r?$') 'Fresh multiplayer preferences did not suppress the Creation download offer'
+    Check ($freshPrefs -notmatch '(?im)^bUpsellOwned=') 'Setup wrote a Creation entitlement'
+    [IO.File]::WriteAllText($prefsFile, "[Display]`r`niSize W=1391`r`n[General]`r`nbExample=7`r`n")
     $playerData = Join-Path $profile 'Player/profiles/Boyhouse/saves'
     $sentinel = Join-Path $playerData 'repair-test.txt'
     [IO.File]::WriteAllText($sentinel, $testId)
@@ -147,6 +152,10 @@ try {
     Set-ProfileServer $before '192.168.1.94' 17789 ''
     Write-AtomicText (Join-Path $profile 'boyhouse-profile.json') ($before | ConvertTo-Json)
     Invoke-Setup 'legacy-destination-repair' $profile @() $true
+    $repairedPrefs = [IO.File]::ReadAllText($prefsFile)
+    Check ($repairedPrefs -ceq "[Display]`r`niSize W=1391`r`n[General]`r`nbFreebiesSeen=1`r`nbExample=7`r`n") 'Repair did not preserve existing preferences while adding the missing notice flag'
+    $explicitPrefs = $repairedPrefs.Replace('bFreebiesSeen=1','bFreebiesSeen=0')
+    [IO.File]::WriteAllText($prefsFile, $explicitPrefs)
     $migrated = Read-State
     Check ($migrated.serverDestination -eq 'boyhouse' -and $migrated.serverPort -eq 17787 -and $migrated.profileId -eq $before.profileId) 'Repair did not migrate the old preset with its original identity'
     $oldRuntime = Join-Path $profile $migrated.runtime
@@ -158,6 +167,7 @@ try {
     Write-AtomicText (Join-Path $profile 'boyhouse-profile.json') ($before | ConvertTo-Json)
     Write-ClientSettings (Join-Path $oldRuntime 'Game/Data/Platform/Plugins/skymp5-client-settings.txt') $before
     Invoke-Setup 'repair-install' $profile @() $true
+    Check ([IO.File]::ReadAllText($prefsFile) -ceq $explicitPrefs) 'Repair replaced an existing Creation notice preference'
     $after = Read-State
     Test-WagonPayload $after
     Test-Launcher $profile $after

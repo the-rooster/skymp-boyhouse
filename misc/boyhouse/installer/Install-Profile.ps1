@@ -245,7 +245,10 @@ use_splash=false
         WriteIfMissing (Join-Path $profile $file) ''
     }
     if (![IO.File]::Exists((Join-Path $profile 'skyrim.ini'))) { CopyNew (Join-Path $newGame 'Skyrim_Default.ini') (Join-Path $profile 'skyrim.ini') }
-    if (![IO.File]::Exists((Join-Path $profile 'skyrimprefs.ini'))) { CopyNew (Join-Path $newGame 'Skyrim/SkyrimPrefs.ini') (Join-Path $profile 'skyrimprefs.ini') }
+    $prefsPath = Join-Path $profile 'skyrimprefs.ini'
+    RequirePlainPath $prefsPath
+    if (![IO.File]::Exists($prefsPath)) { CopyNew (Join-Path $newGame 'Skyrim/SkyrimPrefs.ini') $prefsPath }
+    Initialize-ProfileCreationNotice $prefsPath
     foreach ($file in @('Launch-Profile.ps1','Profile-Settings.ps1','Server-Window.ps1')) {
         Write-AtomicText (Join-Path $root $file) ([IO.File]::ReadAllText((Join-Path $PSScriptRoot $file)))
     }

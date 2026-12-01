@@ -1,8 +1,8 @@
-function Write-AtomicText([string]$Path, [string]$Value) {
+function Write-AtomicText([string]$Path, [string]$Value, [Text.Encoding]$Encoding = [Text.UTF8Encoding]::new($false)) {
     $temp = "$Path.$([Guid]::NewGuid().ToString('N')).tmp"
     $backup = "$temp.bak"
     try {
-        [IO.File]::WriteAllText($temp, $Value, (New-Object Text.UTF8Encoding $false))
+        [IO.File]::WriteAllText($temp, $Value, $Encoding)
         if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temp, $Path, $backup) }
         else { [IO.File]::Move($temp, $Path) }
     } finally {
@@ -18,6 +18,28 @@ function Get-ManifestAddress([string]$Name, [int]$Port, [string]$Custom) {
     if ($Port -eq 7777) { return ('http://{0}:3000' -f $endpoint) }
     if ($Port -ge 65535) { return '' }
     return ('http://{0}:{1}' -f $endpoint, ($Port + 1))
+}
+
+function Initialize-ProfileCreationNotice([string]$PrefsPath) {
+    # On a fresh game the Anniversary offer can start downloading Creations
+    # while the lobby is loading Skyrim. Mark that notice seen in this profile.
+    # Without a BOM, use a reversible byte mapping. Both the setting and its
+    # section name are ASCII, including in legacy ANSI and UTF-8 preferences.
+    $reader = [IO.StreamReader]::new($PrefsPath, [Text.Encoding]::GetEncoding(28591), $true)
+    try {
+        $text = $reader.ReadToEnd()
+        $encoding = $reader.CurrentEncoding
+    } finally { $reader.Dispose() }
+    $section = [regex]::Match($text, '(?ims)^[ \t]*\[General\][ \t]*(?=\r?$).*?(?=^[ \t]*\[|\z)')
+    if ($section.Success -and $section.Value -match '(?im)^[ \t]*bFreebiesSeen[ \t]*=') { return }
+    $newline = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    if ($section.Success) {
+        $offset = $text.IndexOf(']', $section.Index) + 1
+        $text = $text.Insert($offset, $newline + 'bFreebiesSeen=1')
+    } else {
+        $text += $newline + '[General]' + $newline + 'bFreebiesSeen=1' + $newline
+    }
+    Write-AtomicText $PrefsPath $text $encoding
 }
 
 function Set-ProfileServer($State, [string]$Name, [int]$Port, [string]$HttpUrl) {
