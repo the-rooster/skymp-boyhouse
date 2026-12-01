@@ -47,7 +47,7 @@ module.exports=async function({server,packet,sleep}) {
     await sleep(75);
     const p={bot,user:bot.getUserId(),profile,messages:[],projection:[]};
     users.push(p);
-    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",...(mixed&&profile===87004?{}:{nativeHelgenVersion:1}),...(overflow?{nativeHelgenOverflowVersion:1}:{}),sessionId:"real-mq101-"+profile});
+    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",...(mixed&&profile===87004?{}:{nativeHelgenVersion:1,nativeHelgenRendezvousVersion:1}),...(overflow?{nativeHelgenOverflowVersion:1}:{}),sessionId:"real-mq101-"+profile});
     packet(bot,{customPacketType:"loginWithSkympIo",gameData:{profileId:profile}});
   }
   const [host,guest,outsider]=users;
@@ -120,6 +120,7 @@ module.exports=async function({server,packet,sleep}) {
     assert.equal(server.get(actor,"inventory").entries[0].count,41);
     assert.ok(!server.get(actor,"private.boyhouse.nativeHelgenImport"));
   } else {
+  assert.equal(host.offer.namingRendezvous,true);assert.equal(guest.offer.namingRendezvous,true);
   assert.equal(host.offer.run,guest.offer.run);
   assert.notEqual(host.offer.checkpointKey,guest.offer.checkpointKey);
   assert.notEqual(host.offer.token,guest.offer.token);
@@ -130,6 +131,15 @@ module.exports=async function({server,packet,sleep}) {
   for(const [i,[stage,world,cell,pos]] of route.entries()) {
     for(const p of riders) send(p,"observe",{seq:i+1,stage,world,cell,pos,rot:[0,0,72],sit:0,completed:i===3,branch:i>=2?1:0});
     await until("checkpoint "+i,()=>riders.every(p=>p.messages.some(m=>m.op==="checkpoint"&&m.checkpoint===i+1)));
+    if (i===1 && !mixed) {
+      send(host,"named");
+      await sleep(250);
+      await until("waiting for the second name",()=>true);
+      assert.ok(!saw(host,"namedRelease") && !saw(guest,"namedRelease"));
+      send(guest,"named");
+      await until("both names confirmed",()=>saw(host,"namedRelease") && saw(guest,"namedRelease"));
+      assert.ok(!saw(outsider,"namedRelease"));
+    }
     if (i===2 && !mixed) {
       send(host,"encounter",{kind:"death",ref:380653,branch:1});
       await until("two survivors share a Keep defeat",()=>[host,guest].every(p=>p.messages.some(m=>m.op==="encounterState"&&m.ref===380653&&m.branch===1)));

@@ -61,10 +61,12 @@ class NativeHelgenStore {
 }
 
 class NativeHelgen {
-  constructor(api, store, now=()=>performance.now()) {
+  constructor(api, store, now=()=>performance.now(), wallNow=Date.now) {
     this.api=api;
     this.store=store;
     this.now=now;
+    this.wallNow=wallNow;
+    this.namingAbsentSince=new Map();
     this.encounters=new NativeHelgenEncounters(this);
     this.sockets=new Map();
     this.byProfile=new Map();
@@ -92,9 +94,11 @@ class NativeHelgen {
     if (!members.length || new Set(members.map(m=>m.profile)).size!==members.length ||
         members.some(m=>this.enrolled(m.profile) || !this.api.supports(m.user) || this.api.actor(m.user) || !this.api.connected(m.user)))
       throw Error("Every new rider needs the current original Helgen client and a live lobby connection.");
+    const namingRendezvous=this.api.namingRendezvous && members.length>1 &&
+      members.every(m=>this.api.supportsNamingRendezvous(m.user));
     const run=token();
     const rows=members.map((m,i)=>({id:i+1,profile:m.profile,name:m.name,key:token(),witness:0}));
-    this.store.change(runs=>{runs[run]={started:false,members:rows,partyProfiles,...(overflow?{overflow:true}:{})};});
+    this.store.change(runs=>{runs[run]={started:false,members:rows,partyProfiles,...(namingRendezvous?{namingRendezvous:true}:{}),...(overflow?{overflow:true}:{})};});
     for(const m of members) this.byProfile.set(m.profile,run);
     for(const m of members) this.attach(m);
   }
@@ -116,7 +120,8 @@ class NativeHelgen {
     if (s.offered || !this.api.supports(s.user) || (this.store.data.runs[s.run].overflow && !this.api.supportsOverflow(s.user))) return;
     s.offered=true;
     const session=this.store.data.runs[s.run], row=this.record(s);
-    this.send(s,"offer",{self:row.id,leader:session.members[0].id,party:session.members.map(({id,name})=>({id,name})),
+    const rendezvous=session.namingRendezvous && this.api.supportsNamingRendezvous(s.user);
+    this.send(s,"offer",{...(rendezvous?{namingRendezvous:true,named:!!row.named,namingReleased:!!session.namingReleased}:{}),self:row.id,leader:session.members[0].id,party:session.members.map(({id,name})=>({id,name})),
       adoptionAck:true,...(session.overflow ? {overflow:true} : {}),checkpointKey:row.key,resume:session.started,checkpoint:row.witness});
     return true;
   }
@@ -148,12 +153,45 @@ class NativeHelgen {
     this.store.change(runs=>{runs[run].started=true;});
     for (const peer of connected) this.send(peer,"start");
   }
+  named(s) {
+    const session=this.store.data.runs[s.run], member=this.record(s);
+    if (!session.namingRendezvous || !this.api.supportsNamingRendezvous(s.user) || member.witness<2) return;
+    if (session.namingReleased) { this.send(s,"namedRelease"); return; }
+    if (!member.named) {
+      this.store.change(runs=>{
+        const run=runs[s.run];
+        run.members.find(m=>m.profile===s.profile).named=true;
+        run.firstNamedAt ??= this.wallNow();
+      });
+    }
+    this.releaseNamingWhenReady(s.run);
+  }
+  releaseNamingWhenReady(run) {
+    const session=this.store.data.runs[run];
+    if (!session.namingRendezvous || session.namingReleased || session.firstNamedAt===undefined) return;
+    const connected=this.live(run), pending=session.members.filter(m=>!m.named);
+    // Give disconnected peers a short chance to rejoin. A participant who
+    // reconnects with an older client continues the original native scene.
+    const pendingHere=pending.filter(m=>connected.some(s=>s.profile===m.profile &&
+      (!s.offered || this.api.supportsNamingRendezvous(s.user))));
+    const now=this.wallNow();
+    if (pendingHere.length) this.namingAbsentSince.delete(run);
+    else if (pending.length && !this.namingAbsentSince.has(run)) this.namingAbsentSince.set(run,now);
+    if (pending.length && now-session.firstNamedAt<120000 &&
+        (pendingHere.length || now-this.namingAbsentSince.get(run)<10000)) return;
+    this.store.change(runs=>{runs[run].namingReleased=true;});
+    this.namingAbsentSince.delete(run);
+    for (const s of connected) if (s.ready && this.api.supportsNamingRendezvous(s.user)) this.send(s,"namedRelease");
+  }
   poll() {
     // Everyone committed at the lobby. If a connection disappears before
     // Skyrim's title menu is ready, allow present members to leave the menu
     // after a grace period. The missing member can rejoin the same run later.
     const runs=new Set([...this.sockets.values()].map(s=>s.run));
-    for (const run of runs) if (!this.store.data.runs[run].started) this.startWhenReady(run,true);
+    for (const run of runs) {
+      if (this.store.data.runs[run].started) this.releaseNamingWhenReady(run);
+      else this.startWhenReady(run,true);
+    }
   }
   packet(user,p) {
     const s=this.sockets.get(user);
@@ -164,11 +202,15 @@ class NativeHelgen {
       if (!wasReady) s.readyAt=this.now();
       if (!session.started) {
         this.startWhenReady(s.run);
-      } else if (!wasReady) this.send(s,"start");
+      } else if (!wasReady) {
+        this.send(s,"start");
+        if (session.namingReleased && this.api.supportsNamingRendezvous(s.user)) this.send(s,"namedRelease");
+      }
       return;
     }
     if (!s.ready || !session.started) return;
     const member=this.record(s);
+    if (p.op==="named") { this.named(s); return; }
     if (p.op==="encounter") { this.encounters.packet(s,p); return; }
     if (p.op==="appearance" || p.op==="escape" || p.op==="adopted") {
       try {

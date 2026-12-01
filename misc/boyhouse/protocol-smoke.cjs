@@ -118,7 +118,7 @@ if (rehearsal || onboarding || nativeHelgen) {
   if (rehearsal) settings.databaseName = path.join(state,"helgen-wagon-rehearsal.sqlite3");
   settings.startPoints = [{pos:position,worldOrCell:"0x3c",angleZ:0}];
   Object.assign(settings.boyhouseInstances,{campaignLobby:true,helgenWagonSeats:true,
-    ...(rehearsal ? {helgenWagonRehearsal:true} : {helgenWagonOnboarding:true,helgenWagonRoutePlaytest:!nativeHelgen,...(nativeOverflow?{nativeHelgenOverflow:true}:{})}),
+    ...(rehearsal ? {helgenWagonRehearsal:true} : {helgenWagonOnboarding:true,helgenWagonRoutePlaytest:!nativeHelgen,...(nativeHelgen&&!nativeOverflow?{nativeHelgenNamingRendezvous:true}:{}),...(nativeOverflow?{nativeHelgenOverflow:true}:{})}),
     areas:[{id:"helgen",worldOrCell:60,center:position,radius:24000,encounterLevel:1}]});
 }
 const wagonFile = path.join(state, "helgen-wagon.json");

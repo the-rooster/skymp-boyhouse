@@ -29,7 +29,7 @@ export class CampaignInstances implements System {
   async initAsync(ctx: SystemContext): Promise<void> {
     const settings = await Settings.get();
     const config = settings.allSettings?.boyhouseInstances as
-      { experimental?: boolean; projection?: boolean; campaignLobby?: boolean; helgenCartMotionTest?: boolean; helgenWagonSeats?: boolean; helgenWagonRehearsal?: boolean; helgenWagonOnboarding?: boolean; helgenWagonRoutePlaytest?: boolean; nativeHelgenOverflow?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: {id?:string;worldOrCell?:number}[] } | undefined;
+      { experimental?: boolean; projection?: boolean; campaignLobby?: boolean; helgenCartMotionTest?: boolean; helgenWagonSeats?: boolean; helgenWagonRehearsal?: boolean; helgenWagonOnboarding?: boolean; helgenWagonRoutePlaytest?: boolean; nativeHelgenOverflow?: boolean; nativeHelgenNamingRendezvous?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: {id?:string;worldOrCell?:number}[] } | undefined;
     if (config?.helgenWagonOnboarding === true && (config.helgenWagonRehearsal === true ||
         config.helgenWagonSeats !== true || config.campaignLobby !== true ||
         !config.areas?.some(area => area.id === "helgen" && area.worldOrCell === 0x3c)))
@@ -243,6 +243,8 @@ export class CampaignInstances implements System {
           };
           this.nativeHelgen=new NativeHelgen({
             overflow:config.nativeHelgenOverflow===true,
+            namingRendezvous:config.nativeHelgenNamingRendezvous===true,
+            supportsNamingRendezvous:(user:number)=>projection.supportsNativeHelgenNamingRendezvous(user),
             supportsOverflow:(user:number)=>projection.supportsNativeHelgenOverflow(user),
             actor:(user:number)=>api.getUserActor(user), connected:(user:number)=>api.isConnected(user),
             capture:(user:number)=>projection.captureConnection(user),
