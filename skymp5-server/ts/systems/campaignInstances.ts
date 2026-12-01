@@ -251,8 +251,8 @@ export class CampaignInstances implements System {
             reject:(user:number,message:string)=>{ console.warn(message); api.kick(user); },
             recordType:(id:number)=>Number.isInteger(id)&&id>0&&id<=0x04ffffff && api.lookupEspmRecordById(id)?.record?.type,
             adopt:(socket:{user:number;profile:number;spawn:()=>number;run:string},row:any,partyProfiles:number[])=>{
-              const actor=socket.spawn();
               try {
+                const actor=socket.spawn();
                 api.importNativeHelgenCharacter(socket.user,socket.profile,socket.run,row.character,row.exit);
                 const present=partyProfiles.map(p=>api.getActorsByProfileId(p)[0]).filter(a=>{
                   if (!a) return false;
@@ -270,8 +270,15 @@ export class CampaignInstances implements System {
                   }
                 }
                 projection.holdLobby(socket.user,false);
+                return actor;
               } catch (error) {
-                api.detachCampaignActor(socket.user);
+                // Spawn may fail after assignment. Release only this user's
+                // current actor so the immutable accepted escape can retry.
+                const attached=api.getUserActor(socket.user);
+                if (attached && !api.detachCampaignActor(socket.user)) {
+                  api.setUserActor(socket.user,0);
+                  api.setEnabled(attached,false);
+                }
                 throw error;
               }
             },

@@ -117,7 +117,7 @@ class NativeHelgen {
     s.offered=true;
     const session=this.store.data.runs[s.run], row=this.record(s);
     this.send(s,"offer",{self:row.id,leader:session.members[0].id,party:session.members.map(({id,name})=>({id,name})),
-      ...(session.overflow ? {overflow:true} : {}),checkpointKey:row.key,resume:session.started,checkpoint:row.witness});
+      adoptionAck:true,...(session.overflow ? {overflow:true} : {}),checkpointKey:row.key,resume:session.started,checkpoint:row.witness});
     return true;
   }
   hello(user) {
@@ -198,13 +198,20 @@ class NativeHelgen {
           s.adopting=true;
           this.send(s,"adopt",{self:member.id});
         } else if (s.adopting && member.character) {
-          this.api.adopt(s,member,session.partyProfiles);
+          const actor=this.api.adopt(s,member,session.partyProfiles);
+          // The successful commit now has an actor, so ordinary held-packet
+          // routing no longer applies. Deliver the signed acknowledgment
+          // before the next projection poll can publish its first baseline.
+          if (s.connected() && actor && this.api.actor(user)===actor && this.api.imported(s.profile)===s.run) {
+            try { this.api.send(user,{customPacketType:channel,version:1,run:s.run,token:s.token,op:"entered",self:member.id}); }
+            catch(error) { this.api.reject(user,"Reconnect to your saved Helgen survivor."); }
+          }
           this.disconnect(user);
         }
       } catch(error) {
         const optional=p.op==="appearance";
         console.warn("Native Helgen "+p.op+" validation failed",s.user,error.message);
-        this.send(s,optional?"appearanceRejected":"error",{message:error.message});
+        this.send(s,optional?"appearanceRejected":p.op==="adopted"?"adoptFailed":"error",{self:member.id,message:error.message});
       }
       return;
     }

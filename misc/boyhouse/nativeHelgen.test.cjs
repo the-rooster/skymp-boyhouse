@@ -38,10 +38,14 @@ test("the intro validates stock races, acquired items, matching equipment and kn
 test("private start, observed milestones, compatible peers, restart and authenticated adoption",t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),"bh-native-helgen-"));
   t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
-  const offers=new Map(),packets=[],receipts=new Map();let time=1;
-  const api={connected:()=>true,supports:()=>true,capture:()=>()=>true,actor:()=>0,recordType,imported:p=>receipts.get(p),
+  const offers=new Map(),packets=[],receipts=new Map(),actors=new Map();let time=1, failImport=true;
+  const api={connected:()=>true,supports:()=>true,capture:()=>()=>true,actor:u=>actors.get(u)??0,recordType,imported:p=>receipts.get(p),
     send:(user,p)=>{packets.push({...p,user});if(p.op==="offer") offers.set(user,p);},
-    adopt:(s,m,party)=>{assert.deepEqual(m.character,character()); assert.deepEqual(party,[100,101,102]);receipts.set(s.profile,s.run);}};
+    adopt:(s,m,party)=>{
+      if (failImport) { failImport=false;throw Error("Temporary import failure"); }
+      assert.deepEqual(m.character,character());assert.deepEqual(party,[100,101,102]);
+      receipts.set(s.profile,s.run);actors.set(s.user,2222);return 2222;
+    }};
   const create=()=>new NativeHelgen(api,new NativeHelgenStore(directory),()=>time+=300);
   let native=create();
   const me={profile:100,user:0,name:"Host"},peer={profile:101,user:1,name:"Guest"};
@@ -71,7 +75,9 @@ test("private start, observed milestones, compatible peers, restart and authenti
   observe(0,900,60,1,true);send(0,"escape",{character:character(339)});
   assert.ok(seen(0,"error").at(-1).message.includes("count"));
   send(0,"escape",{character:character()});assert.equal(seen(0,"adopt").at(-1).self,1);
-  send(0,"adopted");assert.equal(native.attach(me),false);
+  send(0,"adopted");assert.equal(seen(0,"adoptFailed").length,1);
+  assert.equal(seen(0,"entered").length,0);assert.equal(actors.size,0);
+  send(0,"adopted");assert.equal(seen(0,"entered").length,1);assert.equal(native.attach(me),false);
   assert.equal(native.checkpointKey(100,resumed.run),resumed.checkpointKey);
   assert.equal(native.checkpointKey(101,"different"),undefined);
 });

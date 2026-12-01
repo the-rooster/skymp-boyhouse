@@ -175,4 +175,4 @@ function run(mode) {
     if (restored.status !== 0) process.exit(1);
   }
 }
-for (const mode of nativeOverflow ? ["overflow"] : nativeHelgen ? ["escape","return"] : changed ? ["seed", "doors", "restore"] : onboarding && wagonGroup ? ["convoy"] : onboarding ? ["cancel","interrupt","first","return","mixed"] : [""]) run(mode);
+for (const mode of nativeOverflow ? ["overflow"] : nativeHelgen ? ["escape","return","mixed"] : changed ? ["seed", "doors", "restore"] : onboarding && wagonGroup ? ["convoy"] : onboarding ? ["cancel","interrupt","first","return","mixed"] : [""]) run(mode);

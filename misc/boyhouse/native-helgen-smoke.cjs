@@ -13,20 +13,25 @@ module.exports=async function({server,packet,sleep}) {
       assert.ok(typeof value(key)==="number" && Math.abs(value(key)-n)<0.001,key+" expected "+n+" received "+value(key));
   }
   const overflow=process.env.BOYHOUSE_NATIVE_HELGEN==="overflow";
+  const mixed=process.env.BOYHOUSE_NATIVE_HELGEN==="mixed";
   const returned=process.env.BOYHOUSE_NATIVE_HELGEN==="return";
   const savedPath=require("node:path").join(process.cwd(),"native-helgen-restart-proof.json");
   async function until(name,check) {
     const end=Date.now()+6000;
     while(Date.now()<end) {
       for(const p of users) {
-        for(const raw of p.bot.pollCustomPackets()) {
+        for(const raw of p.bot.pollCustomPackets(p.epoch)) {
           const m=JSON.parse(raw);
           if (m.customPacketType==="boyhouse.lobby" && m.op==="state") p.lobby=m;
+          if (m.customPacketType==="boyhouse.instance") p.party=m.state;
           if (m.customPacketType==="boyhouse.nativeHelgen") {
             p.messages.push(m);
             if(m.op==="offer") p.offer=m;
           }
-          if(m.customPacketType==="boyhouse.projection") p.projection.push(m);
+          if(m.customPacketType==="boyhouse.projection") {
+            if (m.kind==="begin" && p.offer?.adoptionAck) assert.ok(p.messages.some(m=>m.op==="entered"));
+            p.projection.push(m);
+          }
         }
       }
       if(check()) return;
@@ -37,12 +42,12 @@ module.exports=async function({server,packet,sleep}) {
   const lobby=(p,action,data)=>packet(p.bot,{customPacketType:"boyhouse.lobby",version:1,action,...data});
   const send=(p,op,fields)=>packet(p.bot,{customPacketType:"boyhouse.nativeHelgen",version:1,token:p.offer.token,run:p.offer.run,op,...fields});
   const saw=(p,op)=>p.messages.some(m=>m.op===op);
-  for(const profile of Array.from({length:overflow?32:3},(_,i)=>87001+i)) {
+  for(const profile of Array.from({length:overflow?32:3},(_,i)=>(mixed?87004:87001)+i)) {
     const bot=server.createBot(true);
     await sleep(75);
     const p={bot,user:bot.getUserId(),profile,messages:[],projection:[]};
     users.push(p);
-    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",nativeHelgenVersion:1,...(overflow?{nativeHelgenOverflowVersion:1}:{}),sessionId:"real-mq101-"+profile});
+    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",...(mixed&&profile===87004?{}:{nativeHelgenVersion:1}),...(overflow?{nativeHelgenOverflowVersion:1}:{}),sessionId:"real-mq101-"+profile});
     packet(bot,{customPacketType:"loginWithSkympIo",gameData:{profileId:profile}});
   }
   const [host,guest,outsider]=users;
@@ -104,34 +109,70 @@ module.exports=async function({server,packet,sleep}) {
   for(const rider of [host,guest]) lobby(rider,"ready",{ready:true});
   await until("ready",()=>host.lobby.players.filter(p=>p.ready).length===2);
   lobby(host,"explore");
-  await until("offers",()=>host.offer&&guest.offer);
+  const riders=mixed?[guest]:[host,guest];
+  await until("offers",()=>riders.every(p=>p.offer));
+  if (mixed) {
+    await until("preexisting veteran at saved location",()=>host.projection.some(m=>m.kind==="baseline"));
+    const actor=server.getUserActor(host.user);
+    assert.equal(host.offer,undefined);
+    assert.equal(server.get(actor,"appearance").name,"Established before native Helgen");
+    assert.deepEqual(server.get(actor,"pos"),[10101,-82222,8011]);
+    assert.equal(server.get(actor,"inventory").entries[0].count,41);
+    assert.ok(!server.get(actor,"private.boyhouse.nativeHelgenImport"));
+  } else {
   assert.equal(host.offer.run,guest.offer.run);
   assert.notEqual(host.offer.checkpointKey,guest.offer.checkpointKey);
   assert.notEqual(host.offer.token,guest.offer.token);
-  for(const rider of [host,guest]) send(rider,"ready");
-  await until("native start",()=>saw(host,"start")&&saw(guest,"start"));
+  }
+  for(const rider of riders) send(rider,"ready");
+  await until("native start",()=>riders.every(p=>saw(p,"start")));
   const route=[[12,60,1,[22400,-93900,13905]],[50,60,2,[15100,-81340,8212]],[210,0,0x5de24,[1900,3731,-126]],[900,60,3,[12772,-72186,6067]]];
   for(const [i,[stage,world,cell,pos]] of route.entries()) {
-    for(const p of [host,guest]) send(p,"observe",{seq:i+1,stage,world,cell,pos,rot:[0,0,72],sit:0,completed:i===3,branch:i>=2?1:0});
-    await until("checkpoint "+i,()=>[host,guest].every(p=>p.messages.some(m=>m.op==="checkpoint"&&m.checkpoint===i+1)));
-    if (i===2) {
+    for(const p of riders) send(p,"observe",{seq:i+1,stage,world,cell,pos,rot:[0,0,72],sit:0,completed:i===3,branch:i>=2?1:0});
+    await until("checkpoint "+i,()=>riders.every(p=>p.messages.some(m=>m.op==="checkpoint"&&m.checkpoint===i+1)));
+    if (i===2 && !mixed) {
       send(host,"encounter",{kind:"death",ref:380653,branch:1});
       await until("two survivors share a Keep defeat",()=>[host,guest].every(p=>p.messages.some(m=>m.op==="encounterState"&&m.ref===380653&&m.branch===1)));
       assert.equal(saw(outsider,"encounterState"),false);
     }
     await sleep(100);
   }
-  assert.ok(saw(host,"peer")||saw(guest,"peer"));
-  assert.ok(users.every(p=>!p.projection.length&&!server.getUserActor(p.user)&&server.getGameplayBlocked(p.user)));
+  if (!mixed) assert.ok(saw(host,"peer")||saw(guest,"peer"));
+  assert.ok([...riders,outsider].every(p=>!p.projection.length&&!server.getUserActor(p.user)&&server.getGameplayBlocked(p.user)));
   assert.equal(outsider.messages.length,0);
   const inventory={entries:[{baseId:15,count:17}]},appearance={name:"Cave survivor",raceId:0x13746,isFemale:false,weight:50,
     hairColor:0,skinColor:0,headpartIds:[],headTextureSetId:0,options:Array(19).fill(0),presets:Array(4).fill(0),tints:[]};
   const character={appearance,inventory,equipment:{inv:inventory,numChanges:0},spells:[77772],actorValues};
-  send(host,"escape",{character:{...character,spells:[0xffffffff]}});
-  await until("rejected out-of-scope spell",()=>saw(host,"error"));
-  for(const rider of [guest,host]) {
+  send(riders[0],"escape",{character:{...character,spells:[0xffffffff]}});
+  await until("rejected out-of-scope spell",()=>saw(riders[0],"error"));
+  for(const rider of [...riders].reverse()) {
     send(rider,"escape",{character});
     await until("validated native escape",()=>saw(rider,"adopt"));
+    if (rider===guest && !mixed) {
+      const temp=server.createActor(0,[10000,-81000,8011],0,60,rider.profile,true);
+      server.set(temp,"appearance",{...appearance,name:"Simulated existing character"});
+      send(rider,"adopted");
+      await until("native rejected an occupied import and kept session",()=>saw(rider,"adoptFailed"));
+      assert.equal(server.getUserActor(rider.user),0);
+      assert.equal(server.getGameplayBlocked(rider.user),true);
+      assert.equal(server.get(temp,"appearance").name,"Simulated existing character");
+      assert.ok(!saw(rider,"entered"));
+      server.set(temp,"appearance",null);
+      const oldOffer=rider.offer;
+      rider.bot.destroy();
+      await sleep(300);
+      rider.bot=server.createBot(true);
+      await sleep(100);
+      rider.user=rider.bot.getUserId();rider.offer=undefined;rider.messages=[];
+      packet(rider.bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",
+        nativeHelgenVersion:1,sessionId:"retry-escape-after-failure"});
+      packet(rider.bot,{customPacketType:"loginWithSkympIo",gameData:{profileId:rider.profile}});
+      await until("same escape checkpoint across a failed import and reconnect",()=>rider.offer);
+      assert.equal(rider.offer.checkpoint,4);assert.equal(rider.offer.run,oldOffer.run);
+      assert.equal(rider.offer.checkpointKey,oldOffer.checkpointKey);assert.notEqual(rider.offer.token,oldOffer.token);
+      send(rider,"ready");await until("resume escaped character",()=>saw(rider,"start"));
+      send(rider,"escape",{character});await until("recover accepted character",()=>saw(rider,"adopt"));
+    }
     send(rider,"adopted");
     await until("normal projection",()=>rider.projection.some(m=>m.kind==="begin"));
     const actor=server.getUserActor(rider.user);
@@ -145,6 +186,24 @@ module.exports=async function({server,packet,sleep}) {
     checkValues(JSON.parse(chunks.join("")).messages[1]);
   }
   assert.equal(server.getUserActor(outsider.user),0);
+  if (mixed) {
+    for (const p of [host,guest]) {
+      const begin=p.projection.find(m=>m.kind==="begin");
+      p.epoch=begin.token;
+      packet(p.bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"ack",
+        sessionId:begin.sessionId,sequence:begin.sequence,token:begin.token});
+    }
+    await until("mixed players released",()=>[host,guest].every(p=>!server.getGameplayBlocked(p.user)));
+    for (const p of [host,guest]) p.bot.send({t:34,epoch:p.epoch,message:{t:1,contentJsonDump:JSON.stringify({customPacketType:"boyhouse.instance",action:"status"})}});
+    await until("restored mixed world party",()=>[host,guest].every(p=>p.party?.members.length===2));
+    assert.equal(guest.party.leader,server.getUserActor(host.user));
+    writeSync(1,"Legacy veteran remained at saved location with old client; newcomer joined the original leader after native escape.\n");
+    return;
+  }
+  const veteran=server.createActor(0,[10101,-82222,8011],0,60,87004,true);
+  server.set(veteran,"appearance",{...appearance,name:"Established before native Helgen"});
+  server.set(veteran,"inventory",{entries:[{baseId:15,count:41}]});
+  server.setRaceMenuOpen(veteran,false);
   require("node:fs").writeFileSync(savedPath,JSON.stringify(Object.fromEntries([host,guest].map(p=>[p.profile,{actor:server.getUserActor(p.user),key:p.offer.checkpointKey}]))));
   await sleep(2200);
   writeSync(1,"Native MQ101 held three clients, relayed a private pair, validated and adopted both at the cave exit.\n");
