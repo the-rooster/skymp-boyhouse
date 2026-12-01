@@ -73,10 +73,15 @@ module.exports=async function({server,packet,sleep}) {
   assert.notEqual(host.offer.token,guest.offer.token);
   for(const rider of [host,guest]) send(rider,"ready");
   await until("native start",()=>saw(host,"start")&&saw(guest,"start"));
-  const route=[[12,60,1,[22400,-93900,13905]],[50,60,2,[15100,-81340,8212]],[210,0,0x5de24,[0,0,0]],[900,60,3,[12772,-72186,6067]]];
+  const route=[[12,60,1,[22400,-93900,13905]],[50,60,2,[15100,-81340,8212]],[210,0,0x5de24,[1900,3731,-126]],[900,60,3,[12772,-72186,6067]]];
   for(const [i,[stage,world,cell,pos]] of route.entries()) {
     for(const p of [host,guest]) send(p,"observe",{seq:i+1,stage,world,cell,pos,rot:[0,0,72],sit:0,completed:i===3,branch:i>=2?1:0});
     await until("checkpoint "+i,()=>[host,guest].every(p=>p.messages.some(m=>m.op==="checkpoint"&&m.checkpoint===i+1)));
+    if (i===2) {
+      send(host,"encounter",{kind:"death",ref:380653,branch:1});
+      await until("two survivors share a Keep defeat",()=>[host,guest].every(p=>p.messages.some(m=>m.op==="encounterState"&&m.ref===380653&&m.branch===1)));
+      assert.equal(saw(outsider,"encounterState"),false);
+    }
     await sleep(100);
   }
   assert.ok(saw(host,"peer")||saw(guest,"peer"));

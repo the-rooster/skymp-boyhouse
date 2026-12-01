@@ -5,6 +5,7 @@ const path = require("node:path");
 const {randomBytes} = require("node:crypto");
 
 const {validateAppearance,validateCharacter}=require("./nativeHelgenCharacter");
+const {NativeHelgenEncounters}=require("./nativeHelgenEncounter");
 const limits=require("./nativeHelgenLoot.json");
 
 const channel = "boyhouse.nativeHelgen";
@@ -63,6 +64,7 @@ class NativeHelgen {
     this.api=api;
     this.store=store;
     this.now=now;
+    this.encounters=new NativeHelgenEncounters(this);
     this.sockets=new Map();
     this.byProfile=new Map();
     for (const [run,session] of Object.entries(store.data.runs)) {
@@ -162,6 +164,7 @@ class NativeHelgen {
     }
     if (!s.ready || !session.started) return;
     const member=this.record(s);
+    if (p.op==="encounter") { this.encounters.packet(s,p); return; }
     if (p.op==="appearance" || p.op==="escape" || p.op==="adopted") {
       try {
         if (p.op==="appearance") {
@@ -193,7 +196,7 @@ class NativeHelgen {
         !Number.isSafeInteger(p.seq) || p.seq<=s.seq || this.now()<s.next) return;
     const sample=observations(p);
     if (!sample) return;
-    s.seq=p.seq; s.next=this.now()+45; s.sample=sample;
+    s.seq=p.seq; s.sampleAt=this.now(); s.next=s.sampleAt+45; s.sample=sample;
     const row=this.record(s);
     // This is evidence of a local game, not a command to advance the
     // authoritative Papyrus journal. A return to the exterior alone is not an escape.
@@ -211,6 +214,7 @@ class NativeHelgen {
       });
       this.send(s,"checkpoint",{checkpoint:witness,stage:sample.stage});
     }
+    this.encounters.observe(s);
     for (const peer of this.live(s.run)) {
       if (peer===s || !peer.ready || !peer.sample) continue;
       const nearby=sample.world===peer.sample.world && (sample.world===tamriel || sample.cell===peer.sample.cell) &&

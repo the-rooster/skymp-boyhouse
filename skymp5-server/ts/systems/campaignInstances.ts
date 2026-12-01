@@ -125,6 +125,17 @@ export class CampaignInstances implements System {
           pos.reduce((sum: number, n: number, i: number) => sum + (n - area.center[i]) ** 2, 0) <= area.radius ** 2;
       },
     }, config.areas ?? []);
+    const markNativeHelgenSave=(baseline:any)=>{
+      const actor=baseline.actor;
+      const receipt=api.get(actor,"private.boyhouse.nativeHelgenImport");
+      if (!receipt) return false;
+      const key=this.nativeHelgen?.checkpointKey(api.get(actor,"profileId"),receipt);
+      const self=baseline.messages[1];
+      if (!key || self?.t!==33 || !self.isMe || self.refrId!==actor || !Array.isArray(self.customPropsJsonDumps))
+        throw Error("The original Helgen save key could not be restored for this character.");
+      self.customPropsJsonDumps.push({propName:"nativeHelgenCheckpointKey",propValueJsonDump:JSON.stringify(key)});
+      return true;
+    };
     if (config.projection === true) this.projection = new ProjectionFeed({
       connected: (user: number) => ctx.svr.isConnected(user),
       actor: (user: number) => ctx.svr.getUserActor(user),
@@ -134,18 +145,15 @@ export class CampaignInstances implements System {
       epoch: (user: number) => ctx.svr.getPacketEpoch(user),
       baseline: (user: number, epoch: string) => {
         const baseline = ctx.svr.getWorldBaseline(user, epoch);
-        const receipt=api.get(baseline.actor,"private.boyhouse.nativeHelgenImport");
-        if (!receipt) this.onboarding?.markGateCast(baseline);
-        else if (this.nativeHelgen) {
-          const key=this.nativeHelgen.checkpointKey(api.get(baseline.actor,"profileId"),receipt);
-          const self=baseline.messages[1];
-          if (key && self?.t===33 && self.isMe && self.refrId===baseline.actor && Array.isArray(self.customPropsJsonDumps))
-            self.customPropsJsonDumps.push({propName:"nativeHelgenCheckpointKey",propValueJsonDump:JSON.stringify(key)});
-        }
+        if (!markNativeHelgenSave(baseline)) this.onboarding?.markGateCast(baseline);
         return baseline;
       },
       resume: (user: number) => ctx.svr.getCampaignResume(user),
-      captureResume: (user: number, epoch: string) => ctx.svr.captureCampaignResumeProjection(user, epoch),
+      captureResume: (user: number, epoch: string) => {
+        const capture=ctx.svr.captureCampaignResumeProjection(user,epoch);
+        if (capture) markNativeHelgenSave(capture.baseline);
+        return capture;
+      },
       completeResume: (user: number, attempt: string, epoch: string, proof: string, publishReady: () => void) => {
         const resume = ctx.svr.getCampaignResume(user);
         if (!resume || resume.attempt !== attempt) return false;
