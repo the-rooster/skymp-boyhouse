@@ -10,7 +10,7 @@ export interface HelgenSample {
 export interface PartyMember { id: number; name: string; }
 interface Peer {
     name: string; slot: number; seq: number; seen: number; sample?: HelgenSample; appearance?: Appearance; armor?: number[];
-    label?: number; anchor?: number; ref?: number; handle?: number; applied?: number; base?: number; collisionOff?:boolean; refreshAppearance?:boolean;
+    reportedBody?:number; label?: number; anchor?: number; ref?: number; handle?: number; applied?: number; base?: number; collisionOff?:boolean; refreshAppearance?:boolean;
 }
 const prisoners = [0x654f0, 0x654ef, 0x654ee];
 const vector = (v: unknown, max: number) => Array.isArray(v) && v.length === 3 &&
@@ -47,6 +47,8 @@ export class NativeHelgenPeers {
                 armor.filter(id => Number.isInteger(id) && id > 0 && id <= 0xffffff) : [];
             if (peer.appearance && (JSON.stringify(peer.appearance)!==JSON.stringify(appearance) ||
                 JSON.stringify(peer.armor)!==JSON.stringify(worn))) peer.refreshAppearance=true;
+            if (!peer.appearance || peer.refreshAppearance)
+                this.sp.writeLogs?.('BoyhouseProjection',String(Date.now()),'Received original Helgen party appearance for member '+id+'.');
             peer.appearance=appearance; peer.armor=worn;
         }
     }
@@ -147,6 +149,7 @@ export class NativeHelgenPeers {
                 if (!actor) continue;
                 p.ref = actor.getFormID(); p.handle = this.sp.getReferenceHandle(p.ref);
                 if (p.ref < 0xff000000 || !p.handle) { actor.disableNoWait(false); void actor.delete(); continue; }
+                this.sp.writeLogs?.('BoyhouseProjection',String(Date.now()),'Created the named Helgen peer '+p.ref.toString(16)+' at original quest stage '+local.stage+'.');
                 // Passive visual replica. It cannot join fights or alter the authentic aliases.
                 actor.setGhost(true); actor.setRestrained(true); actor.blockActivation(true);
                 actor.setActorValue('Aggression',0); actor.setActorValue('Assistance',0);
@@ -164,6 +167,10 @@ export class NativeHelgenPeers {
                 p.collisionOff = true;
             }
             this.label(p,actor.getFormID());
+            if (p.reportedBody!==actor.getFormID()) {
+                p.reportedBody=actor.getFormID();
+                this.sp.writeLogs?.('BoyhouseProjection',String(Date.now()),'Displayed loaded named Helgen peer '+p.reportedBody.toString(16)+' at original quest stage '+local.stage+'.');
+            }
             if (p.applied === p.seq) continue;
             const [x,y,z] = sample.pos;
             const d = Math.hypot(x-actor.getPositionX(),y-actor.getPositionY(),z-actor.getPositionZ());

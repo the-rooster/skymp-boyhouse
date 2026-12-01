@@ -204,14 +204,14 @@ test('a disconnected import confirmed by the returning lobby resumes through the
 });
 
 
-function namingFixture() {
+function namingFixture(heartbeat=false) {
   const f=fixture(),calls=f.calls;
   Object.assign(f.sp,{
     setNativeHelgenNamingPause:value=>(calls.push(['pause',value]),true),
     getTextsVisibility:()=> 'inheritBrowser',setTextsVisibility:v=>calls.push(['visibility',v]),
     createText:()=>0,setTextSize:()=>{},destroyText:id=>calls.push(['destroyText',id]),
   });
-  f.bus.emit('connectionAccepted');f.packet('offer',{namingRendezvous:true,namingReleased:false,named:false});
+  f.bus.emit('connectionAccepted');f.packet('offer',{namingRendezvous:true,namingReleased:false,named:false,...(heartbeat?{namingHeartbeat:true}:{})});
   f.tick();f.start();f.packet('checkpoint',{checkpoint:2});f.stage(75,300,60);f.update();
   f.events.emit('menuOpen',{name:'RaceSex Menu'});
   return f;
@@ -250,5 +250,16 @@ test('an unconfirmed square save never delays the native pause beyond two second
   assert.deepEqual(f.calls.filter(c=>c[0]==='pause'),[['pause',true]]);
   f.packet('namedRelease');f.update(300);
   assert.equal(f.calls.filter(c=>c[0]==='save').length,2);
+});
+
+
+test('a connected creator may take ten minutes with signed heartbeats while stale or legacy heartbeats never extend the fallback',()=>{
+  for(const mode of ['matched','legacy','wrongToken']){
+    const f=namingFixture(mode!=='legacy');f.events.emit('menuClose',{name:'RaceSex Menu'});f.update(20);f.slot(true);f.update(501);
+    for(let i=0;i<61;i++){f.update(10000);f.tick();f.packet('namedPending',mode==='wrongToken'?{token:'0'.repeat(32)}:{});}
+    const pauses=f.calls.filter(c=>c[0]==='pause');
+    assert.equal(pauses.length,mode==='matched'?1:2);
+    if(mode==='matched'){f.packet('namedRelease');assert.equal(f.calls.filter(c=>c[0]==='pause').length,2);}
+  }
 });
 

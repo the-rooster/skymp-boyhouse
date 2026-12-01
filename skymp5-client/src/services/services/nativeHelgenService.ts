@@ -13,11 +13,12 @@ import { ClientListener, CombinedController, Sp } from './clientListener';
 const channel = 'boyhouse.nativeHelgen';
 const key = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
 type Offer = {run:string; token:string; checkpointKey:string; self:number; leader:number; party:PartyMember[];
-    resume:boolean; checkpoint:number; overflow?:boolean; adoptionAck?:boolean; aliasEncounters?:boolean; namingRendezvous?:boolean; namingReleased?:boolean; named?:boolean};
+    resume:boolean; checkpoint:number; overflow?:boolean; adoptionAck?:boolean; aliasEncounters?:boolean; namingHeartbeat?:boolean; namingRendezvous?:boolean; namingReleased?:boolean; named?:boolean};
 export function validOffer(p: Offer): boolean {
     if (!key(p.run) || !key(p.token) || !key(p.checkpointKey) || typeof p.resume !== 'boolean' ||
         (p.namingRendezvous !== undefined && (p.namingRendezvous !== true || !Array.isArray(p.party) || p.party.length<2 ||
             typeof p.namingReleased !== 'boolean' || typeof p.named !== 'boolean')) ||
+        (p.namingHeartbeat !== undefined && (p.namingHeartbeat!==true || p.namingRendezvous!==true)) ||
         (p.aliasEncounters !== undefined && typeof p.aliasEncounters !== 'boolean') ||
         (p.adoptionAck !== undefined && typeof p.adoptionAck !== 'boolean') ||
         !Number.isInteger(p.checkpoint) || p.checkpoint < 0 || p.checkpoint > 4 ||
@@ -195,7 +196,8 @@ export class NativeHelgenService extends ClientListener {
             if (!started)
                 throw Error('Skyrim could not start its New Game menu or load the Helgen checkpoint.');
             this.log(this.resuming ? 'Loading local Helgen checkpoint.' : 'Starting Skyrim New Game from the title menu.');
-        } else if (p.op === 'namedRelease' && this.offer.namingRendezvous) this.naming.release();
+        } else if (p.op === 'namedPending' && this.offer.namingHeartbeat===true) this.naming.pending();
+        else if (p.op === 'namedRelease' && this.offer.namingRendezvous) this.naming.release();
         else if (p.op === 'peer') this.peers?.receive(p.peer,p.seq,p);
         else if (p.op === 'peerAppearance') this.peers?.appearance(p.peer,p.appearance,p.armor);
         else if (p.op === 'encounterState') {

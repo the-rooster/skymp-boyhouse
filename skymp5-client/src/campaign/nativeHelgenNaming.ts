@@ -36,6 +36,9 @@ export class NativeHelgenNaming {
         }
         this.tick();
     }
+    pending(): void {
+        if (this.waiting && !this.released) this.deadline=Date.now()+125000;
+    }
     tick(): void {
         if (!this.waiting) return;
         const now = Date.now();
