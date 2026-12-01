@@ -174,6 +174,37 @@ public:
 };
 }
 
+Napi::Value LoadGameApi::ResolveNativeHelgenEnemy(const Napi::CallbackInfo& info)
+{
+  const auto id = NapiHelper::ExtractUInt32(info[0], "alias");
+  std::uint32_t base = 0;
+  switch (id) {
+    case 152: base = 0x467bb; break;
+    case 170: base = 0x5b205; break;
+    case 173: base = 0xaafac; break;
+    case 174: base = 0x6e21c; break;
+    default: return info.Env().Undefined();
+  }
+  auto quest = RE::TESForm::LookupByID<RE::TESQuest>(0x3372b);
+  if (!quest) return info.Env().Undefined();
+  for (const auto* alias : quest->aliases) {
+    if (!alias || alias->aliasID != id || alias->owningQuest != quest ||
+        alias->fillType != RE::BGSBaseAlias::FILL_TYPE::kCreated ||
+        alias->IsEssential() || alias->IsProtected()) continue;
+    // The stock Papyrus Alias is not a TESForm and sometimes marshals
+    // as null. Use the quest's own ref handle, the same path as GetReference.
+    RE::ObjectRefHandle handle;
+    quest->CreateRefHandleByAliasID(handle,id);
+    const auto ref = handle.get();
+    const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+    if (actor && actor->GetFormID() >= 0xff000000 && !actor->IsDeleted() &&
+        actor->GetActorBase() && actor->GetActorBase()->GetFormID() == base)
+      return Napi::Number::New(info.Env(),actor->GetFormID());
+    break;
+  }
+  return info.Env().Undefined();
+}
+
 Napi::Value LoadGameApi::SetNativeHelgenNamingPause(const Napi::CallbackInfo& info)
 {
   auto* ui = RE::UI::GetSingleton();
