@@ -134,6 +134,12 @@ export class PlayerSpawnService extends ClientListener {
         return this.state?.generation === generation && this.current(this.state) && this.state.phase === 'ready';
     }
 
+    get readySurvivorKey(): string | undefined {
+        const state = this.state;
+        return state && this.isReady(state.generation) && state.escapeKey === this.escapedWorldKey
+            ? state.escapeKey : undefined;
+    }
+
     get status(): { generation: number; phase: SpawnPhase; error?: string } | undefined {
         const state = this.state;
         return state ? { generation: state.generation, phase: state.phase, error: state.error } : undefined;

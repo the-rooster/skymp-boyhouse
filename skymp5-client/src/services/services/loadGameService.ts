@@ -45,8 +45,10 @@ export class LoadGameService extends ClientListener {
     public loadHelgenEscape(key: string): void {
         this._isCausedBySkyrimPlatform = true;
         try {
-            if (!this.sp.nativeHelgenCheckpoint(key, 'loadEscape'))
+            const survivor = this.sp.nativeHelgenSurvivor?.(key, 'load') === true;
+            if (!survivor && !this.sp.nativeHelgenCheckpoint(key, 'loadEscape'))
                 throw Error('This profile is missing its Helgen escape save. Restore the Boyhouse saves from the PC where you escaped Helgen.');
+            this.sp.writeLogs?.('BoyhouseProjection', String(Date.now()), survivor ? 'Loading the latest confirmed survivor quest save.' : 'Loading the original Helgen escape save.');
         } catch (error) {
             this._isCausedBySkyrimPlatform = false;
             throw error;

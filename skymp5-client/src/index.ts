@@ -13,6 +13,7 @@ import { EnforceLimitationsService } from './services/services/enforceLimitation
 import { LoadGameService } from './services/services/loadGameService';
 import { SendInputsService } from './services/services/sendInputsService';
 import { PlayerLoadoutService } from './services/services/playerLoadoutService';
+import { NativeHelgenSurvivorService } from './services/services/nativeHelgenSurvivorService';
 import { PlayerSpawnService } from './services/services/playerSpawnService';
 import { ActorFactionsService } from './services/services/actorFactionsService';
 import { ReferenceSuppressionService } from './services/services/referenceSuppressionService';
@@ -87,6 +88,7 @@ const main = () => {
       projectionEngine,
       // Establish the epoch gate before journal subscription and Auth login.
       new CampaignProjectionService(sp, controller, projectionEngine),
+      new NativeHelgenSurvivorService(sp, controller, projectionEngine),
       new SkympClient(sp, controller),
       new SpVersionCheckService(sp, controller),
       new ConsoleCommandsService(sp, controller),

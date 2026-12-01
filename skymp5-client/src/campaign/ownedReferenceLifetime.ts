@@ -63,6 +63,7 @@ export interface OwnedReference {
 export interface OwnedReferenceState {
     version: 1;
     generation: number;
+    spawnedInWorld?: boolean;
     references: Map<number, OwnedReference>;
     queue: number[];
     queued: Set<number>;
@@ -96,6 +97,7 @@ export class OwnedReferenceLifetime {
     }
 
     claim(id: number): OwnedReference {
+        this.state.spawnedInWorld = true;
         if (!Number.isInteger(id) || id < 0xff000000 || id > 0xffffffff) throw Error('Only temporary references can be owned');
         if (this.state.references.has(id)) throw Error('Reference is already owned or awaiting cleanup');
         this.requireCapacity();
@@ -203,6 +205,7 @@ export class OwnedReferenceLifetime {
     retireAll(): void { this.state.references.forEach(reference => this.retire(reference)); }
 
     forgetWorld(): void {
+        this.state.spawnedInWorld = false;
         this.state.references.forEach(reference => {
             reference.retired = true; reference.work = [];
             if (reference.operation) reference.operation.work = undefined;

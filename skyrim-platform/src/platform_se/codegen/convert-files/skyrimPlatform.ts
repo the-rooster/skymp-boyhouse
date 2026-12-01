@@ -26,6 +26,8 @@ export declare function resolveNativeHelgenEnemy(alias:number):number|undefined;
 export declare function setNativeHelgenNamingPause(pause:boolean):boolean;
 export declare function nativeHelgenMainMenu(start:boolean):boolean
 export declare function getCarriageRestrained(refrFormId:number,handle:number):boolean | undefined
+export declare function nativeHelgenSurvivor(key:string, operation:'save'):string|false;
+export declare function nativeHelgenSurvivor(key:string, operation:'load'|'commit'|'discard', ticket?:string):boolean;
 export declare function nativeHelgenCheckpoint(key:string, operation:'revision'):string;
 export declare function nativeHelgenCheckpoint(key:string, operation:'available'|'load'|'save'|'saveEscape'|'loadEscape'|'escapeAvailable'):boolean
 export declare function setCarriageIgnoreCombat(refrFormId: number, handle: number, ignore: boolean): boolean | undefined

@@ -30,6 +30,18 @@ interface ControlLease { version: 1; enabled?: boolean[]; }
 // Engine adapter for experimental projection connections. Network callbacks
 // only retire/reset models or dispatch baselines; native work runs on update.
 export class NativeWorldProjectionService extends ClientListener implements ProjectionEngine {
+    // Private models may be force-persistent in an ESS even after their visible
+    // references retire. A genuine engine load is the only clean boundary.
+    private projectedSinceLoad = false;
+    get cleanSurvivorWorld(): boolean {
+        if (!this.target || this.target.instance || this.target.actor !== this.target.campaignOwner ||
+            this.references.length || this.blocked || this.loading || !this.installed) return false;
+        const model = this.controller.lookupListener(RemoteServer).getWorldModel();
+        return !this.projectedSinceLoad && !this.owned.state.spawnedInWorld && !this.owned.state.references.size &&
+            !this.suppression.state.entries.size && !this.operations.isBusy() && !this.seats.occupied &&
+            !model.forms.some((form, index) => form && index !== model.playerCharacterFormIdx);
+    }
+
     get supportsNativeHelgen(): boolean {
         return typeof this.sp.nativeHelgenMainMenu === 'function' && typeof this.sp.nativeHelgenCheckpoint === 'function';
     }
@@ -94,11 +106,15 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         const stored = sp.storage[key] as ControlLease | undefined;
         this.controls = stored?.version === 1 ? stored : { version: 1 };
         sp.storage[key] = this.controls;
+        controller.emitter.on('createActorMessage', ({message}) => {
+            if (!message.isMe && (message.refrId === undefined || message.refrId >= 0xff000000))
+                this.projectedSinceLoad = true;
+        });
         controller.on('preLoadGame', () => { this.loading = true; this.seats.preLoad(); });
         controller.on('postLoadGame', (event?: { success: boolean }) => {
             if (event?.success === false) { this.loading = false; this.seats.postLoad(false); }
         });
-        controller.emitter.on('gameLoad', () => { this.loading = false; this.seats.postLoad(true); });
+        controller.emitter.on('gameLoad', () => { this.loading = false; this.projectedSinceLoad = false; this.seats.postLoad(true); });
         controller.on('update', () => this.update());
     }
 
@@ -164,6 +180,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
                 kind: 'actor', disabled: false, deleted: false,
             });
         }
+        if (projection.instance || references.length) this.projectedSinceLoad = true;
         this.copies = copies;
         this.packetEpoch = baseline.packetEpoch;
         this.target = projection; this.acquired = 0; this.installed = false;
