@@ -21,9 +21,9 @@ from PIL import Image, ImageDraw, ImageFont
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 REVISION = "7a6ff2626993dd6bbdb5bf28a7a0a01e8a5c662e"
-NATIVE_REVISION = "26374b82c173b30e5288dbf941794b11194f7b76"
-CLIENT_REVISION = "ee3a3d828065d626293b299631dbff75b2c30d67"
-CLIENT_SHA = "60c5e256509d6790ede04029c117bf3dbbf56f5a2112c7e965ed6b98c01b565d"
+NATIVE_REVISION = "211a4cd20a6b0b990b1a3da27e9dc424c83ef351"
+CLIENT_REVISION = "8057ebf83703dc3a29b50298924f493121ca04fd"
+CLIENT_SHA = "13d027795b3533d056e59fa8dc9945e5512bea4c78c15117be7e96305b0c39c5"
 OVERLAY_SHA = "855240e15d73823174865b4cd53e4dde9383531e5594d267a15744d732709665"
 STATUS_SHA = "43a40bd9d9b472fcf7c0a89d0868a46a4504a546de5d026a8dcf1f8699a10f5f"
 CEF_SHA = "13eeb7427acf6f7edecc1a4e6a16a42982f278c87e86bdb529826d110e4585ed"
@@ -146,7 +146,7 @@ def stage(dest, source, build_repo, cache):
             with zipped.open(name) as src, target.open("wb") as dst:
                 shutil.copyfileobj(src, dst)
     native = source / "build/skyrim-platform/_platform_se/bin/Release"
-    copy(require_hash(native / "SkyrimPlatformImpl.dll", "a8df6a2d5d736ad29c14a062925069d9bc22519620eff689e121ce550fa8cf80"),
+    copy(require_hash(native / "SkyrimPlatformImpl.dll", "0728be7a78c457563e737ec98db000a9828c20eb9cae406f301849add0bc7bf4"),
          RUNTIME / "SkyrimPlatformImpl.dll")
     js = PLATFORM / "Plugins/skymp5-client.js"
     copy(require_hash(ROOT / "build/dist/client" / js, CLIENT_SHA), js)
