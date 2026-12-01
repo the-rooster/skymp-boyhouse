@@ -33,7 +33,7 @@ inline Napi::Value Checkpoint(const Napi::CallbackInfo& info)
   if (key.size() != 32 || key.find_first_not_of("0123456789abcdef") != key.npos)
     throw std::runtime_error("Invalid Helgen checkpoint key");
   const bool escape = op == "saveEscape" || op == "loadEscape" || op == "escapeAvailable";
-  if (!escape && op != "available" && op != "load" && op != "save")
+  if (!escape && op != "available" && op != "revision" && op != "load" && op != "save")
     throw std::runtime_error("Invalid Helgen checkpoint operation");
   const auto dir = LoadGame::GetActiveSaveDirectory();
   const auto prefix = "Boyhouse-Helgen-" + key;
@@ -57,6 +57,13 @@ inline Napi::Value Checkpoint(const Napi::CallbackInfo& info)
     if (!IsCompleteSave(path)) continue;
     const auto written = fs::last_write_time(path);
     if (newest < 0 || written > timestamp) { newest = i; timestamp = written; }
+  }
+  // A previous full save cannot confirm a newly requested milestone. The
+  // alternating slot identity also distinguishes writes at identical times.
+  if (op == "revision") {
+    const auto generation = newest < 0 ? std::string() :
+      std::to_string(newest) + "-" + std::to_string(timestamp.time_since_epoch().count());
+    return Napi::String::New(info.Env(), generation);
   }
   if (op == "available" || (op == "load" && newest < 0))
     return Napi::Boolean::New(info.Env(), newest >= 0);
