@@ -35,6 +35,27 @@ test("the intro validates stock races, acquired items, matching equipment and kn
   for(const invalid of [{spells:[123]}, {appearance:{...appearance,extra:"arbitrary"}}])
     assert.throws(()=>validateCharacter({...character(),...invalid},recordType,limits));
 });
+test("a Ralof survivor retains the original captain's armor, Gunjar's gear and the Keep key",()=>{
+  const survivor=character(), inventory=survivor.inventory;
+  const items=[
+    [10,12,"MISC"],[79288,1,"WEAP"],[79567,1,"ARMO"],[79572,1,"ARMO"],[79573,1,"ARMO"],
+    [79574,1,"ARMO"],[79760,1,"WEAP"],[80253,15,"AMMO"],[80254,1,"WEAP"],[243042,1,"WEAP"],
+    [248318,1,"ARMO"],[248320,1,"ARMO"],[683387,1,"ARMO"],[683391,1,"ARMO"],[741752,1,"KEYM"],
+  ];
+  const types=new Map(items.map(([id,,type])=>[id,type]));
+  const lookup=id=>types.get(id)??recordType(id);
+  inventory.entries=items.map(([baseId,count])=>({baseId,count,...([79760,683387,683391].includes(baseId)?{worn:true}:{})}));
+  assert.deepEqual(validateCharacter(survivor,lookup,limits).inventory,inventory);
+  // Exactly one created captain wears this helmet. The officer and the
+  // original Warden chest each carry one Keep key.
+  assert.equal(limits.items[0x136cf],1);
+  assert.equal(limits.items[0xb5178],2);
+  inventory.entries.find(e=>e.baseId===0x136cf).count=2;
+  assert.throws(()=>validateCharacter(survivor,lookup,limits),/count for 0x136cf/);
+  inventory.entries.find(e=>e.baseId===0x136cf).count=1;
+  inventory.entries.find(e=>e.baseId===0xb5178).count=3;
+  assert.throws(()=>validateCharacter(survivor,lookup,limits),/count for 0xb5178/);
+});
 test("private start, observed milestones, compatible peers, restart and authenticated adoption",t=>{
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),"bh-native-helgen-"));
   t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));

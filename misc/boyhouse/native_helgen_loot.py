@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import struct
 
+from helgen_wagon import aliases
 from quest_catalog import MASTERS
 from quest_formats import bsa_members, pex, plugin_records, vmad
 
@@ -53,6 +54,7 @@ def read_sources(data):
     level_up_points = None
     player_outfit = None
     bindings = {}
+    created_aliases = []
     detailed = [t.encode() for t in ITEMS | SOURCES | {"GMST"}]
     for name in MASTERS:
         path = data / name
@@ -77,6 +79,20 @@ def read_sources(data):
                     # Original quest fragments refer to the player's cuffs, outfit
                     # and scripted gifts through VMAD properties. Only concrete
                     # carryable item and outfit properties become inventory roots.
+                    # ALCO actors do not have a placed ACHR in the Keep. The
+                    # ALCA alias identifies their spawn marker. Resolve that
+                    # marker from the same winning quest before testing its cell.
+                    quest_aliases = aliases(fields)
+                    created_aliases = []
+                    for slot in quest_aliases.values():
+                        actor = dict(slot)
+                        if b"ALCO" not in actor or b"ALCA" not in actor:
+                            continue
+                        marker = dict(quest_aliases[u32(actor[b"ALCA"])]).get(b"ALFR")
+                        if marker:
+                            gear = [(resolve(u32(v)), struct.unpack_from("<i", v, 4)[0])
+                                    for t, v in slot if t == b"CNTO"]
+                            created_aliases.append((resolve(u32(marker)), resolve(u32(actor[b"ALCO"])), gear))
                     bindings = {script["name"]: {
                         prop["name"].lower(): resolve(ref["form"]) for prop in script["properties"]
                         for ref in prop["references"] if ref["alias"] == 0xffff and ref["form"]
@@ -139,6 +155,16 @@ def read_sources(data):
     roots = Counter()
     for base, qty in placed.values():
         roots[base] += qty
+    for marker, base, gear in created_aliases:
+        if marker not in placed:
+            continue
+        if bases[base][0] not in {"NPC_", "LVLN"}:
+            raise ValueError(f"MQ101 Keep spawn is not an actor: {base:x}")
+        roots[base] += 1
+        for item, quantity in gear:
+            if quantity <= 0:
+                raise ValueError(f"MQ101 alias has invalid inventory quantity: {item:x}")
+            roots[item] += quantity
     roots.update(scripted_grants(data, bindings))
     if player_offsets is None:
         raise ValueError("No PlayerBase offsets in stock masters")
