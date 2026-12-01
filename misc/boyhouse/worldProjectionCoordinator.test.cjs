@@ -152,6 +152,15 @@ test('a blocked native step and the disconnect reason reach the log and notice',
   assert.equal(f.projection.coordinator.status.phase,'disconnected');
 });
 
+test('a character creation failure after world release reaches the log and player notice', () => {
+  const f = bindingFixture(); f.events.emit('tick'); f.connect(); f.release();
+  assert.equal(f.projection.coordinator.status.phase, 'ready');
+  f.emitter.emit('connectionDisconnect', {reason:'Player loadout failed: appearance could not be read'});
+  const issue = 'Campaign connection closed. Player loadout failed: appearance could not be read';
+  assert.ok(f.notices.some(script => script.includes(issue)));
+  assert.ok(f.diagnostics.some(entry => entry[2] === issue));
+});
+
 test('party UI starts at authenticated lobby state and ignores old clicks after disconnect or departure', () => {
   class NetworkingService {}
   let now = 1000;

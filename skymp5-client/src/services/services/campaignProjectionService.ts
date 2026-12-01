@@ -420,6 +420,8 @@ export class CampaignProjectionService extends ClientListener {
             if (['draining','applying','awaiting-ready','releasing'].includes(phase)) {
                 const progress = phase + (waiting ? ', ' + waiting : '');
                 this.showTransitionIssue('Campaign connection closed during ' + progress + '.' + (reason ? ' ' + reason : ''));
+            } else if (phase === 'ready' && reason) {
+                this.showTransitionIssue('Campaign connection closed. ' + reason);
             }
             cartPackets.length = 0; carts.reset(); this.clearDialogue(); this.coordinator.disconnect();
         };
