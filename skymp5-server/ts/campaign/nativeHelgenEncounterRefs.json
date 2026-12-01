@@ -1,0 +1,23 @@
+[
+  {"ref":189178,"base":1088540,"kind":"death","branch":0,"pos":[-6991,-13060,-2140]},
+  {"ref":189180,"base":1088540,"kind":"death","branch":0,"pos":[-7682,-13070,-2051]},
+  {"ref":189181,"base":1088540,"kind":"death","branch":0,"pos":[-7509,-12851,-2132]},
+  {"ref":316263,"base":1089958,"kind":"death","branch":1,"pos":[-2079,-5227,-1333]},
+  {"ref":316264,"base":316262,"kind":"death","branch":1,"pos":[-1746,-5458,-1333]},
+  {"ref":316266,"base":1089956,"kind":"death","branch":1,"pos":[-1560,-4744,-1462]},
+  {"ref":316267,"base":1089960,"kind":"death","branch":1,"pos":[-779,-4844,-1329]},
+  {"ref":316268,"base":1089959,"kind":"death","branch":1,"pos":[-1424,-4763,-1444]},
+  {"ref":319947,"base":1089951,"kind":"death","branch":2,"pos":[-1736,-5564,-1333]},
+  {"ref":319949,"base":288660,"kind":"death","branch":2,"pos":[-2069,-5333,-1333]},
+  {"ref":319951,"base":1089952,"kind":"death","branch":2,"pos":[-1516,-4805,-1467]},
+  {"ref":319961,"base":1089953,"kind":"death","branch":2,"pos":[-736,-4905,-1329]},
+  {"ref":319963,"base":1089954,"kind":"death","branch":2,"pos":[-1377,-4843,-1444]},
+  {"ref":380652,"base":1089963,"kind":"death","branch":2,"pos":[1944,3669,-131]},
+  {"ref":380653,"base":1089956,"kind":"death","branch":1,"pos":[1900,3731,-126]},
+  {"ref":380654,"base":581213,"kind":"death","branch":2,"pos":[1839,3288,-106]},
+  {"ref":380655,"base":1016586,"kind":"death","branch":1,"pos":[1913,3280,-120]},
+  {"ref":595331,"base":265138,"kind":"open","branch":0,"pos":[-2234,2304,-826]},
+  {"ref":595335,"base":265138,"kind":"open","branch":0,"pos":[-2502,1984,-826]},
+  {"ref":604403,"base":270389,"kind":"open","branch":0,"pos":[1160,2688,-128]},
+  {"ref":604409,"base":265138,"kind":"open","branch":0,"pos":[56,1944,-768]}
+]

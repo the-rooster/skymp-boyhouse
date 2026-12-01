@@ -1,3 +1,4 @@
+import { NativeHelgenEncounter } from '../../campaign/nativeHelgenEncounter';
 import { NativeHelgenCheckpoints, captureHelgenCharacter } from '../../campaign/nativeHelgenCheckpoints';
 import { HelgenSample, NativeHelgenPeers, PartyMember, validSample } from '../../campaign/nativeHelgenPeers';
 import { getEquipment } from '../../sync/equipment';
@@ -26,6 +27,7 @@ export class NativeHelgenService extends ClientListener {
     private offer?: Offer;
     private save?: NativeHelgenCheckpoints;
     private peers?: NativeHelgenPeers;
+    private encounter?: NativeHelgenEncounter;
     private connected = false;
     private state: 'waiting'|'ready'|'loading'|'playing'|'adopting'|'error' = 'waiting';
     private liveRun?: string;
@@ -59,7 +61,7 @@ export class NativeHelgenService extends ClientListener {
         controller.on('tick', () => {
             try { this.tick(); } catch (error) { this.fail(error); }
         });
-        controller.on('preLoadGame', () => this.peers?.forgetWorld());
+        controller.on('preLoadGame', () => { this.peers?.forgetWorld(); this.encounter?.forgetWorld(); });
         controller.on('deathStart', e => {
             if (this.liveRun && this.state === 'playing' && e.actorDying?.getFormID() === 0x14) this.respawn = true;
         });
@@ -107,6 +109,7 @@ export class NativeHelgenService extends ClientListener {
     }
     private reset(): void {
         this.offer = this.liveRun = undefined; this.save = undefined;
+        this.encounter = undefined;
         this.state = 'waiting'; this.checkpoint = this.saved = this.waitForSave = this.preparingSave = 0;
         this.sentCharacter = this.named = this.appearanceSent = false;
         this.loadingEscape = this.respawn = false;
@@ -120,7 +123,10 @@ export class NativeHelgenService extends ClientListener {
             this.offer = p; this.sequence = 0; this.state = 'waiting';
             this.checkpoint = p.checkpoint; this.appearanceSent = false; this.sentCharacter = false;
             this.save = new NativeHelgenCheckpoints(this.sp,p.checkpointKey);
-            if (!this.liveRun) this.peers = new NativeHelgenPeers(this.sp,p.party,p.self);
+            if (!this.liveRun) {
+                this.peers = new NativeHelgenPeers(this.sp,p.party,p.self);
+                this.encounter = new NativeHelgenEncounter(this.sp,(kind,ref,branch) => this.send('encounter',{kind,ref,branch}));
+            }
             this.active(true);
             return;
         }
@@ -140,6 +146,7 @@ export class NativeHelgenService extends ClientListener {
             this.log(this.resuming ? 'Loading local Helgen checkpoint.' : 'Starting Skyrim New Game from the title menu.');
         } else if (p.op === 'peer') this.peers?.receive(p.peer,p.seq,p);
         else if (p.op === 'peerAppearance') this.peers?.appearance(p.peer,p.appearance,p.armor);
+        else if (p.op === 'encounterState') this.encounter?.receive(p);
         else if (p.op === 'peerLeft') this.peers?.left(p.peer);
         else if (p.op === 'checkpoint' && Number.isInteger(p.checkpoint) && p.checkpoint >= this.checkpoint && p.checkpoint <= 4)
             this.checkpoint = p.checkpoint;
@@ -184,6 +191,7 @@ export class NativeHelgenService extends ClientListener {
             rot:[player.getAngleX(),player.getAngleY(),player.getAngleZ()],sit:player.getSitState()};
         if (!validSample(sample)) return;
         this.send('observe',{seq:++this.sequence,...sample});
+        this.encounter?.update(player,sample);
         if (this.named && !this.appearanceSent && !this.sp.Ui.isMenuOpen('RaceSex Menu')) {
             const armor = getEquipment(player,0).inv.entries.filter(e => (e.worn || e.wornLeft) &&
                 !!this.sp.Armor.from(this.sp.Game.getFormEx(e.baseId))).map(e => e.baseId);

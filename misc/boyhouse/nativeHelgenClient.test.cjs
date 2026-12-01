@@ -39,6 +39,7 @@ function fixture(){
     escapeAvailable(){return escaped;}
   }
   const {NativeHelgenService,validOffer}=load('services/services/nativeHelgenService.ts',{
+    '../../campaign/nativeHelgenEncounter':{NativeHelgenEncounter:class { update(){} forgetWorld(){} }},
     '../../campaign/nativeHelgenCheckpoints':{NativeHelgenCheckpoints:Save,captureHelgenCharacter:()=>({actual:true})},
     '../../campaign/nativeHelgenPeers':{...peerModule,NativeHelgenPeers:MockPeers},
     '../../sync/appearance':{getAppearance:()=>({name:'Prisoner'})},'../../sync/equipment':{getEquipment:()=>({inv:{entries:[]}})},
