@@ -151,6 +151,45 @@ std::unique_ptr<std::vector<std::string>> CreateLoadOrder(
 
 }
 
+// Only this menu owns the party pause. Skyrim balances its own menu-stack
+// pause count, even when a separate stock menu is already open.
+namespace {
+constexpr auto kNamingMenu = "BoyhouseHelgenNamingWait";
+class NamingWaitMenu final : public RE::IMenu {
+public:
+  NamingWaitMenu()
+  {
+    menuFlags.set(Flag::kPausesGame, Flag::kDisablePauseMenu, Flag::kCustomRendering);
+  }
+  // This transparent pause has no Scaleform movie. The network UI draws
+  // its own waiting text and continues processing packets on real-time ticks.
+  void AdvanceMovie(float, std::uint32_t) override {}
+  void PostDisplay() override {}
+  void RefreshPlatform() override {}
+  RE::UI_MESSAGE_RESULTS ProcessMessage(RE::UIMessage&) override
+  {
+    return RE::UI_MESSAGE_RESULTS::kPassOn;
+  }
+  static RE::IMenu* Create() { return new NamingWaitMenu(); }
+};
+}
+
+Napi::Value LoadGameApi::SetNativeHelgenNamingPause(const Napi::CallbackInfo& info)
+{
+  auto* ui = RE::UI::GetSingleton();
+  auto* queue = RE::UIMessageQueue::GetSingleton();
+  if (!ui || !queue)
+    return Napi::Boolean::New(info.Env(), false);
+  static const bool registered = [ui]() {
+    ui->Register(kNamingMenu, NamingWaitMenu::Create);
+    return true;
+  }();
+  (void)registered;
+  const bool pause = NapiHelper::ExtractBoolean(info[0], "pause");
+  queue->AddMessage(RE::BSFixedString(kNamingMenu), pause ? RE::UI_MESSAGE_TYPE::kShow : RE::UI_MESSAGE_TYPE::kHide, nullptr);
+  return Napi::Boolean::New(info.Env(), true);
+}
+
 Napi::Value LoadGameApi::NativeHelgenMainMenu(const Napi::CallbackInfo& info)
 {
   const bool start = NapiHelper::ExtractBoolean(info[0], "start");
