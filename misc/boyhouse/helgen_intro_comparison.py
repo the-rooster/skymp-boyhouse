@@ -29,6 +29,7 @@ def motion(frames, lo, hi):
     # Only adjacent original frames can measure a stall. Selecting two
     # disjoint portions of the route must not create an artificial long frame.
     times, cart_speeds, freezes, tether = [], [], [], []
+    turns = {"cart": [], "horse": []}
     stopped_ms = 0
     for a, b in pairwise(frames):
         if not (lo <= a[4] <= hi and lo <= b[4] <= hi):
@@ -43,15 +44,23 @@ def motion(frames, lo, hi):
         stopped_ms = stopped_ms + dt if travel < 0.001 else 0
         freezes.append(stopped_ms)
         tether.append(dist(b[4:7], b[7:10]))
+        if len(a) >= 16 and len(b) >= 16:
+            for label, i in (("cart", 10), ("horse", 13)):
+                change = [(end - start + 180) % 360 - 180 for start, end in zip(a[i:i+3], b[i:i+3])]
+                turns[label].append(1000 * dist(change, [0, 0, 0]) / dt)
     if not times:
         raise ValueError("No consecutive frames on the same part of the approach road")
-    return {
+    result = {
         "measuredIntervals": len(times),
         "frameTimeMsP95": sorted(times)[round((len(times) - 1) * 0.95)],
         "medianCartUnitsPerSecond": round(median(cart_speeds), 1),
         "longestStationaryCartMs": max(freezes),
         "medianHorseCartDistance": round(median(tether), 1),
     }
+    for part, speeds in turns.items():
+        if speeds:
+            result[part + "AngularSpeedDegPerSecP95"] = round(sorted(speeds)[round((len(speeds) - 1) * 0.95)], 1)
+    return result
 
 
 def main():

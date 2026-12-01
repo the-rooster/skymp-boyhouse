@@ -25,7 +25,8 @@
     const horse = sp.ObjectReference.from(sp.Game.getFormEx(0xbb971));
     if (!player || !horse?.is3DLoaded() || player.getSitState() !== 3) return;
     const xyz = ref => [ref.getPositionX(), ref.getPositionY(), ref.getPositionZ()];
-    frames.push([time, ...xyz(player), ...xyz(cart), ...xyz(horse)]);
+    const angles = ref => [ref.getAngleX(), ref.getAngleY(), ref.getAngleZ()];
+    frames.push([time, ...xyz(player), ...xyz(cart), ...xyz(horse), ...angles(cart), ...angles(horse)]);
     if (frames.length === 20) { log('frame-window', frames); frames = []; }
   });
 })();
