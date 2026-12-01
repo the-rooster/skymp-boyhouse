@@ -19,7 +19,13 @@ async function launch(slot) {
   const rider={bot:server.createBot(true),seq:0,at:0,name:"QA rider "+slot,
     pos:[22400,-93900,13905],rot:[0,0,0],cell:0x92e1,world:60,stage:12,sit:3};
   await sleep(100);
-  const profile=1207100000+slot;
+  // Native enrollment survives a reboot. Each fresh rehearsal needs unused
+  // synthetic profiles while previous players keep their original campaigns.
+  const journal=path.resolve(settings.databaseName+".native-helgen","native-helgen-runs.json");
+  const runs=fs.existsSync(journal)?JSON.parse(fs.readFileSync(journal,"utf8")).runs:{};
+  const enrolled=new Set(Object.values(runs).flatMap(run=>run.members.map(m=>m.profile)));
+  let profile=1207100000+slot;
+  while (enrolled.has(profile)) profile+=10;
   send(rider,{customPacketType:"boyhouse.projection",action:"hello",protocolVersion:2,
     sessionId:"native-overflow-fixture-"+slot,nativeHelgenVersion:1,nativeHelgenOverflowVersion:1});
   send(rider,{customPacketType:"loginWithSkympIo",gameData:{profileId:profile}});
