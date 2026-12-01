@@ -1,6 +1,7 @@
 #include "LocationalDataUtils.h"
 #include "libespm/RecordHeaderAccess.h"
 #include "MpObjectReference.h"
+#include "HelgenProcessionInterest.h"
 #include "CampaignMovement.h"
 #include "CampaignReferenceBinding.h"
 #include "ChangeFormGuard.h"
@@ -1771,6 +1772,8 @@ void MpObjectReference::ForceSubscriptionsUpdate()
       now.insert(candidate);
     }
   }
+
+  HelgenProcessionInterest::Include(*this, now);
 
   std::vector<MpObjectReference*> toRemove;
   std::set_difference(was.begin(), was.end(), now.begin(), now.end(),

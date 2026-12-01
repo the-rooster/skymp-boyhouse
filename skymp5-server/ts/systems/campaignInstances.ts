@@ -159,7 +159,8 @@ export class CampaignInstances implements System {
           user: (actor: number) => ctx.svr.getUserByActor(actor),
           position: (copy: number) => api.get(copy, "pos"),
           onboarding: (owner: number) => this.onboarding?.groups.get(owner),
-          parked: (owner: number) => this.rehearsal?.isArmed(owner) || this.onboarding?.groups.has(owner),
+          parked: (owner: number) => this.rehearsal?.isArmed(owner),
+          move: (owner: number, rows: unknown[]) => api.moveHelgenProcession(owner,rows),
           extraWagons: (owner: number) => (this.rehearsal ?? this.onboarding)?.overflow.ids(owner),
           currentExtraWagons: (owner: number,ids:number[]) => (this.rehearsal ?? this.onboarding)?.overflow.current(owner,ids),
           area: (owner: number) => {
@@ -228,8 +229,7 @@ export class CampaignInstances implements System {
             const newcomers = !opening && this.onboarding
               ? group.map(m => this.onboarding!.pending(m.profile)) : [];
             const riders = group.filter((m,i) => newcomers[i]);
-            if (riders.some(m => !projection.supportsHelgenSeats(m.user) ||
-                (riders.length > helgenSeatCapacity && !projection.supportsHelgenConvoy(m.user))))
+            if (riders.some(m => !projection.supportsHelgenProcession(m.user)))
               throw Error("Each new rider needs the current Boyhouse wagon client.");
             if (this.rehearsal) this.rehearsal.validateSize(group.length);
             if (this.rehearsal && group.length > helgenSeatCapacity &&

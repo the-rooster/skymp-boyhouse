@@ -24,6 +24,7 @@ class ProjectionFeed {
   disconnect(user) { this.users.delete(user); }
 
   supportsHelgenConvoy(user) { return this.users.get(user)?.helgenConvoyVersion === 1; }
+  supportsHelgenProcession(user) { return this.users.get(user)?.helgenProcessionVersion === 1; }
   supportsHelgenSeats(user) { return this.users.get(user)?.helgenCartVersion === 2; }
 
   holdLobby(user, waiting) {
@@ -114,6 +115,7 @@ class ProjectionFeed {
       sceneFacingVersion: state.sceneFacingVersion,
       helgenCartVersion: state.helgenCartVersion,
       helgenConvoyVersion: state.helgenConvoyVersion,
+      helgenProcessionVersion: state.helgenProcessionVersion,
       playerDialogueVersion: state.playerDialogueVersion,
       sharedDialogueVersion: state.sharedDialogueVersion,
       linkedDialogueVersion: state.linkedDialogueVersion,
@@ -305,6 +307,7 @@ class ProjectionFeed {
         state.scenePhaseVersion = packet.scenePhaseVersion === 2 ? 2 : 0;
         state.sceneFacingVersion = state.scenePhaseVersion === 2 && packet.sceneFacingVersion === 1 ? 1 : 0;
         state.helgenCartVersion = packet.helgenCartVersion === 2 ? 2 : 0;
+        state.helgenProcessionVersion = state.helgenCartVersion === 2 && packet.helgenProcessionVersion === 1 ? 1 : 0;
         state.helgenConvoyVersion = state.helgenCartVersion === 2 && packet.helgenConvoyVersion === 1 ? 1 : 0;
         state.playerDialogueVersion = packet.playerDialogueVersion === 2 ? 2 : 0;
         state.sharedDialogueVersion = packet.sharedDialogueVersion === 1 ? 1 : 0;

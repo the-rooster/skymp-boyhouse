@@ -83,6 +83,8 @@ public:
   Napi::Value GetWorldBaseline(const Napi::CallbackInfo& info);
   Napi::Value GetPersonalChangedInterior(const Napi::CallbackInfo& info);
   Napi::Value HasPersonalCampaignStage(const Napi::CallbackInfo& info);
+  Napi::Value SetHelgenProcessionRoster(const Napi::CallbackInfo& info);
+  Napi::Value MoveHelgenProcession(const Napi::CallbackInfo& info);
   Napi::Value SetCampaignDoorRouter(const Napi::CallbackInfo& info);
   Napi::Value SetCampaignVisibilityCallbacks(const Napi::CallbackInfo& info);
 

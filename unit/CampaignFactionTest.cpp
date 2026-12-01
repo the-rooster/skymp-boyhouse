@@ -1,6 +1,7 @@
 #include "CampaignFactionApi.h"
 #include "CampaignInventoryApi.h"
 #include "CampaignPlayerPackages.h"
+#include "HelgenProcessionInterest.h"
 #include "CampaignReferenceBinding.h"
 #include "CampaignReferenceFactory.h"
 #include "QuestJournal.h"
@@ -853,4 +854,49 @@ TEST_CASE("A dormant Helgen player package blocks its first active stage",
       CampaignPlayerPackages::RegisterInactive(*f.guest, mq101, 119);
     }), "Active player package requires execution: 65c94:Skyrim.esm at stage 95");
   }
+}
+
+TEST_CASE("The opening Jarl faction is scoped to his presentation and preserves a prior rank",
+          "[Quest][CampaignFactions][HelgenProcession]")
+{
+  FactionWorld f;
+  auto& world = f.server.worldState;
+  const auto ownerId = f.owner->GetFormId();
+  const auto phase = "campaign:" + std::to_string(ownerId) + ":helgen";
+  f.owner->SetWorldInstance(phase);
+  const auto id = CampaignReferenceFactory::Ensure(*f.owner,{0x1b131},1).front();
+  auto& ulfric = world.GetFormAt<MpActor>(id);
+  const auto membership = [&](uint32_t faction = 0xff0ab) -> std::optional<int> {
+    CreateActorMessage message;
+    ulfric.VisitProperties(message, VisitPropertiesMode::All);
+    for (const auto& property : message.customPropsJsonDumps) {
+      if (property.propName != "campaignFactions") continue;
+      const auto rows = nlohmann::json::parse(property.propValueJsonDump);
+      for (const auto& row : rows) if (row.at("factionId") == faction)
+        return row.at("rank").get<int>();
+    }
+    return std::nullopt;
+  };
+  REQUIRE_FALSE(membership());
+  auto& groups = HelgenProcessionInterest::Groups();
+  auto group = std::make_shared<HelgenProcessionInterest::Group>();
+  group->owner = world.LookupFormByIdNoLoad(ownerId);
+  group->phase = phase;
+  group->openingJarl = id;
+  group->members.emplace_back(world.LookupFormByIdNoLoad(id));
+  groups.emplace(&ulfric,group);
+  const auto before = ulfric.GetChangeForm().factions;
+  REQUIRE(membership() == 0);
+  REQUIRE(membership(0x50920) == 0);
+  REQUIRE(membership(0x10e8ac) == 0);
+  REQUIRE(ulfric.GetChangeForm().factions == before);
+  groups.erase(&ulfric);
+  REQUIRE_FALSE(membership());
+  REQUIRE(membership(0x50920) == -1);
+  REQUIRE(membership(0x10e8ac) == -1);
+  ulfric.AddToFaction({FormDesc(0xff0ab,"Skyrim.esm"),-1});
+  groups.emplace(&ulfric,group);
+  REQUIRE(membership() == -1);
+  groups.erase(&ulfric);
+  REQUIRE(membership() == -1);
 }

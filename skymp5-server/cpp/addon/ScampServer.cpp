@@ -1,5 +1,8 @@
 #include "CampaignReferenceFactory.h"
+#include "CampaignReferenceBinding.h"
 #include "ScampServer.h"
+#include "HelgenProcessionInterest.h"
+#include <cmath>
 
 #include "Bot.h"
 #include "CampaignVisibilityBarrier.h"
@@ -176,6 +179,8 @@ Napi::Object ScampServer::Init(Napi::Env env, Napi::Object exports)
                      &ScampServer::GetPersonalChangedInterior),
       InstanceMethod("hasPersonalCampaignStage",
                      &ScampServer::HasPersonalCampaignStage),
+      InstanceMethod("setHelgenProcessionRoster", &ScampServer::SetHelgenProcessionRoster),
+      InstanceMethod("moveHelgenProcession", &ScampServer::MoveHelgenProcession),
       InstanceMethod("setCampaignDoorRouter",
                      &ScampServer::SetCampaignDoorRouter),
       InstanceMethod("setCampaignVisibilityCallbacks",
@@ -2342,6 +2347,147 @@ bool ScampServer::StorySaveReady(uint32_t actor)
     throw std::runtime_error("Story save was abandoned");
   storySaves.erase(it);
   return true;
+}
+
+// These are trusted server APIs. The adapter derives every ID and transform
+// from a released party roster and its server-owned route.
+Napi::Value ScampServer::SetHelgenProcessionRoster(const Napi::CallbackInfo& info)
+{
+  try {
+    using namespace HelgenProcessionInterest;
+    auto& world = partOne->worldState;
+    auto owner = world.LookupFormByIdNoLoad(ProbeFormId(info[0]));
+    auto* actor = owner ? owner->AsActor() : nullptr;
+    if (!actor || !info[1].IsArray())
+      throw std::invalid_argument("Invalid procession owner or roster");
+    auto entries = info[1].As<Napi::Array>();
+    auto& groups = Groups();
+    if (!entries.Length()) {
+      auto old = Find(*actor);
+      if (old && old->owner.lock() == owner) {
+        for (auto& weak : old->members)
+          if (auto member = weak.lock())
+            groups.erase(member.get());
+        for (auto& weak : old->members)
+          if (auto member = weak.lock())
+            member->AsObjectReference()->ForceSubscriptionsUpdate();
+      }
+      return info.Env().Undefined();
+    }
+    for (auto it = groups.begin(); it != groups.end();) {
+      if (it->second->owner.expired())
+        it = groups.erase(it);
+      else
+        ++it;
+    }
+    if (entries.Length() > 80 || groups.count(actor))
+      throw std::invalid_argument("Invalid or repeated procession roster");
+    auto group = std::make_shared<Group>();
+    group->owner = owner;
+    group->phase = "campaign:" + std::to_string(owner->GetFormId()) + ":helgen";
+    std::set<uint32_t> unique;
+    for (uint32_t i = 0; i < entries.Length(); ++i) {
+      auto id = ProbeFormId(entries.Get(i));
+      auto form = world.LookupFormByIdNoLoad(id);
+      auto* ref = form ? form->AsObjectReference() : nullptr;
+      if (id < 0xff000000 || !ref || ref->IsDeleted() || ref->IsDisabled() ||
+          ref->GetCellOrWorld() != FormDesc::Tamriel() || groups.count(ref) ||
+          !unique.insert(id).second)
+        throw std::invalid_argument("Invalid private procession participant");
+      if (ref->GetBaseId() == 7) {
+        auto arrival = nlohmann::json::parse(ref->GetDynamicFields()
+          .GetValueDump("private.boyhouse.helgenWagonArrival"));
+        if (!ref->AsActor() || (!ref->GetWorldInstance().empty() && ref->GetWorldInstance() != group->phase) ||
+            !arrival.is_object() || arrival.value("status", "") != "pending" ||
+            arrival.value("owner", 0u) != owner->GetFormId())
+          throw std::invalid_argument("Player is not enrolled in this procession");
+      } else if (ref->GetWorldInstance() != group->phase) {
+        throw std::invalid_argument("Procession reference is outside its private phase");
+      }
+      if (ref->GetBaseId() == 0x1414d) {
+        // The owner is still at the shared boarding point here. Context()
+        // intentionally requires an already released, co-located owner.
+        const auto binding = nlohmann::json::parse(ref->GetDynamicFields()
+          .GetValueDump(CampaignReferenceBinding::kProperty));
+        const auto journal = nlohmann::json::parse(actor->GetDynamicFields()
+          .GetValueDump("private.boyhouse.questJournal"));
+        if (binding.is_object() && binding.value("original", "") == "1b131:Skyrim.esm" &&
+            binding.value("owner", "") == FormDesc::FromFormId(actor->GetFormId(),world.espmFiles).ToString() &&
+            binding.value("identity", "") == CampaignReferenceBinding::GetIdentity(*actor) &&
+            (journal.is_null() ||
+            (journal.is_object() && journal.contains("quests") && journal.at("quests").empty())))
+          group->openingJarl = id;
+      }
+      group->members.push_back(form);
+    }
+    if (!unique.count(actor->GetFormId()))
+      throw std::invalid_argument("Missing procession owner");
+    for (auto& weak : group->members)
+      groups.emplace(weak.lock().get(), group);
+    return info.Env().Undefined();
+  } catch (const std::exception& e) {
+    throw Napi::Error::New(info.Env(), e.what());
+  }
+}
+
+Napi::Value ScampServer::MoveHelgenProcession(const Napi::CallbackInfo& info)
+{
+  try {
+    auto& world = partOne->worldState;
+    auto owner = world.LookupFormByIdNoLoad(ProbeFormId(info[0]));
+    auto* actor = owner ? owner->AsActor() : nullptr;
+    if (!actor || !info[1].IsArray())
+      throw std::invalid_argument("Invalid private procession frame");
+    auto group = HelgenProcessionInterest::Find(*actor);
+    auto entries = info[1].As<Napi::Array>();
+    if (!group || group->owner.lock() != owner || entries.Length() != group->members.size())
+      throw std::invalid_argument("Missing complete private procession roster");
+    struct Entry
+    {
+      std::shared_ptr<MpForm> form;
+      NiPoint3 pos, rot;
+      bool crossing;
+    };
+    std::vector<Entry> moves;
+    std::set<uint32_t> seen;
+    auto chunk = [](float n) { return static_cast<int16_t>(n / 4096); };
+    for (uint32_t i = 0; i < entries.Length(); ++i) {
+      auto row = NapiHelper::ExtractObject(entries.Get(i), "frame row");
+      auto id = ProbeFormId(row.Get("id"));
+      auto form = world.LookupFormByIdNoLoad(id);
+      auto* ref = form ? form->AsObjectReference() : nullptr;
+      if (!ref || ref->GetWorldInstance() != group->phase ||
+          HelgenProcessionInterest::Find(*ref) != group || !seen.insert(id).second ||
+          ref->GetCellOrWorld() != FormDesc::Tamriel() || ref->IsDeleted() ||
+          ref->IsDisabled() || ref->UsesCampaignMovement())
+        throw std::invalid_argument("Stale private procession frame");
+      ref->RequireCampaignSpatialMutation();
+      auto pos = NapiHelper::ExtractNiPoint3(row.Get("pos"), "position");
+      auto rot = NapiHelper::ExtractNiPoint3(row.Get("rot"), "angle");
+      if (!(std::abs(pos.x) < 100000 && std::abs(pos.y) < 200000 && std::abs(pos.z) < 100000 &&
+            std::abs(rot.x) <= 360 && std::abs(rot.y) <= 360 && std::abs(rot.z) <= 360))
+        throw std::invalid_argument("Invalid procession coordinates");
+      auto before = ref->GetPos();
+      moves.push_back({form,pos,rot,chunk(before.x) != chunk(pos.x) || chunk(before.y) != chunk(pos.y)});
+    }
+    // Reindex the full frame before firing any subscription callbacks.
+    auto& grid = *world.GetGrids().at(0x3c).grid;
+    for (auto& move : moves) {
+      auto* ref = move.form->AsObjectReference();
+      ref->SetPosAndAngleSilent(move.pos, move.rot);
+      if (move.crossing)
+        grid.Move(ref, chunk(move.pos.x), chunk(move.pos.y));
+    }
+    for (auto& move : moves) {
+      auto* ref = move.form->AsObjectReference();
+      if (move.crossing && ref->GetWorldInstance() == group->phase &&
+          world.LookupFormByIdNoLoad(ref->GetFormId()) == move.form)
+        ref->ForceSubscriptionsUpdate();
+    }
+    return info.Env().Undefined();
+  } catch (const std::exception& e) {
+    throw Napi::Error::New(info.Env(), e.what());
+  }
 }
 
 Napi::Value ScampServer::SetCampaignSceneFacingCapability(

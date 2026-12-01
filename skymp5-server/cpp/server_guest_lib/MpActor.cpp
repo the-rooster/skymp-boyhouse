@@ -2,6 +2,7 @@
 #include "ActiveMagicEffectsMap.h"
 #include "ActorValues.h"
 #include "CampaignFactionApi.h"
+#include "HelgenProcessionInterest.h"
 #include "CampaignReferenceBinding.h"
 #include "ChangeFormGuard.h"
 #include "ClientEffectContext.h"
@@ -455,6 +456,15 @@ std::string MpActor::GetCampaignFactionsJson() const
     if (!id || !ranks.emplace(id, static_cast<int>(faction.rank)).second)
       throw std::runtime_error("Invalid or duplicate campaign faction form");
   }
+  // DialogueWindhelm alias 0 fills Ulfric (ALUA) and grants three ALFCs.
+  // A new game already contains those native memberships. Express
+  // it on the temporary presentation only; the original private faction rows
+  // (including any explicit differing rank) survive cancellation and exit.
+  if (auto ride = HelgenProcessionInterest::Find(*this);
+      ride && ride->openingJarl == GetFormId() && GetWorldInstance() == ride->phase &&
+      std::is_permutation(saved->begin(), saved->end(), base.begin(), base.end()))
+    for (const auto faction : { 0x50920u, 0xff0abu, 0x10e8acu })
+      ranks.insert_or_assign(faction, 0);
   auto result = nlohmann::json::array();
   for (const auto& [id, rank] : ranks)
     result.push_back(

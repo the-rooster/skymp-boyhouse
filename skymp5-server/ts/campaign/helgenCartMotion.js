@@ -1,6 +1,7 @@
 "use strict";
 
 const { randomBytes } = require("node:crypto");
+const {frameRows,landingAt} = require("./helgenProcession");
 const carts = [
   {original:0xb9df3, baseId:0x75c16, kind:"object"},
   {original:0xbb970, baseId:0x75c16, kind:"object"},
@@ -77,17 +78,23 @@ class HelgenCartMotion {
 
   hasSample(owner) {
     const run = this.participants.get(owner);
-    return run?.owner === owner && run.sequence > 0;
+    return run?.owner === owner && (run.version === 4 ? run.viewers.every(v => v.seen > 0) : run.sequence > 0);
+  }
+
+  atDestination(owner) {
+    const run = this.participants.get(owner);
+    return run?.owner === owner && run.terminalSequence > 0 && run.viewers.every(v => v.seen >= run.terminalSequence);
   }
 
   begin(owner) {
     const boarding = this.api.onboarding?.(owner);
     if (boarding && boarding.phase !== "boarding") throw Error("The wagon arrival is not boarding");
     const state = boarding?.roster ?? this.authority.snapshot(owner);
-    const convoy = state.members.length > 4 && this.api.parked?.(owner) === true;
-    const seats = seatsForParty(owner,state,convoy);
+    const rig = boarding?.rig;
+    const convoy = state.members.length > 4 && (!!rig || this.api.parked?.(owner) === true);
+    const seats = rig?.seats ?? seatsForParty(owner,state,convoy);
     if (!boarding && this.api.hasArrived(owner)) throw Error("The Helgen wagon has already arrived");
-    const required = [...carts, ...seats.filter(seat => seat.slot > 0 && (!convoy || seat.cart === 0))
+    const required = rig?.refs ?? [...carts, ...seats.filter(seat => seat.slot > 0 && (!convoy || seat.cart === 0))
       .map(seat => prisoners[seat.slot-1])];
     const area = this.api.area(owner);
     if (area !== "helgen_cart_test" && area !== "helgen") throw Error("Party is outside the Helgen carriage area");
@@ -100,7 +107,7 @@ class HelgenCartMotion {
     if (convoy && (area !== "helgen" || !Array.isArray(extras) || extras.length !== Math.ceil((seats.length-4)/4) ||
         !extras.every(dynamicId) || new Set(extras).size !== extras.length))
       throw Error("The parked rehearsal is missing its reserved overflow wagons");
-    const run = {id:randomBytes(16).toString("hex"), version:convoy ? 3 : 2, owner, seats, area, instance, boarding, required, extras:[...extras], viewers:[], bindings:[], halted:false,
+    const run = {id:randomBytes(16).toString("hex"), version:rig ? 4 : convoy ? 3 : 2, rig, owner, seats, area, instance, boarding, required, extras:[...extras], viewers:[], bindings:[], halted:false,
       created:this.now(), lastTime:0, sequence:0, positions:[], stopped:false};
     for (const {actor} of seats) {
       if (this.participants.has(actor) || !this.authority.canObserveScene(actor,owner))
@@ -110,9 +117,10 @@ class HelgenCartMotion {
       const m = view?.manifest;
       if (!m || m.actor !== actor || m.campaignOwner !== owner || m.instance !== instance ||
           !/^[a-f0-9]{32}$/.test(m.identity) || view.release.helgenCartVersion !== 2 ||
-          (convoy && view.release.helgenConvoyVersion !== 1))
+          (rig ? view.release.helgenProcessionVersion !== 1 : convoy && view.release.helgenConvoyVersion !== 1))
         throw Error("Each rider needs a released, seat-compatible private projection");
       const bindings = privateBindings(m, required);
+      if (rig && bindings.some((id,i) => id !== rig.bindings[i])) throw Error("Procession projection differs from its staged cast");
       if (convoy && extras.some(id => seats.some(s => s.actor === id) || m.references.some(r => r.copy === id)))
         throw Error("An overflow wagon cannot be a player or an original quest reference");
       if (bindings.some(copy => seats.some(seat => seat.actor === copy)) ||
@@ -122,12 +130,12 @@ class HelgenCartMotion {
       if (!memberCurrent) throw Error("Guest party membership is not live");
       run.identity = m.identity;
       run.bindings = bindings;
-      run.viewers.push({actor,user,release:view.release,memberCurrent,ready:false});
+      run.viewers.push({actor,user,release:view.release,memberCurrent,ready:false,seen:0});
     }
     const copies = [...run.bindings.slice(0,carts.length),...run.extras];
     run.origin = copies.map(copy => this.api.position(copy));
     if (!run.origin.every(vector)) throw Error("Missing carriage placement");
-    if (convoy) {
+    if (convoy && !rig) {
       run.parkedPoses = copies.map((copy,i) => [run.origin[i],this.api.location(copy).rot]);
       if (!run.parkedPoses.every(pose => vector(pose[1]))) throw Error("Invalid parked carriage rotation");
     }
@@ -136,7 +144,8 @@ class HelgenCartMotion {
     for (const v of run.viewers) this.participants.set(v.actor,run);
     try {
       if (!this.current(run)) throw Error("Cart party or bindings changed during admission");
-      for (const v of run.viewers) this.send(run,v,"begin",{owner,copies,seats});
+      const plan = rig ? {teams:rig.teams,cast:rig.cast,...rig.route.frame(0)} : {};
+      for (const v of run.viewers) this.send(run,v,"begin",{owner,copies,seats,...plan});
     } catch (error) { this.stop(run); throw error; }
     return {cancel:() => this.stop(run), arrive:() => this.arrive(run)};
   }
@@ -153,11 +162,11 @@ class HelgenCartMotion {
       run.nextQuestCheck = now + 250;
     }
     if (run.area === "helgen" && !run.boarding && !run.questCurrent) return false;
-    const currentSeats = seatsForParty(run.owner, run.boarding?.roster ?? this.authority.snapshot(run.owner),run.version === 3);
+    const currentSeats = run.rig?.seats ?? seatsForParty(run.owner, run.boarding?.roster ?? this.authority.snapshot(run.owner),run.version === 3);
     if (currentSeats.length !== run.seats.length ||
         currentSeats.some((seat,i) => seat.actor !== run.seats[i].actor || seat.slot !== run.seats[i].slot || seat.cart !== run.seats[i].cart))
       return false;
-    if (run.version === 3 && !this.api.currentExtraWagons(run.owner,run.extras)) return false;
+    if (run.extras.length && !this.api.currentExtraWagons(run.owner,run.extras)) return false;
     return run.viewers.every(v => v.memberCurrent() && this.projection.isReleased(v.user,v.release) &&
       this.authority.canObserveScene(v.actor,run.owner)) &&
       run.bindings.every((copy,i) => this.api.enabledPrivateReference(copy,run.owner,run.identity,run.required[i],run.instance));
@@ -188,6 +197,7 @@ class HelgenCartMotion {
       try { this.landTestPrisoners(run); }
       catch (error) { this.stop(run); throw error; }
     }
+    if (run.rig && !this.atDestination(run.owner)) return false;
     this.stop(run,"arrived");
     return true;
   }
@@ -229,9 +239,13 @@ class HelgenCartMotion {
     run.stopped = true;
     this.runs.delete(run.id);
     for (const v of run.viewers) this.participants.delete(v.actor);
+    const displaced = reason === "arrived" && run.rig ? run.rig.displaced.map(({actor,cart,slot}) => {
+      const loc = landingAt(run.frame.poses[cart],slot);
+      return {actor,pos:loc.pos,rot:loc.rot};
+    }) : undefined;
     for (const v of run.viewers) {
       try {
-        if (this.projection.isReleased(v.user,v.release)) this.send(run,v,"stop",{reason});
+        if (this.projection.isReleased(v.user,v.release)) this.send(run,v,"stop",{reason,...(displaced ? {displaced} : {})});
       } catch { /* The local watchdog also releases the run. */ }
     }
   }
@@ -241,6 +255,14 @@ class HelgenCartMotion {
     const v = run?.viewers.find(viewer => viewer.user === user);
     if (!v || p.version !== run.version || p.epoch !== v.release.token) return;
     try {
+      if (run.rig && p.op === "seen") {
+        if (v.ready && Number.isSafeInteger(p.sequence) && p.sequence > v.seen && p.sequence <= run.sequence &&
+            this.projection.isReleased(user,v.release) && v.memberCurrent()) {
+          v.seen = p.sequence;
+          v.lastSeenAt = this.now();
+        }
+        return;
+      }
       if (!this.current(run)) { this.stop(run); return; }
       if (p.op === "failed") { this.stop(run); return; }
       if (p.op === "ready") {
@@ -249,13 +271,23 @@ class HelgenCartMotion {
         if (run.viewers.every(viewer => viewer.ready)) {
           if (run.area === "helgen" && !run.boarding && this.api.hasArrived(run.owner)) { this.stop(run); return; }
           run.lastTime = this.now();
+          if (run.rig) {
+            run.driving = true;
+            run.startedAt = run.lastTime;
+            for (const viewer of run.viewers) {
+              viewer.lastSeenAt = run.lastTime;
+              this.send(run,viewer,"drive",{moving:true});
+            }
+            this.advanceProcession(run);
+            return;
+          }
           this.send(run,run.viewers.find(viewer => viewer.actor === run.owner),"drive",
             this.api.parked?.(run.owner) ? {parked:true} : {});
           this.haltIfStopped(run);
         }
         return;
       }
-      if (v.actor !== run.owner || !run.viewers.every(viewer => viewer.ready) || p.op !== "sample" ||
+      if (run.rig || v.actor !== run.owner || !run.viewers.every(viewer => viewer.ready) || p.op !== "sample" ||
           !Number.isSafeInteger(p.sequence) || p.sequence <= run.sequence || !Array.isArray(p.poses) ||
           p.poses.length !== run.origin.length) return;
       const now = this.now(), delta = now - run.lastTime;
@@ -275,15 +307,40 @@ class HelgenCartMotion {
     } catch { this.stop(run); }
   }
 
+  advanceProcession(run) {
+    const now = this.now();
+    if (!run.driving) {
+      if (now-run.created > 60000) throw Error("Carriage team boarding timed out");
+      return;
+    }
+    if (run.viewers.some(v => now-v.lastSeenAt > 10000))
+      throw Error("A procession renderer stopped acknowledging frames");
+    if (run.sequence && now-run.lastTime < 200) return;
+    const elapsed = now-run.startedAt;
+    const terminal = elapsed >= run.rig.route.durationMs;
+    const frame = run.rig.route.frame(elapsed);
+    this.api.move(run.owner,frameRows(run.rig,frame,terminal));
+    run.frame = frame;
+    run.lastTime = now;
+    run.sequence++;
+    if (terminal && !run.terminalSequence) run.terminalSequence = run.sequence;
+    for (const viewer of run.viewers) this.send(run,viewer,"pose",{sequence:run.sequence,...frame});
+    this.haltIfStopped(run);
+  }
+
   poll() {
     for (const run of this.runs.values()) {
       try {
         if (!this.current(run,true)) this.stop(run);
+        else if (run.rig) this.advanceProcession(run);
         else if (run.area === "helgen" && !run.boarding && this.api.hasArrived(run.owner)) {
           if (!this.arrive(run)) this.stop(run);
         } else if (run.lastTime ? this.now()-run.lastTime > 3000 : this.now()-run.created > 10000) this.stop(run);
         else this.haltIfStopped(run);
-      } catch { this.stop(run); }
+      } catch (error) {
+        if (run.rig) console.error("Helgen procession interrupted",run.owner,error);
+        this.stop(run);
+      }
     }
   }
 }

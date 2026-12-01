@@ -1,4 +1,5 @@
 #include "ActionListener.h"
+#include "HelgenProcessionInterest.h"
 #include "AnimationSystem.h"
 #include "CampaignMovement.h"
 #include "CampaignReferenceBinding.h"
@@ -309,6 +310,11 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
     return;
   auto* actor = context->actor->AsActor();
   auto* requester = context->requester->AsActor();
+  // During the moving opening the server owns vehicle, cast and rider
+  // positions. Delayed ordinary packets must not pull actors off the route.
+  if (auto ride = HelgenProcessionInterest::Find(*actor);
+      ride && actor->GetWorldInstance() == ride->phase)
+    return;
   const auto currentPos = actor->GetPos();
   const auto currentRot = actor->GetAngle();
   const auto currentCellOrWorld = actor->GetCellOrWorld();
