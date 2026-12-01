@@ -39,6 +39,7 @@ function fixture() {
     const record={baseDesc:server.getDescFromId(baseId),worldInstance:phase,worldOrCellDesc:"3c:Skyrim.esm",isDisabled:i%2===1,
       locationalData:{...road,pos:[22400+i*50,-94000,13905]},[binding]:{
         owner:server.getDescFromId(first),original:server.getDescFromId(original)}};
+    if (original===0x2bfa2) record.isDisabled=false;
     if (original===0x1b131) record.worldOrCellDesc=record.locationalData.cellOrWorldDesc="1677c:Skyrim.esm";
     records.set(copy,record); saved.set(copy,structuredClone(record));
   }
@@ -61,6 +62,10 @@ test("only pending characters join the wagon, restore private placements, and re
   for(let i=0;i<5;i++)driver.poll();
   assert.equal(driver.groups.get(first).phase,"seated");
   assert.ok(f.records.get(first)[staging]);
+  const hadvar=copy0+refs.findIndex(r=>r.original===0x2bfa2);
+  assert.equal(f.records.get(hadvar).isDisabled,true);
+  assert.ok(!driver.groups.get(first).rig.cast.some(row=>row.actor===hadvar));
+  assert.deepEqual(f.records.get(hadvar).locationalData,f.saved.get(hadvar).locationalData);
   assert.deepEqual(f.records.get(veteran),veteranBefore);
   f.setTime(route.durationMs);driver.poll();assert.equal(driver.groups.get(first).phase,"halted");
   f.setTime(route.durationMs+8000);driver.poll();assert.equal(f.arrived(),true);
@@ -169,4 +174,16 @@ test("a released procession advances only from server time and waits for each ri
   assert.equal(events.filter(e=>e.op==="halt").length,2);
   group.phase="dismount";assert.ok(lease.arrive());
   assert.equal(events.filter(e=>e.op==="stop" && e.reason==="arrived" && e.displaced.length===2).length,2);
+});
+
+
+test("a pre-truce interrupted ride restores its original cast without modifying Hadvar",()=>{
+  const f=fixture(), initial=f.create(); initial.launch([first,second]);initial.poll();
+  const actor=f.records.get(first), snapshot=actor[staging];
+  const hadvar=snapshot.refs.find(r=>r.original===0x2bfa2);
+  actor[staging]={version:2,refs:snapshot.refs.filter(r=>r!==hadvar)};
+  f.writes.length=0;
+  f.create().beforeSpawn(first,1);
+  assert.equal(actor[staging],null);
+  assert.ok(f.writes.every(([id])=>id!==hadvar.copy));
 });

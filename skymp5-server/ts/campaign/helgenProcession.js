@@ -23,6 +23,9 @@ const refs = [
   ...horses.map(original => ({original,baseId:horseBase,kind:"actor"})),
   ...drivers.map(original => ({original,baseId:driverBase,kind:"actor"})),
   ...passengers.map(ref => ({...ref,kind:"actor"})),
+  // Hadvar is an armed original at the boarding site, outside the carriage
+  // cast. Suppress only his party-private display until its previous state is restored.
+  {original:0x2bfa2,baseId:0x2bf9f,kind:"actor",disabled:true},
 ];
 const tamriel = "3c:Skyrim.esm";
 const location = pose => ({cellOrWorldDesc:tamriel,pos:pose[0],rot:pose[1]});
@@ -83,7 +86,7 @@ function prepareProcession(group,server,overflow,checkpoint) {
   }
   for (const {actor,cart,slot} of [...cast,...displaced])
     place(server,actor,alongside(first.poses[cart],slot),false);
-  for (const copy of copies) server.set(copy,"isDisabled",false);
+  for (const [i,copy] of copies.entries()) server.set(copy,"isDisabled",refs[i].disabled === true);
   overflow.create(group,wagons[0],first.poses.slice(2).map(location),first.horsePoses.slice(2).map(location));
   wagons.push(...overflow.ids(owner));
   teams.push(...(overflow.live.get(owner)?.teams ?? []));

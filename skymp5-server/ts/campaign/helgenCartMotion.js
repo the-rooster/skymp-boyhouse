@@ -49,7 +49,7 @@ function privateBindings(manifest, required) {
     const matches = manifest.references.filter(entry => entry.original === ref.original);
     const mapped = matches[0];
     if (matches.length !== 1 || mapped.kind !== ref.kind || mapped.baseId !== ref.baseId ||
-        mapped.disabled || mapped.deleted || !dynamicId(mapped.copy))
+        Boolean(mapped.disabled) !== (ref.disabled === true) || mapped.deleted || !dynamicId(mapped.copy))
       throw Error("Missing enabled private carriage or prisoner");
     return mapped.copy;
   });

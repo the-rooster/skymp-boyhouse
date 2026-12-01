@@ -4,6 +4,9 @@
 
 #include "GetBaseActorValues.h"
 #include "HitMessage.h"
+#include "HelgenProcessionInterest.h"
+#include "HostMessage.h"
+#include "ChangeValuesMessage.h"
 #include "PacketParser.h"
 #include "libespm/Loader.h"
 
@@ -244,4 +247,73 @@ TEST_CASE("checking weapon cooldown", "[Hit]")
 
   p.DestroyActor(0xff000000);
   DoDisconnect(p, 0);
+}
+
+TEST_CASE("The private wagon roster suppresses hosting and combat only during its ride",
+          "[Hit][HelgenProcession][HelgenTruce]")
+{
+  auto& p = GetPartOne();
+  constexpr uint32_t riderId = 0xff000000, npcId = 0xff000001;
+  DoConnect(p,0);
+  p.CreateActor(riderId,{},0,0x3c);
+  p.SetUserActor(0,riderId);
+  p.worldState.AddForm(std::make_unique<MpActor>(
+    LocationalData{{},{},FormDesc::Tamriel()},p.CreateFormCallbacks(),0x1414d),npcId);
+  auto& rider = p.worldState.GetFormAt<MpActor>(riderId);
+  auto& npc = p.worldState.GetFormAt<MpActor>(npcId);
+  auto group = std::make_shared<HelgenProcessionInterest::Group>();
+  group->owner = p.worldState.LookupFormByIdNoLoad(riderId);
+  group->phase = "campaign:"+std::to_string(riderId)+":helgen";
+  for (auto* member : {&rider,&npc}) {
+    group->members.push_back(p.worldState.LookupFormByIdNoLoad(member->GetFormId()));
+    HelgenProcessionInterest::Groups()[member] = group;
+  }
+  const auto marked = [](MpActor& actor) {
+    CreateActorMessage m;
+    actor.VisitProperties(m,VisitPropertiesMode::All);
+    return std::any_of(m.customPropsJsonDumps.begin(),m.customPropsJsonDumps.end(),[](const auto& prop){
+      return prop.propName == "helgenProcessionNpc" && prop.propValueJsonDump == "true";
+    });
+  };
+  REQUIRE_FALSE(marked(npc));
+  npc.SetWorldInstance(group->phase);
+  REQUIRE(marked(npc));
+  REQUIRE_FALSE(HelgenProcessionInterest::Active(rider));
+  rider.SetWorldInstance(group->phase);
+  REQUIRE(HelgenProcessionInterest::Active(rider));
+  REQUIRE_FALSE(marked(rider));
+  RawMessageData raw{};
+  raw.userId=0;
+  HostMessage host;
+  host.remoteId=npcId;
+  p.GetActionListener().OnHostAttempt(raw,host);
+  REQUIRE_FALSE(p.worldState.hosters.contains(npcId));
+  HitMessage hit;
+  hit.data.aggressor=0x14;
+  hit.data.target=npcId;
+  hit.data.source=0x0001397e;
+  rider.AddItem(hit.data.source,1);
+  Equipment eq;
+  eq.inv.entries.push_back(Inventory::Entry(hit.data.source,1,kExtraWornTrue));
+  rider.SetEquipment(eq);
+  p.Messages().clear();
+  p.GetActionListener().OnHit(raw,hit);
+  REQUIRE(p.Messages().empty());
+  REQUIRE(npc.GetActorValues().healthPercentage==1.f);
+  ChangeValuesMessage values;
+  values.data.health=0.25f;
+  p.GetActionListener().OnChangeValues(raw,values);
+  REQUIRE(rider.GetActorValues().healthPercentage==1.f);
+  for (auto* member : {&rider,&npc}) HelgenProcessionInterest::Groups().erase(member);
+  REQUIRE_FALSE(marked(npc));
+  rider.SetWorldInstance("");
+  npc.SetWorldInstance("");
+  REQUIRE_FALSE(HelgenProcessionInterest::Active(npc));
+  hit.data.target=0x14;
+  rider.SetLastHitTime(riderId,std::chrono::steady_clock::now()-10s);
+  p.GetActionListener().OnHit(raw,hit);
+  REQUIRE(rider.GetActorValues().healthPercentage < 1.f);
+  p.DestroyActor(npcId);
+  p.DestroyActor(riderId);
+  DoDisconnect(p,0);
 }

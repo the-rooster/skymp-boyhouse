@@ -70,7 +70,7 @@ class HelgenWagonOnboarding {
     if (server.get(owner,staging)) throw Error("The previous wagon staging still needs restoration");
     const refs = copies.map((copy,i) => ({copy,original:originals[i].original,
       disabled:server.get(copy,"isDisabled"),location:server.get(copy,"locationalData")}));
-    server.set(owner,staging,{version:2,refs});
+    server.set(owner,staging,{version:3,refs});
   }
 
   restore(owner) {
@@ -78,9 +78,11 @@ class HelgenWagonOnboarding {
     if (!record) return;
     // Legacy parked rides saved a variable prefix of two carts and up to three
     // prisoners. The new record also covers horses, drivers and remaining cast.
-    const moving = record.version === 2;
+    const moving = record.version === 2 || record.version === 3;
     const refs = moving ? record.refs : record;
-    const originals = moving ? processionRefs.map(r => r.original) : helgenCartOriginals;
+    // The first moving release staged only its actual cast. Version 3 also
+    // checkpoints Hadvar's private visibility; his location never changes.
+    const originals = moving ? processionRefs.filter(r => record.version === 3 || !r.disabled).map(r => r.original) : helgenCartOriginals;
     if (!Array.isArray(refs) || refs.length < 2 || refs.length > originals.length ||
         (moving && refs.length !== originals.length)) throw Error("Invalid wagon placement recovery record");
     for (const [i,ref] of refs.entries()) {
@@ -91,7 +93,7 @@ class HelgenWagonOnboarding {
         throw Error("The wagon recovery record no longer identifies its original private reference");
     }
     for (const [i,ref] of refs.entries()) {
-      if (moving || i >= 2) place(server,ref.copy,ref.location,i < 2);
+      if (moving ? !processionRefs[i].disabled : i >= 2) place(server,ref.copy,ref.location,i < 2);
       server.set(ref.copy,"isDisabled",ref.disabled);
     }
     server.set(owner,staging,null);

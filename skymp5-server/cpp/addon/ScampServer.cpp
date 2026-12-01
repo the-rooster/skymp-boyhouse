@@ -2368,9 +2368,13 @@ Napi::Value ScampServer::SetHelgenProcessionRoster(const Napi::CallbackInfo& inf
         for (auto& weak : old->members)
           if (auto member = weak.lock())
             groups.erase(member.get());
-        for (auto& weak : old->members)
-          if (auto member = weak.lock())
+        for (auto& weak : old->members) {
+          if (auto member = weak.lock()) {
+            if (auto* npc = member->AsActor(); npc && npc->GetWorldInstance() == old->phase)
+              PublishNpcMarker(*npc, false);
             member->AsObjectReference()->ForceSubscriptionsUpdate();
+          }
+        }
       }
       return info.Env().Undefined();
     }
@@ -2424,6 +2428,12 @@ Napi::Value ScampServer::SetHelgenProcessionRoster(const Napi::CallbackInfo& inf
       throw std::invalid_argument("Missing procession owner");
     for (auto& weak : group->members)
       groups.emplace(weak.lock().get(), group);
+    for (const auto& weak : group->members) {
+      if (auto form = weak.lock()) {
+        if (auto* npc = form->AsActor(); npc && npc->GetWorldInstance() == group->phase)
+          PublishNpcMarker(*npc, true);
+      }
+    }
     return info.Env().Undefined();
   } catch (const std::exception& e) {
     throw Napi::Error::New(info.Env(), e.what());

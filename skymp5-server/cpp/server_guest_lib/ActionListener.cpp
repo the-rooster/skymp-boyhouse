@@ -312,8 +312,7 @@ void ActionListener::OnUpdateMovement(const RawMessageData& rawMsgData,
   auto* requester = context->requester->AsActor();
   // During the moving opening the server owns vehicle, cast and rider
   // positions. Delayed ordinary packets must not pull actors off the route.
-  if (auto ride = HelgenProcessionInterest::Find(*actor);
-      ride && actor->GetWorldInstance() == ride->phase)
+  if (HelgenProcessionInterest::Active(*actor))
     return;
   const auto currentPos = actor->GetPos();
   const auto currentRot = actor->GetAngle();
@@ -575,7 +574,11 @@ void ActionListener::OnUpdateAnimation(const RawMessageData& rawMsgData,
     return;
   }
 
-  auto targetActor = SendToNeighbours(msg.idx, rawMsgData);
+  const auto context = AuthorizeActorUpdate(msg.idx, rawMsgData.userId);
+  if (!context || HelgenProcessionInterest::Active(*context->actor->AsActor()))
+    return;
+  auto* targetActor = PublishToNeighbours(*context, rawMsgData.unparsed,
+                                           rawMsgData.unparsedLength, false);
 
   if (!targetActor) {
     return;
@@ -999,6 +1002,9 @@ void ActionListener::OnPlayerBowShot(const RawMessageData& rawMsgData,
                          rawMsgData.userId);
   }
 
+  if (HelgenProcessionInterest::Active(*ac))
+    return;
+
   auto worldState = ac->GetParent();
   if (!worldState) {
     return;
@@ -1086,7 +1092,9 @@ void ActionListener::OnHostAttempt(const RawMessageData& rawMsgData,
   }
 
   auto& remote = partOne.worldState.GetFormAt<MpObjectReference>(remoteId);
-  if (!me->SharesWorldInstance(remote)) {
+  // The vehicle controller owns these actors. HostStart would release them
+  // to ordinary NPC AI and immediately equip their best combat weapon.
+  if (!me->SharesWorldInstance(remote) || HelgenProcessionInterest::Active(remote)) {
     return;
   }
 
@@ -1227,7 +1235,8 @@ void ActionListener::OnChangeValues(const RawMessageData& rawMsgData,
     float newVal = *inputVal;
 
     if (av == espm::ActorValue::Health) {
-      newVal = CropHealthRegeneration(newVal, timeAfterRegeneration, actor);
+      newVal = HelgenProcessionInterest::Active(*actor) && newVal < currentVal
+        ? currentVal : CropHealthRegeneration(newVal, timeAfterRegeneration, actor);
     } else if (av == espm::ActorValue::Magicka) {
       newVal = CropMagickaRegeneration(newVal, timeAfterRegeneration, actor);
     }
@@ -1475,7 +1484,8 @@ void ActionListener::OnHit(const RawMessageData& rawMsgData,
   }
 
   if (!myActor->SharesWorldInstance(*aggressor) ||
-      !aggressor->SharesWorldInstance(*targetRef)) {
+      !aggressor->SharesWorldInstance(*targetRef) ||
+      HelgenProcessionInterest::Active(*aggressor) || HelgenProcessionInterest::Active(*targetRef)) {
     return;
   }
 
@@ -1567,7 +1577,8 @@ void ActionListener::OnUpdateAnimVariables(
     throw std::runtime_error("Unable to change values without Actor attached");
   }
 
-  SendToNeighbours(myActor->idx, rawMsgData);
+  if (!HelgenProcessionInterest::Active(*myActor))
+    SendToNeighbours(myActor->idx, rawMsgData);
 }
 
 void ActionListener::OnSpellCast(const RawMessageData& rawMsgData,
@@ -1605,14 +1616,15 @@ void ActionListener::OnSpellCast(const RawMessageData& rawMsgData,
     spellCastData.target = myActor->GetFormId();
   }
 
-  if (!myActor->SharesWorldInstance(*caster)) {
+  if (!myActor->SharesWorldInstance(*caster) || HelgenProcessionInterest::Active(*caster)) {
     return;
   }
   const auto spellTarget =
     partOne.worldState.LookupFormById(spellCastData.target);
   const auto targetReference =
     spellTarget ? spellTarget->AsObjectReference() : nullptr;
-  if (targetReference && !caster->SharesWorldInstance(*targetReference)) {
+  if (targetReference && (!caster->SharesWorldInstance(*targetReference) ||
+      HelgenProcessionInterest::Active(*targetReference))) {
     return;
   }
 

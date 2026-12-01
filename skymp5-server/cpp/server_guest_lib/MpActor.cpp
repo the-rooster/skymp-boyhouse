@@ -393,6 +393,15 @@ void MpActor::VisitProperties(CreateActorMessage& message,
 
   MpObjectReference::VisitProperties(message, mode);
 
+  // Set the private, transient witness on the create packet itself so the
+  // renderer can pacify the native actor before enabling its 3D or AI.
+  std::erase_if(message.customPropsJsonDumps, [](const auto& prop) {
+    return prop.propName == HelgenProcessionInterest::npcMarker;
+  });
+  if (baseId != 7 && HelgenProcessionInterest::Active(*this))
+    message.customPropsJsonDumps.push_back({ HelgenProcessionInterest::npcMarker, "true" });
+
+
   if (mode == VisitPropertiesMode::All && IsRaceMenuOpen()) {
     message.props.isRaceMenuOpen = true;
   }
@@ -506,6 +515,18 @@ void MpActor::NotifyCampaignDeath(MpActor& killer, const ActorValues& previous)
   DeathEvent event(this, &killer, previous.healthPercentage,
                    previous.magickaPercentage, previous.staminaPercentage, false);
   event.Fire(GetParent());
+}
+
+void HelgenProcessionInterest::PublishNpcMarker(MpActor& actor, bool active)
+{
+  if (actor.GetBaseId() == 7)
+    return;
+  UpdatePropertyMessage message;
+  message.idx = actor.GetIdx();
+  message.refrId = 0;
+  message.propName = npcMarker;
+  message.dataDump = active ? "true" : "false";
+  SendToCampaignObservers(actor, message);
 }
 
 void MpActor::SendCampaignFactionsUpdate()

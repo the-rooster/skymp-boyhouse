@@ -34,6 +34,15 @@ inline std::shared_ptr<Group> Find(const MpObjectReference& ref)
   }) ? it->second : nullptr;
 }
 
+inline bool Active(const MpObjectReference& ref)
+{
+  const auto group = Find(ref);
+  return group && ref.GetWorldInstance() == group->phase;
+}
+
+inline constexpr const char* npcMarker = "helgenProcessionNpc";
+void PublishNpcMarker(MpActor& actor, bool active);
+
 inline void Include(const MpObjectReference& ref, std::set<MpObjectReference*>& nearby)
 {
   auto group = Find(ref);
