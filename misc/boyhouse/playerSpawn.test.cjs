@@ -167,7 +167,7 @@ test('a replacement arriving during generated loading positions the new snapshot
 
 test('a returning escape loads its own native save even with another player already in world', () => {
   const f = fixture(), key = 'a'.repeat(32), message = spawn();
-  message.props.nativeHelgenCheckpointKey = key;
+  message.customPropsJsonDumps.push({propName: 'nativeHelgenCheckpointKey', propValueJsonDump: JSON.stringify(key)});
   const gen = f.service.request(message);
   f.update(); f.tick(500);
   assert.deepEqual(f.loads, [['escape', key]]); assert.equal(f.ready.length, 0);
@@ -179,11 +179,11 @@ test('a returning escape loads its own native save even with another player alre
 
 test('a changed character key during escape load needs its own completed save', () => {
   const f = fixture(), a = spawn(1), b = spawn(2);
-  a.props.nativeHelgenCheckpointKey = 'a'.repeat(32);
-  b.props.nativeHelgenCheckpointKey = 'b'.repeat(32);
+  for (const [msg, key] of [[a, 'a'], [b, 'b']])
+    msg.customPropsJsonDumps.push({propName: 'nativeHelgenCheckpointKey', propValueJsonDump: JSON.stringify(key.repeat(32))});
   f.service.request(a); f.tick(500); f.native('preLoadGame'); f.service.request(b);
   f.message('gameLoad', { isCausedBySkyrimPlatform: true }); f.arrive(b); f.tick(500);
-  assert.deepEqual(f.loads, [['escape', a.props.nativeHelgenCheckpointKey], ['escape', b.props.nativeHelgenCheckpointKey]]);
+  assert.deepEqual(f.loads, [['escape', 'a'.repeat(32)], ['escape', 'b'.repeat(32)]]);
   assert.equal(f.ready.length, 0);
 });
 

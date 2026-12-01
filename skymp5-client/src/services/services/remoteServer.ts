@@ -479,7 +479,7 @@ export class RemoteServer extends ClientListener {
     }
 
     msg.customPropsJsonDumps.forEach(element => {
-      if (element.propName === campaignFactionsProperty) return;
+      if (element.propName === campaignFactionsProperty || element.propName === 'nativeHelgenCheckpointKey') return;
       let parsed: unknown;
       try {
         parsed = JSON.parse(element.propValueJsonDump);

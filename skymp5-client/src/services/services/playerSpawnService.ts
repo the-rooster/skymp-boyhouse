@@ -24,6 +24,7 @@ interface SpawnState {
     sawWorld: boolean;
     presentationApplied: boolean;
     escapeKeyToLoad?: string;
+    escapeKey?: string;
     requireBootstrap?: boolean;
     error?: string;
 }
@@ -78,7 +79,7 @@ export class PlayerSpawnService extends ClientListener {
             if (!event.isCausedBySkyrimPlatform || !ownLoad) this.cancel();
             else if (this.state) {
                 this.escapedWorldKey = loadedKey;
-                const requested = this.state.message.props?.nativeHelgenCheckpointKey;
+                const requested = this.state.escapeKey;
                 this.state.requireBootstrap = loadedKey !== requested;
                 this.state.escapeKeyToLoad = this.state.requireBootstrap ? requested : undefined;
                 // A tick can precede the first update in the loaded world.
@@ -99,20 +100,22 @@ export class PlayerSpawnService extends ClientListener {
             message.transform.worldOrCell > 0xffffffff ||
             ![message.transform.pos, message.transform.rot].every(v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)))
             throw Error('Invalid player spawn transform');
+        const privateKeys = message.customPropsJsonDumps.filter(p => p.propName === 'nativeHelgenCheckpointKey');
+        if (privateKeys.length > 1) throw Error('Duplicate native Helgen save identity');
+        const escapeKey = privateKeys.length ? JSON.parse(privateKeys[0].propValueJsonDump) : undefined;
+        if (escapeKey !== undefined && (typeof escapeKey !== 'string' || !/^[0-9a-f]{32}$/.test(escapeKey)))
+            throw Error('Invalid native Helgen campaign save identity');
         this.cancel();
         const snapshot: CreateActorMessage = JSON.parse(JSON.stringify(message));
         const adopted = this.sp.storage.boyhouseAdoptNativeHelgen === true;
         delete this.sp.storage.boyhouseAdoptNativeHelgen;
-        const escapeKey = snapshot.props?.nativeHelgenCheckpointKey;
-        if (escapeKey !== undefined && (typeof escapeKey !== 'string' || !/^[0-9a-f]{32}$/.test(escapeKey)))
-            throw Error('Invalid native Helgen campaign save identity');
         if (adopted) this.escapedWorldKey = escapeKey;
         const generation = ++this.lifetime.generation;
         const loadoutGeneration = this.controller.lookupListener(PlayerLoadoutService).beginSpawn(snapshot);
         const factionGeneration = this.controller.lookupListener(ActorFactionsService).beginSpawn(snapshot);
         this.state = { generation, message: snapshot, loadoutGeneration, factionGeneration, phase: 'pending', started: Date.now(),
             lastMove: 0, moves: adopted ? 1 : 0, stableSamples: 0, sawWorld: adopted, presentationApplied: false,
-            requireBootstrap: this.escapedWorldKey !== undefined && escapeKey !== this.escapedWorldKey,
+            escapeKey, requireBootstrap: this.escapedWorldKey !== undefined && escapeKey !== this.escapedWorldKey,
             escapeKeyToLoad: escapeKey !== this.escapedWorldKey ? escapeKey : undefined };
         return generation;
     }
