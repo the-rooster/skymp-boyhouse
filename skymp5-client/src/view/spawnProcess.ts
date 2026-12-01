@@ -110,17 +110,15 @@ export class SpawnProcess {
           if (this.reference.processionPeace) this.reference.processionPeace.nextCheck=0;
           const marked = this.processionNpc?.() === true;
           if (this.reference.processionPeace || marked) this.lifetime.setProcessionPeace(this.reference,actor,marked);
-          actor.enableAI(this.originalAI);
-          // Resuming AI can materialize or replace the native AIProcess.
-          // Reapply in the same game update, before the actor can select a target.
-          if (marked && this.originalAI && !this.lifetime.setProcessionPeace(this.reference,actor,true)) {
-            actor.enableAI(false);
-            throw Error('The private carriage actor has no combat guard after AI resume.');
-          }
+          // The named factions of other private cast members may not be installed yet.
+          // The renderer resumes only the crew in the authenticated, released wagon.
+          if (marked) this.reference.carriageSpawnAI=this.originalAI;
+          else actor.enableAI(this.originalAI);
         }
       }, () => {
         const actor = Actor.from(this.resolve());
-        if (actor && this.originalAI !== undefined && actor.isAIEnabled() !== this.originalAI)
+        const expectedAI=this.reference.carriageSpawnAI === undefined ? this.originalAI : false;
+        if (actor && expectedAI !== undefined && actor.isAIEnabled() !== expectedAI)
           throw Error('Native spawn did not restore its original AI state');
         this.callback(this.keyframeApplied);
       });

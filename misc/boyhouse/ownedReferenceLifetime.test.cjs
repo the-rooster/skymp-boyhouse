@@ -131,7 +131,10 @@ test('temporary procession NPCs ignore combat before enable and AI resume, resto
   assert.equal(outsider.Aggression,2); assert.equal(outsider.combat,true);
   actor.Aggression+=3; actor.ignoring=false; actor.combat=true; actor.drawn=true;
   await f.drain(55);
-  assert.equal(complete,true); assert.equal(actor.ai,true); assert.equal(actor.ignoring,true);
+  assert.equal(complete,true); assert.equal(actor.ai,false); assert.equal(lease.carriageSpawnAI,true);
+  // Spawn readiness permits native faction installation, but never hostile AI during that installation.
+  f.lifetime.resumeCarriageAI(lease,f.sp.Game.getFormEx(id),true);
+  assert.equal(actor.ai,true); assert.equal(lease.carriageSpawnAI,undefined); assert.equal(actor.ignoring,true);
   assert.equal(actor.combat,false); assert.equal(actor.drawn,false);
   marked=false;
   f.lifetime.setProcessionPeace(lease,f.sp.Game.getFormEx(id),marked);

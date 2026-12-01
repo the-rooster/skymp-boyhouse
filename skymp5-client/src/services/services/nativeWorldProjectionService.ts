@@ -65,6 +65,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     private controls: ControlLease;
     private seats: HelgenSeats;
     private gateCast: HelgenGateCast;
+    private retiringCast = new Set<OwnedReference>();
     private releaseDraftTeam?: () => void;
 
     constructor(private sp: Sp, private controller: CombinedController) {
@@ -103,6 +104,9 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         this.error = undefined;
         this.view.setFormViewUpdateAllowed(false);
         this.controller.lookupListener(RemoteServer).resetWorldModel();
+        this.owned.state.references.forEach(ref => {
+            if (ref.processionPeace) this.retiringCast.add(ref);
+        });
         this.owned.retireAll();
         this.controller.lookupListener(WorldCleanerService).setProjectionMode(true);
         this.restoreIds = Array.from(this.suppression.state.entries.keys());
@@ -574,6 +578,20 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     }
 
     private update(): void {
+        // The engine adapter's update runs before faction restore and reference disposal.
+        // Freeze the outgoing actors here, before either side of a hostile pair changes factions.
+        if (!this.loading && this.retiringCast.size) {
+            let suspended=0;
+            this.retiringCast.forEach(ref => {
+                if (ref.retired && this.owned.state.references.get(ref.id) === ref &&
+                    this.sp.getReferenceHandle(ref.id) === ref.handle) {
+                    const actor=this.sp.Actor.from(this.sp.Game.getFormEx(ref.id));
+                    if (actor && !actor.isDeleted()) { actor.enableAI(false); ++suspended; }
+                }
+            });
+            this.retiringCast.clear();
+            if (suspended) this.sp.writeLogs('BoyhouseProjection',String(Date.now()),'Suspended retiring carriage actors before faction restoration: '+suspended);
+        }
         if (this.releaseDraftTeam) {
             const release = this.releaseDraftTeam;
             this.releaseDraftTeam = undefined;

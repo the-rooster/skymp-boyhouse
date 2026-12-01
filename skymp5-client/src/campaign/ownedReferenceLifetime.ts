@@ -48,6 +48,7 @@ export interface OwnedReference {
     retired: boolean;
     sceneLook?: boolean;
     processionPeace?: {previous?:boolean; nextCheck:number; aggression?:number; assistance?:number;};
+    carriageSpawnAI?: boolean;
     carriageRestraint?: {previous:boolean; nextWrite:number};
     cartMotion?: boolean;
     sceneFacing?: SceneFacing;
@@ -139,6 +140,20 @@ export class OwnedReferenceLifetime {
         return read() === true;
     }
 
+    resumeCarriageAI(ref:OwnedReference, actor:import('skyrimPlatform').Actor, keepPeace:boolean):void {
+        if (ref.carriageSpawnAI === undefined) return;
+        if (!this.isCurrent(ref) || this.adapter.identity(ref.id) !== ref.handle || actor.getFormID() !== ref.id)
+            throw Error('The carriage actor changed before its AI resumed.');
+        const enabled=ref.carriageSpawnAI;
+        actor.enableAI(enabled);
+        // Enabling AI may allocate a fresh process. Reassert the truce before the next game step.
+        if (actor.isAIEnabled() !== enabled || (keepPeace && enabled && !this.setProcessionPeace(ref,actor,true))) {
+            actor.enableAI(false);
+            throw Error('The private carriage actor could not resume protected AI.');
+        }
+        delete ref.carriageSpawnAI;
+    }
+
     // The engine's Ignore Combat package bit is independent of ordinary
     // Aggression/Assistance values. Keep its original value for this handle.
     setProcessionPeace(ref:OwnedReference, actor:import('skyrimPlatform').Actor, enabled:boolean):boolean {
@@ -146,6 +161,7 @@ export class OwnedReferenceLifetime {
             actor.getFormID() !== ref.id || (enabled && ref.retired)) return false;
         let held = ref.processionPeace;
         if (!enabled) {
+            if (!ref.retired && ref.carriageSpawnAI !== undefined) this.resumeCarriageAI(ref,actor,false);
             if (!held) return true;
             if (held.previous !== undefined) this.adapter.ignoreCombat?.(ref.id,ref.handle,held.previous);
             // A hot reload can retire a copy created by the previous JS release.

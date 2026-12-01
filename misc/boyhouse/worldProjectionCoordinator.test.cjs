@@ -534,7 +534,7 @@ function engineFixture(options = {}) {
       clearLookAt() { valid(); calls.push(['clear-look', id]); },
       getCombatTarget() { valid(); return null; },
       isInCombat() { valid(); return !!state.combat; }, isWeaponDrawn() { valid(); return !!state.drawn; },
-      enableAI(enabled) { valid(); state.aiEnabled=enabled; },
+      enableAI(enabled) { valid(); state.aiEnabled=enabled; }, isAIEnabled() { valid(); return !!state.aiEnabled; },
     stopCombat() { valid(); state.combat=false; }, sheatheWeapon() { valid(); state.drawn=false; },
       tetherToHorse(horse) { valid(); state.horse = horse?.getFormID() ?? 0; },
       translateTo(x,y,z,pitch,roll,yaw,speed) { valid(); assert.ok(speed>0);
@@ -790,9 +790,9 @@ async function movingHelgenFixture(host) {
   function add(original,base,cart) {
     const i=placed.size, copy=0xff010100+i, local=0xff020100+i;
     f.projection.references.push({original,baseId:base,kind:'actor',copy,disabled:false,deleted:false});
-    f.forms.set(local,{handle:700+i,base,actor:true,loaded:true,world:60,x:cart,y:40,z:30,
+    f.forms.set(local,{handle:700+i,base,actor:true,aiEnabled:false,loaded:true,world:60,x:cart,y:40,z:30,
       needsAliasPackage:base===0x2bf9d || base===0x1414d});
-    peers.set(copy,local); placed.set(original,local); f.owned.references.claim(local);
+    peers.set(copy,local); placed.set(original,local); f.owned.references.claim(local).carriageSpawnAI=true;
     world.forms.push({refrId:copy,baseId:base,movement:{worldOrCell:60},helgenProcessionNpc:true});
     return copy;
   }
@@ -821,6 +821,7 @@ test('moving Helgen uses both draft horses, driver and passenger idles on every 
       const driver=f.forms.get(placed.get(original));
       assert.equal(driver.vehicle,locals[i]); assert.equal(driver.idle,0x106ae9);
     }
+    for(const local of placed.values()) assert.equal(f.forms.get(local).aiEnabled,true);
     assert.equal(f.forms.get(placed.get(0x654ed)).idle,0x106ae5);
     assert.equal(f.forms.get(placed.get(0x2bf9e)).idle,0x106ae6);
     assert.equal(world.forms[0].helgenProcession,true);
@@ -864,8 +865,16 @@ test('retiring private cast remain peaceful until their asynchronous native dele
   const lease=f.owned.references.claim(id);
   f.owned.references.setProcessionPeace(lease,f.sp.Game.getFormEx(id),true);
   assert.equal(form.ignoringCombat,true);
-  f.owned.references.retire(lease);
+  let factionsPending=true;
+  f.factions.prepareDisposal=()=>{
+    assert.equal(form.aiEnabled,false,'Faction restoration may evaluate the native actor');
+    return !factionsPending;
+  };
+  f.engine.cancel();
+  assert.equal(form.aiEnabled,true,'No native AI work in the network callback');
   f.update();
+  assert.equal(f.pending.length,0);
+  factionsPending=false; f.update();
   assert.equal(f.pending[0].name,'delete');
   assert.equal(form.deleted,undefined);
   assert.equal(form.aiEnabled,false);
