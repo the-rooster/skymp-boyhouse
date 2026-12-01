@@ -216,10 +216,24 @@ test('hot reload invalidates previously scheduled appearance callbacks and nativ
   fixture(f.storage); assert.equal(f.guards[0](), false);
 });
 
+test('an interrupted player can transfer after bootstrap releases its native movement guard', () => {
+  const f = fixture(); f.present(false); f.service.request(spawn()); f.tick(500);
+  f.native('preLoadGame'); f.present(true); f.message('gameLoad', { isCausedBySkyrimPlatform: true });
+  f.arrive();
+  const message = spawn(2, [22603, -94730, 13900]);
+  const generation = f.service.request(message);
+  f.update();
+  for (let i = 0; i < 14; ++i) { f.tick(500); f.update(); }
+  assert.equal(f.service.status.phase, 'positioning'); assert.equal(f.service.isReady(generation), false);
+  f.arrive(message); assert.equal(f.service.isReady(generation), true);
+  assert.equal(f.loads.length, 1);
+});
+
 test('failed movement and deadlines remain failed instead of applying presentation or releasing equipment', () => {
   const f = fixture(); f.service.request(spawn());
   for (let i = 0; i < 10; ++i) f.update(500);
-  assert.equal(f.service.status.phase, 'failed'); assert.equal(f.calls.filter(c => c[0] === 'move').length, 8);
+  f.tick(55001); f.arrive();
+  assert.equal(f.service.status.phase, 'failed'); assert.equal(f.calls.filter(c => c[0] === 'move').length, 10);
   assert.equal(f.ready.length, 0); assert.equal(f.errors.length, 1);
   const timeout = fixture(); timeout.present(false); timeout.service.request(spawn()); timeout.tick(60001);
   assert.equal(timeout.service.status.phase, 'failed'); assert.equal(timeout.loads.length, 0);

@@ -172,7 +172,9 @@ export class PlayerSpawnService extends ClientListener {
             if (!arrived || state.moves === 0) {
                 state.stableSamples = 0;
                 if (Date.now() - state.lastMove < 500 && state.moves > 0) return;
-                if (state.moves >= 8) throw Error('Player did not reach the authoritative spawn');
+                // LoadGame temporarily blocks native moves for 50 Papyrus updates.
+                // A resumed character can enter its party phase while that guard
+                // is still active. Retry until arrival or the spawn deadline.
                 ++state.moves; state.lastMove = Date.now();
                 if (!state.presentationApplied) state.phase = 'positioning';
                 this.sp.TESModPlatform.moveRefrToPosition(player,
