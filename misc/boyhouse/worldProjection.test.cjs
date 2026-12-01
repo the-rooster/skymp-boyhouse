@@ -19,6 +19,7 @@ function fixture(count = 1) {
   const connected = new Set([0, 1]), blocked = new Map(), packets = [], closed = [], epochs = new Map();
   const adapter = {
     connected: user => connected.has(user),
+    blocked: user => blocked.get(user),
     actor: user => data.get(user)?.actor ?? 0,
     instance: id => [...data.values()].find(m => m.actor === id).instance,
     read: id => { ++reads; return structuredClone([...data.values()].find(m => m.actor === id)); },
