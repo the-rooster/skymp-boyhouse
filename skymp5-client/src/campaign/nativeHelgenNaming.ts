@@ -19,6 +19,7 @@ export class NativeHelgenNaming {
         this.enabled = enabled;
         this.released = released;
     }
+    get shouldWait(): boolean { return this.enabled && !this.released && !this.waiting; }
     get gamePaused(): boolean { return this.paused; }
 
     named(atSquare: boolean): void {

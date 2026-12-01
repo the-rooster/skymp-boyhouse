@@ -55,7 +55,8 @@ export class NativeHelgenService extends ClientListener {
     private resuming = false;
     private loadingEscape = false;
     private respawn = false;
-    private lastStage = 0;
+    private namePauseBy = 0;
+    private squareSaveConfirmed = false;
     private naming: NativeHelgenNaming;
 
     constructor(private sp:Sp, private controller:CombinedController) {
@@ -98,7 +99,7 @@ export class NativeHelgenService extends ClientListener {
             }
             if (this.state !== 'loading' || !this.offer) return;
             this.liveRun = this.offer.run; this.state = 'playing';
-            this.creatorOpen = this.namedHere = false; this.lastStage = 0;
+            this.creatorOpen = this.namedHere = false; this.namePauseBy = 0; this.squareSaveConfirmed = this.resuming;
             this.named = this.resuming; // Only post-naming milestones write our managed save slots.
             if (this.loadingEscape) this.saved = 4;
             this.loadingEscape = false;
@@ -111,7 +112,7 @@ export class NativeHelgenService extends ClientListener {
         controller.on('menuClose', e => {
             if (this.liveRun && this.creatorOpen && e.name === 'RaceSex Menu') {
                 this.creatorOpen = false; this.named = this.namedHere = true;
-                if (this.lastStage===75) this.naming.named(true);
+                this.namePauseBy = Date.now()+2000; this.nextSample=0;
             }
         });
         controller.on('update', () => {
@@ -145,7 +146,7 @@ export class NativeHelgenService extends ClientListener {
         this.offer = this.liveRun = undefined; this.save = undefined;
         this.encounter = undefined;
         this.state = 'waiting'; this.checkpoint = this.saved = this.waitForSave = 0;
-        this.creatorOpen = this.namedHere = false; this.confirmNamedSave = 0;
+        this.creatorOpen = this.namedHere = this.squareSaveConfirmed = false; this.confirmNamedSave = this.namePauseBy = 0;
         this.sentCharacter = this.named = this.appearanceSent = false;
         this.loadingEscape = this.respawn = false;
         delete this.sp.storage.boyhouseNativeHelgenExpected;
@@ -256,7 +257,7 @@ export class NativeHelgenService extends ClientListener {
         this.nextSample = now+250;
         if (this.confirmNamedSave && now>=this.confirmNamedSave) {
             if (this.save!.available()) {
-                this.confirmNamedSave=0;
+                this.confirmNamedSave=0; this.squareSaveConfirmed=true;
                 this.log('Confirmed the local named Helgen square save.');
             } else this.confirmNamedSave=now+1000;
         }
@@ -269,12 +270,20 @@ export class NativeHelgenService extends ClientListener {
             pos:[player.getPositionX(),player.getPositionY(),player.getPositionZ()],
             rot:[player.getAngleX(),player.getAngleY(),player.getAngleZ()],sit:player.getSitState()};
         if (!validSample(sample)) return;
-        this.lastStage = sample.stage;
         this.send('observe',{seq:++this.sequence,...sample});
-        if (this.named && sample.stage >= 75 && !this.sp.Ui.isMenuOpen('RaceSex Menu') &&
+        if (this.naming.shouldWait && this.named && sample.stage >= 75 && !this.sp.Ui.isMenuOpen('RaceSex Menu') &&
             !this.sp.Ui.isMenuOpen('MessageBoxMenu')) {
-            this.naming.named(sample.stage===75 && sample.sit===0 && sample.world===0x3c);
-            if (this.naming.gamePaused) return;
+            const square=sample.stage===75 && sample.sit===0 && sample.world===0x3c;
+            // At first naming, let the regular save retire peer bodies and
+            // confirm the .ess before freezing. A slow disk cannot stall the
+            // original scene while waiting for the party rendezvous to start.
+            if (!square || this.squareSaveConfirmed || !this.namePauseBy || now>=this.namePauseBy) {
+                if (!this.squareSaveConfirmed && this.confirmNamedSave && this.saved===1) {
+                    this.saved=0; this.confirmNamedSave=0;
+                }
+                this.naming.named(square);
+                if (this.naming.gamePaused) return;
+            }
         }
         this.encounter?.update(player,sample);
         if (this.named && !this.appearanceSent && this.appearanceAttempts<3 && now>=this.nextAppearance &&

@@ -214,13 +214,15 @@ function namingFixture() {
 test('a slower creator remains untouched while the named party member pauses through real-time network ticks',()=>{
   const quick=namingFixture(),slow=namingFixture();
   quick.events.emit('menuClose',{name:'RaceSex Menu'});
+  quick.update(100); assert.ok(quick.calls.some(c=>c[0]==='save'));
+  assert.equal(quick.calls.some(c=>c[0]==='pause'),false);quick.slot(true);quick.update(501);
   quick.update(10000);quick.tick();slow.update(10000);slow.tick();
   assert.deepEqual(quick.calls.filter(c=>c[0]==='pause'),[['pause',true]]);
   assert.equal(quick.sent.filter(p=>p.op==='named').length,2);
   assert.equal(slow.calls.some(c=>c[0]==='pause'),false);
   quick.packet('namedRelease',{token:'a'.repeat(32)});
   assert.equal(quick.calls.filter(c=>c[0]==='pause').length,1);
-  slow.events.emit('menuClose',{name:'RaceSex Menu'});
+  slow.events.emit('menuClose',{name:'RaceSex Menu'});slow.update(100);slow.slot(true);slow.update(501);
   for(const f of [quick,slow]) {
     f.packet('namedRelease');f.packet('namedRelease');f.update();f.tick();
     assert.deepEqual(f.calls.filter(c=>c[0]==='pause'),[['pause',true],['pause',false]]);
@@ -230,9 +232,18 @@ test('a slower creator remains untouched while the named party member pauses thr
 });
 test('loss of connection and a lost party release cannot leave the native game paused',()=>{
   for(const mode of ['disconnect','timeout']) {
-    const f=namingFixture();f.events.emit('menuClose',{name:'RaceSex Menu'});
+    const f=namingFixture();f.events.emit('menuClose',{name:'RaceSex Menu'});f.update(100);f.update(2000);
     if(mode==='disconnect')f.bus.emit('connectionDisconnect');else {f.update(126000);f.tick();}
     assert.deepEqual(f.calls.filter(c=>c[0]==='pause'),[['pause',true],['pause',false]]);
   }
+});
+
+
+test('an unconfirmed square save never delays the native pause beyond two seconds and is retried after release',()=>{
+  const f=namingFixture();f.events.emit('menuClose',{name:'RaceSex Menu'});f.update(20);
+  assert.equal(f.calls.filter(c=>c[0]==='save').length,1);f.update(2000);
+  assert.deepEqual(f.calls.filter(c=>c[0]==='pause'),[['pause',true]]);
+  f.packet('namedRelease');f.update(300);
+  assert.equal(f.calls.filter(c=>c[0]==='save').length,2);
 });
 
