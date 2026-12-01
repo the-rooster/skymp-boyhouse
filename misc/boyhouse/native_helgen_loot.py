@@ -51,6 +51,7 @@ def read_sources(data):
     bases, placed, races, race_stats = {}, {}, {}, {}
     player_offsets = None
     level_up_points = None
+    player_outfit = None
     bindings = {}
     detailed = [t.encode() for t in ITEMS | SOURCES | {"GMST"}]
     for name in MASTERS:
@@ -124,6 +125,7 @@ def read_sources(data):
                 if typ in {"RACE", "NPC_"} and (key == PLAYER_BASE or typ == "RACE" and u32(row[b"DATA"], 32) & 1):
                     races[key] = {resolve(u32(v)) for t, v in fields if t == b"SPLO"}
                     if typ == "NPC_":
+                        player_outfit = resolve(u32(row[b"DOFT"]))
                         attrs = row[b"ACBS"]
                         player_offsets = (struct.unpack_from("<h", attrs, 20)[0], *struct.unpack_from("<hh", attrs, 4))
                     else:
@@ -149,11 +151,11 @@ def read_sources(data):
             values[race][key + "Mult"] = 100.0  # Unmodified percentage multiplier.
     if not level_up_points or level_up_points < 0:
         raise ValueError("Missing iAVDhmsLevelUp allocation")
-    return bases, roots, races, values, level_up_points
+    return bases, roots, races, values, level_up_points, player_outfit
 
 
 def export(data):
-    bases, roots, races, values, level_up_points = read_sources(data)
+    bases, roots, races, values, level_up_points, player_outfit = read_sources(data)
     resolving = set()
 
     @lru_cache(maxsize=None)
@@ -180,6 +182,18 @@ def export(data):
     for root, count in roots.items():
         for item, qty in yields(root).items():
             items[item] += count * qty
+    # The server materializes the player base inventory and the deterministic
+    # default outfit before RaceMenu ever finishes. Never mistake randomized
+    # or dynamically granted loot for this original pristine placeholder.
+    def deterministic(key):
+        if key not in bases or bases[key][3]:
+            raise ValueError(f"Non-deterministic legacy player starter list {key:x}")
+        if bases[key][0] not in ITEMS:
+            for child, _ in bases[key][1]:
+                deterministic(child)
+    deterministic(PLAYER_BASE)
+    if not player_outfit or bases[player_outfit][0] != "OTFT":
+        raise ValueError("Missing authored PlayerBase outfit")
     default_spells = races.pop(PLAYER_BASE)
     return {
         "items": dict(sorted(items.items())),
@@ -187,6 +201,8 @@ def export(data):
         "spells": sorted({bases[k][2] for k in items if bases[k][2]}),
         "actorValues": values,
         "levelUpPoints": level_up_points,
+        "legacyStarter": dict(sorted(yields(PLAYER_BASE).items())),
+        "legacyOutfit": sorted(yields(player_outfit)),
     }
 
 

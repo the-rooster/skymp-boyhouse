@@ -47,7 +47,7 @@ module.exports=async function({server,packet,sleep}) {
     await sleep(75);
     const p={bot,user:bot.getUserId(),profile,messages:[],projection:[]};
     users.push(p);
-    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",...(mixed&&profile===87004?{}:{nativeHelgenVersion:1,nativeHelgenRendezvousVersion:1,nativeHelgenAliasEncountersVersion:1}),...(overflow?{nativeHelgenOverflowVersion:1}:{}),sessionId:"real-mq101-"+profile});
+    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",...(mixed&&profile===87004?{}:{nativeHelgenVersion:1,nativeHelgenRendezvousVersion:1,nativeHelgenNamingHeartbeatVersion:1,nativeHelgenAliasEncountersVersion:1}),...(overflow?{nativeHelgenOverflowVersion:1}:{}),sessionId:"real-mq101-"+profile});
     packet(bot,{customPacketType:"loginWithSkympIo",gameData:{profileId:profile}});
   }
   const [host,guest,outsider]=users;
@@ -121,6 +121,7 @@ module.exports=async function({server,packet,sleep}) {
     assert.ok(!server.get(actor,"private.boyhouse.nativeHelgenImport"));
   } else {
   assert.equal(host.offer.aliasEncounters,true);assert.equal(guest.offer.aliasEncounters,true);
+  assert.equal(host.offer.namingHeartbeat,true);assert.equal(guest.offer.namingHeartbeat,true);
   assert.equal(host.offer.namingRendezvous,true);assert.equal(guest.offer.namingRendezvous,true);
   assert.equal(host.offer.run,guest.offer.run);
   assert.notEqual(host.offer.checkpointKey,guest.offer.checkpointKey);
@@ -134,8 +135,7 @@ module.exports=async function({server,packet,sleep}) {
     await until("checkpoint "+i,()=>riders.every(p=>p.messages.some(m=>m.op==="checkpoint"&&m.checkpoint===i+1)));
     if (i===1 && !mixed) {
       send(host,"named");
-      await sleep(250);
-      await until("waiting for the second name",()=>true);
+      await until("server heartbeat while waiting for the second name",()=>saw(host,"namedPending"));
       assert.ok(!saw(host,"namedRelease") && !saw(guest,"namedRelease"));
       send(guest,"named");
       await until("both names confirmed",()=>saw(host,"namedRelease") && saw(guest,"namedRelease"));
@@ -171,7 +171,7 @@ module.exports=async function({server,packet,sleep}) {
     send(rider,"escape",{character});
     await until("validated native escape",()=>saw(rider,"adopt"));
     if (rider===guest && !mixed) {
-      const temp=server.createActor(0,[10000,-81000,8011],0,60,rider.profile,true);
+      const temp=server.createActor(0,[22400,-93900,13905],0,60,rider.profile,true);
       server.set(temp,"appearance",{...appearance,name:"Simulated existing character"});
       send(rider,"adopted");
       await until("native rejected an occupied import and kept session",()=>saw(rider,"adoptFailed"));

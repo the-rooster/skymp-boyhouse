@@ -245,6 +245,7 @@ export class CampaignInstances implements System {
             overflow:config.nativeHelgenOverflow===true,
             namingRendezvous:config.nativeHelgenNamingRendezvous===true,
             supportsAliasEncounters:(user:number)=>projection.supportsNativeHelgenAliasEncounters(user),
+            supportsNamingHeartbeat:(user:number)=>projection.supportsNativeHelgenNamingHeartbeat(user),
             supportsNamingRendezvous:(user:number)=>projection.supportsNativeHelgenNamingRendezvous(user),
             supportsOverflow:(user:number)=>projection.supportsNativeHelgenOverflow(user),
             actor:(user:number)=>api.getUserActor(user), connected:(user:number)=>api.isConnected(user),
@@ -255,6 +256,10 @@ export class CampaignInstances implements System {
             recordType:(id:number)=>Number.isInteger(id)&&id>0&&id<=0x04ffffff && api.lookupEspmRecordById(id)?.record?.type,
             adopt:(socket:{user:number;profile:number;spawn:()=>number;run:string},row:any,partyProfiles:number[])=>{
               try {
+                // A character may have been changed while its native opening
+                // was paused. Preserve it and leave the accepted escape retryable.
+                if (imported(socket.profile)!==socket.run && !this.onboarding!.eligibleNative(socket.profile))
+                  throw Error("Native Helgen import requires an unfinished player character with its original inventory.");
                 const actor=socket.spawn();
                 api.importNativeHelgenCharacter(socket.user,socket.profile,socket.run,row.character,row.exit);
                 const present=partyProfiles.map(p=>api.getActorsByProfileId(p)[0]).filter(a=>{
@@ -287,14 +292,6 @@ export class CampaignInstances implements System {
             },
           }, new NativeHelgenStore((settings.allSettings?.databaseName ?? "world")+".native-helgen"));
         }
-        const eligibleNative=(profile:number)=>{
-          if (!this.nativeHelgen || !this.onboarding?.pending(profile)) return false;
-          const actor=api.getActorsByProfileId(profile)[0];
-          if (!actor) return true;
-          return api.get(actor,"appearance")===null && !api.get(actor,"worldInstance") &&
-            !api.get(actor,"inventory")?.entries?.length && !api.get(actor,"private.boyhouse.referenceAllocations") &&
-            !Object.keys(api.get(actor,"private.boyhouse.questJournal")?.quests??{}).length;
-        };
         ctx.campaignLobby = this.lobby = new CampaignLobby({
           connected: (user: number) => ctx.svr.isConnected(user),
           hold: (user: number, waiting: boolean) => projection.holdLobby(user, waiting),
@@ -310,7 +307,7 @@ export class CampaignInstances implements System {
           openingCapacity: config.helgenWagonSeats === true ? helgenSeatCapacity : undefined,
           openingAvailable: () => typeof ctx.startCampaignOpening === "function",
           launch: (group: {user:number; profile:number; name:string; spawn:() => number}[], opening: boolean) => {
-            const native=group.filter(m=>eligibleNative(m.profile));
+            const native=this.nativeHelgen ? group.filter(m=>this.onboarding!.eligibleNative(m.profile)) : [];
             if (native.length) {
               if (native.some(m=>!projection.supportsNativeHelgen(m.user)))
                 throw Error("Each new player needs the current original Helgen client.");

@@ -27,6 +27,7 @@ class ProjectionFeed {
 
   hasHello(user) { return Boolean(this.users.get(user)?.session); }
   supportsNativeHelgenAliasEncounters(user) { return this.users.get(user)?.nativeHelgenAliasEncountersVersion === 1; }
+  supportsNativeHelgenNamingHeartbeat(user) { return this.users.get(user)?.nativeHelgenNamingHeartbeatVersion === 1; }
   supportsNativeHelgenNamingRendezvous(user) { return this.users.get(user)?.nativeHelgenRendezvousVersion === 1; }
   supportsNativeHelgenOverflow(user) { return this.users.get(user)?.nativeHelgenOverflowVersion === 1; }
   supportsNativeHelgen(user) { return this.users.get(user)?.nativeHelgenVersion === 1; }
@@ -319,6 +320,7 @@ class ProjectionFeed {
         state.helgenConvoyVersion = state.helgenCartVersion === 2 && packet.helgenConvoyVersion === 1 ? 1 : 0;
         state.playerDialogueVersion = packet.playerDialogueVersion === 2 ? 2 : 0;
         state.nativeHelgenAliasEncountersVersion = packet.nativeHelgenAliasEncountersVersion === 1 ? 1 : 0;
+        state.nativeHelgenNamingHeartbeatVersion = packet.nativeHelgenNamingHeartbeatVersion === 1 ? 1 : 0;
         state.nativeHelgenRendezvousVersion = packet.nativeHelgenRendezvousVersion === 1 ? 1 : 0;
         state.nativeHelgenOverflowVersion = packet.nativeHelgenOverflowVersion === 1 ? 1 : 0;
         state.nativeHelgenVersion = packet.nativeHelgenVersion === 1 ? 1 : 0;

@@ -19,6 +19,11 @@ const distance = (a,b) => Math.hypot(...a.map((v,i)=>v-b[i]));
 const vector = (v,limit) => Array.isArray(v) && v.length===3 && v.every(n=>Number.isFinite(n) && Math.abs(n)<=limit);
 const band = p => p.world===0 ? "keep" : p.stage<50 ? "ride" : p.stage<150 ? "execution" : p.stage<900 ? "escape" : "outside";
 
+function together(a,b) {
+  return a && b && a.world===b.world && (a.world===tamriel || a.cell===b.cell) &&
+    (!a.branch || !b.branch || a.branch===b.branch) && band(a)===band(b) && distance(a.pos,b.pos)<8192;
+}
+
 function observations(packet) {
   const {stage,cell,world,pos,rot,sit,completed} = packet;
   if (!stages.has(stage) || !Number.isSafeInteger(cell) || cell<=0 || cell>0xffffff ||
@@ -96,9 +101,10 @@ class NativeHelgen {
       throw Error("Every new rider needs the current original Helgen client and a live lobby connection.");
     const namingRendezvous=this.api.namingRendezvous && members.length>1 &&
       members.every(m=>this.api.supportsNamingRendezvous(m.user));
+    const namingHeartbeat=namingRendezvous && members.every(m=>this.api.supportsNamingHeartbeat?.(m.user));
     const run=token();
     const rows=members.map((m,i)=>({id:i+1,profile:m.profile,name:m.name,key:token(),witness:0}));
-    this.store.change(runs=>{runs[run]={started:false,members:rows,partyProfiles,...(namingRendezvous?{namingRendezvous:true}:{}),...(overflow?{overflow:true}:{})};});
+    this.store.change(runs=>{runs[run]={started:false,members:rows,partyProfiles,...(namingHeartbeat?{namingHeartbeat:true}:{}),...(namingRendezvous?{namingRendezvous:true}:{}),...(overflow?{overflow:true}:{})};});
     for(const m of members) this.byProfile.set(m.profile,run);
     for(const m of members) this.attach(m);
   }
@@ -121,7 +127,7 @@ class NativeHelgen {
     s.offered=true;
     const session=this.store.data.runs[s.run], row=this.record(s);
     const rendezvous=session.namingRendezvous && this.api.supportsNamingRendezvous(s.user);
-    this.send(s,"offer",{...(rendezvous?{namingRendezvous:true,named:!!row.named,namingReleased:!!session.namingReleased}:{}),self:row.id,leader:session.members[0].id,party:session.members.map(({id,name})=>({id,name})),
+    this.send(s,"offer",{...(rendezvous && session.namingHeartbeat && this.api.supportsNamingHeartbeat?.(s.user)?{namingHeartbeat:true}:{}),...(rendezvous?{namingRendezvous:true,named:!!row.named,namingReleased:!!session.namingReleased}:{}),self:row.id,leader:session.members[0].id,party:session.members.map(({id,name})=>({id,name})),
       adoptionAck:true,...(this.api.supportsAliasEncounters?.(s.user)?{aliasEncounters:true}:{}),...(session.overflow ? {overflow:true} : {}),checkpointKey:row.key,resume:session.started,checkpoint:row.witness});
     return true;
   }
@@ -145,6 +151,12 @@ class NativeHelgen {
     this.sockets.delete(user);
     for (const peer of this.live(s.run)) this.send(peer,"peerLeft",{peer:this.record(s).id});
   }
+  sendLook(source,viewer) {
+    if (!source.appearance || !together(source.sample,viewer.sample) || this.now()-viewer.sampleAt>1500) return;
+    const id=this.record(source).id;
+    this.send(viewer,"peerAppearance",{peer:id,appearance:source.appearance,armor:source.armor});
+    viewer.namedLooks?.add(id);
+  }
   startWhenReady(run,allowAbsent=false) {
     const session=this.store.data.runs[run], connected=this.live(run);
     if (session.started || !connected.length || connected.some(s=>!s.ready)) return;
@@ -165,6 +177,11 @@ class NativeHelgen {
       });
     }
     this.releaseNamingWhenReady(s.run);
+    if (this.store.data.runs[s.run].namingHeartbeat && !this.store.data.runs[s.run].namingReleased &&
+        this.api.supportsNamingHeartbeat?.(s.user) && (s.nextPending===undefined || this.now()>=s.nextPending)) {
+      this.send(s,"namedPending");
+      s.nextPending=this.now()+2500;
+    }
   }
   releaseNamingWhenReady(run) {
     const session=this.store.data.runs[run];
@@ -177,7 +194,7 @@ class NativeHelgen {
     const now=this.wallNow();
     if (pendingHere.length) this.namingAbsentSince.delete(run);
     else if (pending.length && !this.namingAbsentSince.has(run)) this.namingAbsentSince.set(run,now);
-    if (pending.length && now-session.firstNamedAt<120000 &&
+    if (pending.length && (session.namingHeartbeat || now-session.firstNamedAt<120000) &&
         (pendingHere.length || now-this.namingAbsentSince.get(run)<10000)) return;
     this.store.change(runs=>{runs[run].namingReleased=true;});
     this.namingAbsentSince.delete(run);
@@ -223,7 +240,7 @@ class NativeHelgen {
           s.armor=armor;
           s.appearance=appearance;
           for (const peer of this.live(s.run)) if (peer.visible?.has(member.id))
-            this.send(peer,"peerAppearance",{peer:member.id,appearance,armor:s.armor});
+            this.sendLook(s,peer);
         } else if (p.op==="escape") {
           if (member.witness!==4 || !member.exit) throw Error("The native Helgen cave escape has not been observed.");
           if (!member.character?.actorValues) {
@@ -280,13 +297,21 @@ class NativeHelgen {
       this.send(s,"checkpoint",{checkpoint:witness,stage:sample.stage});
     }
     this.encounters.observe(s);
+    if (session.namingReleased && row.named && !s.namedLooks) s.namedLooks=new Set();
     for (const peer of this.live(s.run)) {
       if (peer===s || !peer.ready || !peer.sample) continue;
-      const nearby=sample.world===peer.sample.world && (sample.world===tamriel || sample.cell===peer.sample.cell) &&
-        (!sample.branch || !peer.sample.branch || sample.branch===peer.sample.branch) && band(sample)===band(peer.sample) && distance(sample.pos,peer.sample.pos)<8192;
+      const nearby=together(sample,peer.sample);
       if (nearby) {
         this.send(peer,"peer",{peer:row.id,seq:s.seq,...sample});
-        if (s.appearance && !peer.visible?.has(row.id)) this.send(peer,"peerAppearance",{peer:row.id,appearance:s.appearance,armor:s.armor});
+        if (!peer.visible?.has(row.id) || (peer.namedLooks && !peer.namedLooks.has(row.id))) this.sendLook(s,peer);
+        // A named player can resume a genuinely paused local game with an
+        // existing visibility entry whose first appearance arrived mid-menu.
+        const peerId=this.record(peer).id;
+        if (s.namedLooks && !s.namedLooks.has(peerId) && peer.appearance && this.now()-peer.sampleAt<=1500) {
+          this.send(s,"peer",{peer:peerId,seq:peer.seq,...peer.sample});
+          (s.visible ??= new Set()).add(peerId);
+          this.sendLook(peer,s);
+        }
       }
       else if (peer.visible?.has(row.id)) this.send(peer,"peerLeft",{peer:row.id});
       if (!peer.visible) peer.visible=new Set();

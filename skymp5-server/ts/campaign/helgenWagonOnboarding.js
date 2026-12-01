@@ -4,6 +4,8 @@ const {helgenCartOriginals} = require("./helgenCartMotion");
 const {HelgenRehearsalCarts} = require("./helgenRehearsalCarts");
 const {prepareProcession,place,refs:processionRefs} = require("./helgenProcession");
 const {createProcessionRoute,landingAt} = require("./helgenProcessionRoute");
+const {legacyStarter,legacyOutfit} = require("./nativeHelgenLoot.json");
+const starterEquipment = new Set([...legacyOutfit,0x13790]); // Stock iron armor and IronWarAxe.
 const terminal = createProcessionRoute(9).frame(Number.MAX_SAFE_INTEGER).poses;
 const finalLanding = (cart,slot) => landingAt(terminal[cart],slot);
 
@@ -12,6 +14,29 @@ const staging = "private.boyhouse.helgenWagonPlacements";
 const road = {cellOrWorldDesc:"3c:Skyrim.esm",pos:[22400,-93900,13905],rot:[0,0,0]};
 const dynamic = id => Number.isInteger(id) && id >= 0xff000000 && id <= 0xffffffff;
 const phaseKey = owner => "campaign:"+owner+":helgen";
+
+function cleanJournal(journal) {
+  return !journal || (journal.revision===0 && journal.quests && !Object.keys(journal.quests).length &&
+    Object.keys(journal).every(k=>["revision","quests","schemaVersion","story","rewardContext"].includes(k)) &&
+    !(journal.rewardContext?.roll>0 || journal.story?.pending || journal.story?.schedule?.revision>0));
+}
+
+function stockPlaceholder(inventory,equipment) {
+  const entries=inventory?.entries;
+  if (!Array.isArray(entries)) return false;
+  const seen=new Set();
+  for (const e of entries) {
+    if (!e || !Number.isInteger(e.baseId) || seen.has(e.baseId) || e.count!==legacyStarter[e.baseId] ||
+        !Object.hasOwn(legacyStarter,e.baseId) || Object.keys(e).some(k=>k!=="baseId" && k!=="count")) return false;
+    seen.add(e.baseId);
+  }
+  if (entries.length && entries.length!==Object.keys(legacyStarter).length) return false;
+  if (!equipment) return true;
+  if (["leftSpell","rightSpell","voiceSpell","instantSpell"].some(k=>equipment[k])) return false;
+  const equipped=equipment.inv?.entries;
+  return Array.isArray(equipped) && equipped.every(e=>starterEquipment.has(e.baseId) && seen.has(e.baseId) &&
+    e.count===1 && e.worn===true && !e.wornLeft && Object.keys(e).every(k=>["baseId","count","worn","wornLeft"].includes(k)));
+}
 
 // The onboarding state is independent of MQ101. Its only durable writes are
 // character arrival, physical placement, and a recovery record for the owner's
@@ -34,6 +59,24 @@ class HelgenWagonOnboarding {
     return state ? state.status === "pending" : this.unfinishedLegacy(actor);
   }
 
+  eligibleNative(profile) {
+    const server=this.server,actor=server.getActorsByProfileId(profile)[0];
+    if (!actor) return true;
+    const state=server.get(actor,arrival);
+    if ((state && state.status!=="pending") || server.get(actor,"private.boyhouse.nativeHelgenImport") ||
+        server.get(actor,"isDead")) return false;
+    if (server.get(actor,"appearance")!==null || server.get(actor,"worldInstance")!=="" ||
+        server.get(actor,staging) || server.get(actor,"private.boyhouse.referenceAllocations") ||
+        !cleanJournal(server.get(actor,"private.boyhouse.questJournal"))) return false;
+    const loc=server.get(actor,"locationalData");
+    const percentages=server.get(actor,"percentages");
+    if (!percentages || ["health","stamina","magicka"].some(k=>percentages[k]!==1)) return false;
+    const atStart=this.startPoints.some(p=>loc.cellOrWorldDesc===server.getDescFromId(Number(p.worldOrCell)) &&
+      Math.hypot(...p.pos.map((v,i)=>v-loc.pos[i]))<=16);
+    const atWagon=state?.status==="pending" && loc.cellOrWorldDesc===road.cellOrWorldDesc &&
+      Math.hypot(...road.pos.map((v,i)=>v-loc.pos[i]))<=16;
+    return (atStart || atWagon) && stockPlaceholder(server.get(actor,"inventory"),server.get(actor,"equipment"));
+  }
   markGateCast(baseline) {
     const actor = baseline.actor, state = this.server.get(actor,arrival);
     if (!state) return;
@@ -61,9 +104,7 @@ class HelgenWagonOnboarding {
     if (server.get(actor,"appearance") !== null || server.get(actor,"worldInstance") !== "" ||
         server.get(actor,"private.boyhouse.referenceAllocations") || !this.startPoints.length) return false;
     const journal = server.get(actor,"private.boyhouse.questJournal");
-    if (journal && (journal.revision !== 0 || !journal.quests || Object.keys(journal.quests).length ||
-        Object.keys(journal).some(k => !["revision","quests","schemaVersion","story","rewardContext"].includes(k)) ||
-        journal.rewardContext?.roll > 0 || journal.story?.pending || journal.story?.schedule?.revision > 0)) return false;
+    if (!cleanJournal(journal)) return false;
     const loc = server.get(actor,"locationalData");
     return this.startPoints.some(start => loc.cellOrWorldDesc === server.getDescFromId(Number(start.worldOrCell)) &&
       Math.hypot(...start.pos.map((v,i) => v-loc.pos[i])) <= 16);
