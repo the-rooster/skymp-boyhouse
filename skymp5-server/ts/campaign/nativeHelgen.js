@@ -201,7 +201,11 @@ class NativeHelgen {
           this.api.adopt(s,member,session.partyProfiles);
           this.disconnect(user);
         }
-      } catch(error) {this.send(s,"error",{message:error.message});}
+      } catch(error) {
+        const optional=p.op==="appearance";
+        console.warn("Native Helgen "+p.op+" validation failed",s.user,error.message);
+        this.send(s,optional?"appearanceRejected":"error",{message:error.message});
+      }
       return;
     }
     if (p.op!=="observe" ||

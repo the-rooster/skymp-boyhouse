@@ -3,20 +3,34 @@ const {isDeepStrictEqual}=require("node:util");
 
 const integer=(n,min,max)=>Number.isInteger(n)&&n>=min&&n<=max;
 const finite=(n,min,max)=>Number.isFinite(n)&&n>=min&&n<=max;
+const numberOrType=n=>typeof n==="number"?n:typeof n;
 const object=o=>!!o&&typeof o==="object"&&!Array.isArray(o);
 const text=(s,max)=>typeof s==="string"&&s.length<=max&&![...s].some(c=>c.charCodeAt(0)<32 || c.charCodeAt(0)===127);
 function fail(reason) { throw Error("Cannot import native Helgen character: "+reason); }
 
 function validateAppearance(a,records,limits) {
   const fields=["raceId","isFemale","name","weight","skinColor","hairColor","options","presets","headpartIds","headTextureSetId","tints"];
-  if (!object(a)||Object.keys(a).some(k=>!fields.includes(k))||!integer(a.raceId,1,0xffffff)||!Object.hasOwn(limits.races,a.raceId)||records(a.raceId)!=="RACE"||typeof a.isFemale!=="boolean"||
-      !text(a.name,64)||!a.name.trim()||!finite(a.weight,0,100)||
-      ![a.skinColor,a.hairColor].every(n=>integer(n,-2147483648,0xffffffff))||
-      !Array.isArray(a.options)||a.options.length!==19||!a.options.every(n=>finite(n,-2,2))||
-      !Array.isArray(a.presets)||a.presets.length!==4||!a.presets.every(n=>integer(n,-1,255))||
-      !Array.isArray(a.headpartIds)||a.headpartIds.length>64||!a.headpartIds.every(n=>records(n)==="HDPT")||
-      (a.headTextureSetId!==0&&records(a.headTextureSetId)!=="TXST")||
-      !Array.isArray(a.tints)||a.tints.length>128) fail("appearance is not a supported playable character");
+  if (!object(a)||Object.keys(a).some(k=>!fields.includes(k))) fail("invalid appearance fields");
+  if (!integer(a.raceId,1,0xffffff)||!Object.hasOwn(limits.races,a.raceId)||records(a.raceId)!=="RACE")
+    fail("unsupported playable race "+numberOrType(a.raceId));
+  if (typeof a.isFemale!=="boolean" || !finite(a.weight,0,100)) fail("invalid sex or weight");
+  if (!text(a.name,64)||!a.name.trim()) fail("invalid character name (length "+a.name?.length+")");
+  if (![a.skinColor,a.hairColor].every(n=>integer(n,-2147483648,0xffffffff))) fail("invalid skin or hair color");
+  if (!Array.isArray(a.options)||a.options.length!==19) fail("expected 19 face morphs");
+  // The nineteenth TESNPC FaceData field is unnamed. Stock NAM9 records
+  // use FLT_MAX or zero there. Keep the active eighteen morphs untouched and
+  // put only the neutral representation in the multiplayer appearance.
+  if (a.options[18]===3.4028234663852886e38)
+    a={...a,options:[...a.options.slice(0,18),0]};
+  for (const [i,n] of a.options.entries()) if (!finite(n,-2,2))
+    fail("invalid face morph at "+i+" ("+numberOrType(n)+")");
+  if (!Array.isArray(a.presets)||a.presets.length!==4) fail("expected four face presets");
+  for (const [i,n] of a.presets.entries()) if (!integer(n,-1,255))
+    fail("invalid face preset at "+i+" ("+numberOrType(n)+")");
+  if (!Array.isArray(a.headpartIds)||a.headpartIds.length>64) fail("invalid head parts list");
+  for(const id of a.headpartIds) if (records(id)!=="HDPT") fail("unrecognized head part "+numberOrType(id));
+  if (a.headTextureSetId!==0&&records(a.headTextureSetId)!=="TXST") fail("unrecognized face texture set "+numberOrType(a.headTextureSetId));
+  if (!Array.isArray(a.tints)||a.tints.length>128) fail("invalid number of tint masks "+a.tints?.length);
   for (const tint of a.tints) {
     if (!object(tint)||Object.keys(tint).some(k=>!["argb","type","texturePath"].includes(k))||!integer(tint.argb,-2147483648,0xffffffff)||!integer(tint.type,0,32)||
         !text(tint.texturePath,256)||tint.texturePath.includes("..")||

@@ -17,6 +17,12 @@ test("the intro validates stock races, acquired items, matching equipment and kn
   for (const altered of [{level:1},{health:121},{healRate:5},{magickaPercentage:1.1}]) {
     const c=character(); Object.assign(c.actorValues,altered); assert.throws(()=>validateCharacter(c,recordType,limits));
   }
+  const pilot=character();
+  pilot.appearance={...appearance,options:[...Array(18).fill(0.25),3.4028234663852886e38]};
+  const actual=validateCharacter(pilot,recordType,limits);
+  assert.deepEqual(actual.appearance.options,[...Array(18).fill(0.25),0]);
+  pilot.appearance.options[17]=3.4028234663852886e38;
+  assert.throws(()=>validateCharacter(pilot,recordType,limits),/morph at 17/);
   const trained=character();
   trained.actorValues.level=65535;
   trained.actorValues.health=100+limits.levelUpPoints*65534;
