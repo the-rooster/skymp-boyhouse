@@ -115,7 +115,7 @@ export class NativeHelgenPeers {
         if (this.extra) {
             const active = Array.from(this.peers.values()).filter(p=>p.slot>=3 &&
                 p.sample?.world===0x3c && p.sample.stage<50 && Date.now()-p.seen<=3000);
-            this.extra.update(player,local.stage,new Set(active.map(p=>p.slot-3)));
+            this.extra.update(local.stage,new Set(active.map(p=>p.slot-3)));
         }
         for (const p of Array.from(this.peers.values())) {
             if (p.refreshAppearance) {
