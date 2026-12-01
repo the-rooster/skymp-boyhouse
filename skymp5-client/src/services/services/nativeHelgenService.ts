@@ -1,3 +1,4 @@
+import { isLobbyState } from '../../campaign/lobbyState';
 import { NativeHelgenEncounter } from '../../campaign/nativeHelgenEncounter';
 import { NativeHelgenCheckpoints, captureHelgenCharacter } from '../../campaign/nativeHelgenCheckpoints';
 import { HelgenSample, NativeHelgenPeers, PartyMember, validSample } from '../../campaign/nativeHelgenPeers';
@@ -63,6 +64,15 @@ export class NativeHelgenService extends ClientListener {
             if (!this.connected) return;
             let p;
             try { p = JSON.parse(message.contentJsonDump); } catch { return; }
+            // An import can commit just before its final acknowledgement loses
+            // the connection. Enrolled newcomers get a renewed offer instead
+            // of a lobby. Only a returning self on the new socket exits here.
+            if (!this.offer && this.liveRun && this.state === 'awaitingEntry' && p?.version === 1 &&
+                p.customPacketType === 'boyhouse.lobby' && p.op === 'state' && isLobbyState(p) &&
+                p.nativeHelgen === true && p.players.some(m=>m.id===p.self && m.wagonOnboarding===false)) {
+                this.reset(); this.active(false);
+                return;
+            }
             if (p?.customPacketType !== channel || p.version !== 1) return;
             try { this.packet(p); } catch (error) { this.fail(error); }
         });

@@ -39,6 +39,7 @@ function fixture(){
     escapeAvailable(){return escaped;}
   }
   const {NativeHelgenService,validOffer}=load('services/services/nativeHelgenService.ts',{
+    '../../campaign/lobbyState':load('campaign/lobbyState.ts',{},()=>now),
     '../../campaign/nativeHelgenEncounter':{NativeHelgenEncounter:class { update(){} forgetWorld(){} }},
     '../../campaign/nativeHelgenCheckpoints':{NativeHelgenCheckpoints:Save,captureHelgenCharacter:()=>({actual:true})},
     '../../campaign/nativeHelgenPeers':{...peerModule,NativeHelgenPeers:MockPeers},
@@ -180,5 +181,19 @@ test('confirmed handoff retains completed native save through a retry and releas
   f.packet('entered',{self:1});assert.equal(f.sp.storage.boyhouseAdoptNativeHelgen,true);
   assert.equal(f.sp.storage.boyhouseNativeHelgenActive,false);f.packet('adopt',{self:1});f.update();
   assert.equal(f.sent.filter(p=>p.op==='adopted').length,2);assert.equal(f.calls.filter(c=>c[0]==='saveEscape').length,1);
+});
+
+
+test('a disconnected import confirmed by the returning lobby resumes through the saved survivor baseline',()=>{
+  const f=fixture();f.bus.emit('connectionAccepted');f.packet('offer',{adoptionAck:true});f.tick();f.start();
+  f.stage(900,600,60);f.packet('checkpoint',{checkpoint:4});f.escaped(true);f.update();f.update(2000);
+  f.packet('adopt');f.update();
+  const lobby=(fresh)=>f.packet('state',{customPacketType:'boyhouse.lobby',nativeHelgen:true,
+    inviteFrom:null,openingAvailable:false,players:[{id:1,name:'Me',leader:null,ready:false,wagonOnboarding:fresh}]});
+  lobby(false);assert.equal(f.sp.storage.boyhouseNativeHelgenActive,true);
+  f.bus.emit('connectionDisconnect');f.bus.emit('connectionAccepted');
+  lobby(true);assert.equal(f.sp.storage.boyhouseNativeHelgenActive,true);
+  lobby(false);assert.equal(f.sp.storage.boyhouseNativeHelgenActive,false);
+  assert.equal(f.sp.storage.boyhouseAdoptNativeHelgen,undefined); // Normal exact .ess restoration.
 });
 
