@@ -1,39 +1,24 @@
 #include "savefile/SFStructure.h"
 
-#include <cstring>
+#include <limits>
 #include <stdexcept>
 
 SaveFile_::RefID SaveFile_::RefID::CreateRefId(SaveFile& parentSaveFile,
                                                uint32_t formId)
 {
-  RefID res;
+  const auto count = parentSaveFile.formIDArrayCount;
+  auto& nextTable = parentSaveFile.fileLocationTable.unknownTable3Offset;
+  if (count != parentSaveFile.formIDArray.size())
+    throw std::runtime_error("FormIDArray count does not match its length");
+  if (count >= std::numeric_limits<uint16_t>::max())
+    throw std::runtime_error("Too many entries in FormIDArray");
+  if (nextTable > std::numeric_limits<uint32_t>::max() - sizeof(formId))
+    throw std::runtime_error("FormIDArray would overflow the next table offset");
 
-  const auto countWas = parentSaveFile.formIDArrayCount;
-  const size_t n = countWas + 1;
-  uint32_t* newFormIDArray = new uint32_t[n];
-
-  memcpy(newFormIDArray, parentSaveFile.formIDArray.data(), countWas);
-  newFormIDArray[countWas] = formId;
-
-  parentSaveFile.formIDArray = { newFormIDArray, newFormIDArray + n };
-  parentSaveFile.formIDArrayCount = countWas + 1;
-
-  // fix offset
-  parentSaveFile.fileLocationTable.unknownTable3Offset += 4;
-
-  // 255 => 00 00 FF
-  // 256 => 00 01 00
-  // 65536 => error
-  const auto index =
-    countWas + 1; // as uesp.net says, formIDArray index starts in 1
-  if (index >= 65536)
-    throw std::runtime_error("too many elements was in FormIDArray (" +
-                             std::to_string(countWas) + ")");
-  res.byte0 = 0;
-  res.byte1 = (index / 256) % 256;
-  res.byte2 = index % 256;
-
-  return res;
+  parentSaveFile.formIDArray.push_back(formId);
+  const uint32_t index = ++parentSaveFile.formIDArrayCount;
+  nextTable += sizeof(formId);
+  return RefID(index); // One-based, with zero type bits for an array reference.
 }
 
 SaveFile_::ChangeForm* SaveFile_::SaveFile::GetChangeFormByRefID(
