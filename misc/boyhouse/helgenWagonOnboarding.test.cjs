@@ -198,3 +198,29 @@ for (const version of [2,3]) test("an interrupted version "+version+" ride resto
     else assert.ok(f.writes.every(([id])=>id!==row.copy));
   }
 });
+
+
+test("the gate cast marker follows only the active rider or their completed shared arrival",()=>{
+  const f=fixture(), onboarding=f.create(), actor=f.records.get(first);
+  const marked = (id=first) => {
+    const self={t:33,isMe:true,refrId:id,customPropsJsonDumps:[]};
+    const peer={t:33,isMe:false,refrId:veteran,customPropsJsonDumps:[]};
+    onboarding.markGateCast({actor:id,messages:[{},self,peer]});
+    assert.deepEqual(peer.customPropsJsonDumps,[]);
+    return self.customPropsJsonDumps;
+  };
+  const flag=[{propName:"helgenSharedGateCast",propValueJsonDump:"true"}];
+  assert.deepEqual(marked(),[]);
+  assert.deepEqual(marked(veteran),[]);
+  onboarding.launch([first,second]); onboarding.poll();
+  assert.deepEqual(marked(),flag);
+  onboarding.disconnect(first);
+  assert.deepEqual(marked(),[]);
+  actor[arrival]={status:"complete"};
+  assert.deepEqual(marked(),flag);
+  actor.worldInstance="campaign:"+first+":other";
+  assert.deepEqual(marked(),[]);
+  actor.worldInstance="";
+  actor["private.boyhouse.questJournal"]={quests:{"3372b:Skyrim.esm":{stage:12,running:true}}};
+  assert.deepEqual(marked(),[]);
+});

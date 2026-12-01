@@ -110,6 +110,10 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
     const baseline = p.replica.preparedBaseline();
     assert.equal(baseline.actor, server.getUserActor(p.user));
     assert.ok(baseline.messages.some(msg => msg.isMe && msg.refrId === baseline.actor));
+    const gateOwners=baseline.messages.filter(m => m.customPropsJsonDumps?.some(prop =>
+      prop.propName === "helgenSharedGateCast" && prop.propValueJsonDump === "true"));
+    assert.deepEqual(gateOwners.map(m=>m.refrId),
+      (onboarding === "return" || onboarding === "mixed") && p === leader ? [baseline.actor] : []);
     packet(p.bot, p.replica.applied(p.replica.version));
   }
   await until("released world gates", () => party.every(p => p.replica.ready && !server.getGameplayBlocked(p.user)));

@@ -16,6 +16,9 @@ module.exports = async ({server,packet,finishCreation,party,bystander,until}) =>
       if (manifest) {
         assert.equal(manifest.instance,instance);
         const models = p.replica.preparedBaseline().messages;
+        const gateOwners = models.filter(m => m.customPropsJsonDumps?.some(prop =>
+          prop.propName === "helgenSharedGateCast" && prop.propValueJsonDump === "true"));
+        assert.deepEqual(gateOwners.map(m => m.refrId),[p.actor],"Gate presentation is personal to its rider");
         p.visible = new Set(models.map(m => m.refrId));
         p.protectedNpcs = new Set();
         for (const m of models) {

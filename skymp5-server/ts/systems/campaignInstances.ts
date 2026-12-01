@@ -130,7 +130,11 @@ export class CampaignInstances implements System {
       read: (actor: number) => api.get(actor, "campaignReferences"),
       beginEpoch: (user: number) => ctx.svr.beginPacketEpoch(user),
       epoch: (user: number) => ctx.svr.getPacketEpoch(user),
-      baseline: (user: number, epoch: string) => ctx.svr.getWorldBaseline(user, epoch),
+      baseline: (user: number, epoch: string) => {
+        const baseline = ctx.svr.getWorldBaseline(user, epoch);
+        this.onboarding?.markGateCast(baseline);
+        return baseline;
+      },
       resume: (user: number) => ctx.svr.getCampaignResume(user),
       captureResume: (user: number, epoch: string) => ctx.svr.captureCampaignResumeProjection(user, epoch),
       completeResume: (user: number, attempt: string, epoch: string, proof: string, publishReady: () => void) => {

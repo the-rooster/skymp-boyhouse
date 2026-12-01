@@ -34,6 +34,26 @@ class HelgenWagonOnboarding {
     return state ? state.status === "pending" : this.unfinishedLegacy(actor);
   }
 
+  markGateCast(baseline) {
+    const actor = baseline.actor, state = this.server.get(actor,arrival);
+    if (!state) return;
+    const phase = this.server.get(actor,"worldInstance");
+    if (phase) {
+      const group = this.groups.get(state.owner);
+      if (!group?.rig || phase !== phaseKey(group.owner) ||
+          !group.members.some(member => member.actor === actor)) return;
+    } else {
+      if (!["arrived","complete"].includes(state.status)) return;
+      // Once the player's MQ101 has its own history its quest presentation
+      // takes precedence over the onboarding-only gate cast.
+      if (this.server.get(actor,"private.boyhouse.questJournal")?.quests?.["3372b:Skyrim.esm"]) return;
+    }
+    const self = baseline.messages[1];
+    if (self?.t !== 33 || self.isMe !== true || self.refrId !== actor || !Array.isArray(self.customPropsJsonDumps))
+      throw Error("Missing the Helgen arrival player's baseline");
+    self.customPropsJsonDumps.push({propName:"helgenSharedGateCast",propValueJsonDump:"true"});
+  }
+
   unfinishedLegacy(actor) {
     const server = this.server;
     // MpActor::ApplyChangeForm reopens character creation for a restored
