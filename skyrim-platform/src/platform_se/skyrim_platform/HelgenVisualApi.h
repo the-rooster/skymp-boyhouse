@@ -94,16 +94,18 @@ inline void Build(const Source& s,Display& d)
       auto* mesh=raw?raw->AsGeometry():nullptr;
       if (!mesh || mesh==g) throw std::runtime_error("Display geometry could not be independently cloned");
       d.nodes[i]=Ptr(mesh);
-      if (mesh->collisionObject || mesh->controllers) throw std::runtime_error("Display geometry carries an engine controller");
+      if (mesh->parent || mesh->collisionObject || mesh->controllers) throw std::runtime_error("Display geometry carries an engine controller");
       auto originalSkin=g->GetGeometryRuntimeData().skinInstance;
       if (originalSkin) {
         auto skin=mesh->GetGeometryRuntimeData().skinInstance;
         if (!skin || skin.get()==originalSkin.get() || !originalSkin->skinData ||
             !originalSkin->bones || !skin->bones || skin->bones==originalSkin->bones ||
-            (skin->boneWorldTransforms && skin->boneWorldTransforms==originalSkin->boneWorldTransforms))
+            (skin->boneWorldTransforms && skin->boneWorldTransforms==originalSkin->boneWorldTransforms) ||
+            (skin->boneMatrices && skin->boneMatrices==originalSkin->boneMatrices) ||
+            (skin->prevBoneMatrices && skin->prevBoneMatrices==originalSkin->prevBoneMatrices))
           throw std::runtime_error("Display geometry shares mutable skin bindings");
         const auto count=originalSkin->skinData->bones;
-        if (count>512) throw std::runtime_error("Display skin bone count exceeds its native skeleton");
+        if (count>512 || count>originalSkin->numMatrices || count>skin->numMatrices) throw std::runtime_error("Display skin bone count exceeds its native skeleton");
         auto root=copies.find(originalSkin->rootParent);
         if (root==copies.end()) throw std::runtime_error("Display skin has an external root");
         skin->rootParent=root->second;
@@ -232,13 +234,19 @@ inline Napi::Value Update(const Napi::CallbackInfo& info)
   if (schedule) {
     auto tasks=SKSE::GetTaskInterface();
     if (tasks) tasks->AddTask([]{
-      std::uint32_t mask;
-      bool clear;
-      { std::lock_guard lock(resultLock); mask=wanted; clear=handledStop!=stopSerial; handledStop=stopSerial; }
-      Snapshot state;
-      try { if (clear) Reset(); state=Frame(mask); }
-      catch (const std::exception& e) { Reset();scene.failed=true;state.status=e.what(); }
-      { std::lock_guard lock(resultLock);result=std::move(state);queued=false; }
+      for (;;) {
+        std::uint32_t mask;
+        bool clear;
+        { std::lock_guard lock(resultLock); mask=wanted; clear=handledStop!=stopSerial; handledStop=stopSerial; }
+        Snapshot state;
+        try { if (clear) Reset(); state=Frame(mask); }
+        catch (const std::exception& e) { Reset();scene.failed=true;state.status=e.what(); }
+        std::lock_guard lock(resultLock);
+        // A disconnect or save load can retire the convoy while this main
+        // thread is cloning. Honor that change even if JS never ticks again.
+        if (handledStop!=stopSerial) continue;
+        result=std::move(state);queued=false;break;
+      }
     });
     else { std::lock_guard lock(resultLock);queued=false; }
   }
