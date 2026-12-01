@@ -4,6 +4,9 @@
   const sp = skyrimPlatform;
   const log = (kind, value) => sp.writeLogs('BoyhouseIntroComparison', String(Date.now()), kind, JSON.stringify(value));
   let lastSubtitle = '', nextSubtitle = 0, frames = [];
+  sp.on('menuOpen', event => {
+    if (event.name === 'RaceSex Menu') log('open', event.name);
+  });
   sp.on('update', () => {
     if (!sp.Ui.isMenuOpen('HUD Menu') || sp.Ui.isMenuOpen('Loading Menu')) return;
     const quest = sp.Quest.from(sp.Game.getFormEx(0x3372b));

@@ -8,20 +8,26 @@ from pathlib import Path
 from statistics import median
 
 
-def read_capture(path):
+def read_capture(path, until_naming=False):
     lines, frames = [], []
+    reached_naming = False
     with path.open(encoding="utf-8-sig") as source:
         for row in source:
             fields = row.strip().split(" ", 2)
             if len(fields) != 3:
                 continue
             _, kind, payload = fields
+            if until_naming and kind == "open" and json.loads(payload) == "RaceSex Menu":
+                reached_naming = True
+                break
             if kind == "subtitle":
                 text = json.loads(payload).strip()
                 if text:
                     lines.append(text)
             elif kind == "frame-window":
                 frames.extend(json.loads(payload))
+    if until_naming and not reached_naming:
+        raise ValueError(f"{path.name} ended before character creation opened")
     return lines, frames
 
 
@@ -68,11 +74,15 @@ def main():
     parser.add_argument("stock", type=Path)
     parser.add_argument("multiplayer", type=Path)
     parser.add_argument("--stock-motion", type=Path, help="Stock capture from a separate run with frame sampling")
+    parser.add_argument("--until-naming", action="store_true", help="Compare both runs through Hadvar opening character creation")
     args = parser.parse_args()
-    stock, reference_frames = read_capture(args.stock)
+    try:
+        stock, reference_frames = read_capture(args.stock, args.until_naming)
+        played, party_frames = read_capture(args.multiplayer, args.until_naming)
+    except ValueError as error:
+        parser.error(str(error))
     if args.stock_motion:
         _, reference_frames = read_capture(args.stock_motion)
-    played, party_frames = read_capture(args.multiplayer)
     if not all((stock, played, reference_frames, party_frames)):
         parser.error("Each capture must contain subtitles and moving wagon frames")
     lo = max(min(row[4] for row in capture) for capture in (reference_frames, party_frames))
@@ -83,11 +93,12 @@ def main():
         "stockSubtitles": len(stock),
         "multiplayerSubtitles": len(played),
         "identicalOpeningLinesInSequence": prefix,
+        "exactDialogueSequence": stock == played,
         "sharedInOrder": sum(m.size for m in matches),
         "stockMotion": motion(reference_frames, lo, hi),
         "multiplayerMotion": motion(party_frames, lo, hi),
     }, indent=2))
-    return 0 if prefix == len(stock) else 1
+    return 0 if stock == played else 1
 
 
 if __name__ == "__main__":
