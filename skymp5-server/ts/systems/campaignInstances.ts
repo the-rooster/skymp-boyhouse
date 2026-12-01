@@ -191,12 +191,14 @@ export class CampaignInstances implements System {
           hasHalted: (owner: number) => ctx.svr.hasPersonalCampaignStage(owner,0x3372b,40),
           hasArrived: (owner: number) => ctx.svr.hasPersonalCampaignStage(owner,0x3372b,50),
           enabledPrivateReference: (copy: number, owner: number, identity: string,
-            ref: {original:number; baseId:number; kind:string; disabled?:boolean}, instance: string) => {
+            ref: {original:number; baseId:number; kind:string; disabled?:boolean; homeCell?:string}, instance: string) => {
             const binding = api.get(copy, "private.indexed.boyhouse.campaignReference");
+            const world = api.get(copy,"worldOrCellDesc");
             return binding?.identity === identity && binding.owner === api.getDescFromId(owner) &&
               binding.original === api.getDescFromId(ref.original) && Boolean(api.get(copy, "isDisabled")) === (ref.disabled === true) &&
               api.get(copy, "worldInstance") === instance &&
-              api.get(copy, "baseDesc") === api.getDescFromId(ref.baseId) && api.get(copy, "worldOrCellDesc") === "3c:Skyrim.esm" &&
+              api.get(copy, "baseDesc") === api.getDescFromId(ref.baseId) &&
+              (world === "3c:Skyrim.esm" || (ref.disabled === true && !!ref.homeCell && world === ref.homeCell)) &&
               (ref.kind !== "actor" || ref.disabled === true || !api.get(copy,"isDead"));
           },
           send: (user: number, packet: unknown) => ctx.svr.sendCustomPacket(user, JSON.stringify(packet)),

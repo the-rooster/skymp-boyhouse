@@ -16,16 +16,17 @@ const passengers = [
   {original:0x654ee,baseId:0xcd6bc,cart:0,slot:3},
   {original:0x654fb,baseId:0x4679a,cart:1,slot:1},
   {original:0x2bf9e,baseId:0x2bf9d,cart:1,slot:2},
-  {original:0x1b131,baseId:0x1414d,cart:1,slot:3},
+  {original:0x1b131,baseId:0x1414d,cart:1,slot:3,homeCell:"1677c:Skyrim.esm"},
 ];
 const refs = [
   ...carts.map(original => ({original,baseId:cartBase,kind:"object"})),
   ...horses.map(original => ({original,baseId:horseBase,kind:"actor"})),
   ...drivers.map(original => ({original,baseId:driverBase,kind:"actor"})),
   ...passengers.map(ref => ({...ref,kind:"actor"})),
-  // Hadvar is an armed original at the boarding site, outside the carriage
-  // cast. Suppress only his party-private display until its previous state is restored.
-  {original:0x2bfa2,baseId:0x2bf9f,kind:"actor",disabled:true},
+  // The local game moves the two original officers onto the road. Their
+  // private suppression leases retain the copies' pre-ride visibility and location.
+  {original:0x2bfa2,baseId:0x2bf9f,kind:"actor",disabled:true,since:3},
+  {original:0x198ba,baseId:0x1327e,kind:"actor",disabled:true,since:4,homeCell:"213a0:Skyrim.esm"},
 ];
 const tamriel = "3c:Skyrim.esm";
 const location = pose => ({cellOrWorldDesc:tamriel,pos:pose[0],rot:pose[1]});
@@ -55,11 +56,11 @@ function prepareProcession(group,server,overflow,checkpoint) {
     const original = server.getDescFromId(ref.original);
     const id = server.getIdFromDesc(allocated[original]);
     const binding = server.get(id,"private.indexed.boyhouse.campaignReference");
+    const world = server.get(id,"worldOrCellDesc");
     if (!(id >= 0xff000000) || server.get(id,"worldInstance") !== phase ||
         binding?.owner !== server.getDescFromId(owner) || binding?.original !== original ||
         server.get(id,"baseDesc") !== server.getDescFromId(ref.baseId) ||
-        (server.get(id,"worldOrCellDesc") !== tamriel &&
-         !(ref.original === 0x1b131 && server.get(id,"worldOrCellDesc") === "1677c:Skyrim.esm")))
+        (world !== tamriel && (!ref.homeCell || world !== ref.homeCell)))
       throw Error("Invalid private Helgen procession reference "+original+" copy="+id.toString(16)+
         " base="+server.get(id,"baseDesc")+" phase="+server.get(id,"worldInstance")+" world="+server.get(id,"worldOrCellDesc"));
     return id;

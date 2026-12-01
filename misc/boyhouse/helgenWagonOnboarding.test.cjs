@@ -39,7 +39,8 @@ function fixture() {
     const record={baseDesc:server.getDescFromId(baseId),worldInstance:phase,worldOrCellDesc:"3c:Skyrim.esm",isDisabled:i%2===1,
       locationalData:{...road,pos:[22400+i*50,-94000,13905]},[binding]:{
         owner:server.getDescFromId(first),original:server.getDescFromId(original)}};
-    if (original===0x2bfa2) record.isDisabled=false;
+    if ([0x2bfa2,0x198ba].includes(original)) record.isDisabled=false;
+    if (original===0x198ba) record.worldOrCellDesc=record.locationalData.cellOrWorldDesc="213a0:Skyrim.esm";
     if (original===0x1b131) record.worldOrCellDesc=record.locationalData.cellOrWorldDesc="1677c:Skyrim.esm";
     records.set(copy,record); saved.set(copy,structuredClone(record));
   }
@@ -62,10 +63,12 @@ test("only pending characters join the wagon, restore private placements, and re
   for(let i=0;i<5;i++)driver.poll();
   assert.equal(driver.groups.get(first).phase,"seated");
   assert.ok(f.records.get(first)[staging]);
-  const hadvar=copy0+refs.findIndex(r=>r.original===0x2bfa2);
-  assert.equal(f.records.get(hadvar).isDisabled,true);
-  assert.ok(!driver.groups.get(first).rig.cast.some(row=>row.actor===hadvar));
-  assert.deepEqual(f.records.get(hadvar).locationalData,f.saved.get(hadvar).locationalData);
+  for (const original of [0x2bfa2,0x198ba]) {
+    const copy=copy0+refs.findIndex(r=>r.original===original);
+    assert.equal(f.records.get(copy).isDisabled,true);
+    assert.ok(!driver.groups.get(first).rig.cast.some(row=>row.actor===copy));
+    assert.deepEqual(f.records.get(copy).locationalData,f.saved.get(copy).locationalData);
+  }
   assert.deepEqual(f.records.get(veteran),veteranBefore);
   f.setTime(route.durationMs);driver.poll();assert.equal(driver.groups.get(first).phase,"halted");
   f.setTime(route.durationMs+8000);driver.poll();assert.equal(f.arrived(),true);
@@ -181,13 +184,17 @@ test("a released procession advances only from server time and waits for each ri
 });
 
 
-test("a pre-truce interrupted ride restores its original cast without modifying Hadvar",()=>{
+for (const version of [2,3]) test("an interrupted version "+version+" ride restores only its own checkpointed originals",()=>{
   const f=fixture(), initial=f.create(); initial.launch([first,second]);initial.poll();
   const actor=f.records.get(first), snapshot=actor[staging];
-  const hadvar=snapshot.refs.find(r=>r.original===0x2bfa2);
-  actor[staging]={version:2,refs:snapshot.refs.filter(r=>r!==hadvar)};
+  assert.equal(snapshot.version,4);
+  const historical=snapshot.refs.filter(r=>r.original!==0x198ba && (version===3 || r.original!==0x2bfa2));
+  actor[staging]={version,refs:historical};
   f.writes.length=0;
   f.create().beforeSpawn(first,1);
   assert.equal(actor[staging],null);
-  assert.ok(f.writes.every(([id])=>id!==hadvar.copy));
+  for (const row of snapshot.refs) {
+    if (historical.includes(row)) assert.deepEqual(f.records.get(row.copy),f.saved.get(row.copy));
+    else assert.ok(f.writes.every(([id])=>id!==row.copy));
+  }
 });

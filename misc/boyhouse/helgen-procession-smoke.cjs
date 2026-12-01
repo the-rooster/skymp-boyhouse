@@ -28,9 +28,12 @@ module.exports = async ({server,packet,finishCreation,party,bystander,until}) =>
         const prisonerSeats = [0x654f0,0x654ef,0x654ee];
         p.genericPrisoners = manifest.references.filter(ref => prisonerSeats.includes(ref.original)).map(ref => ref.copy);
         assert.equal(p.genericPrisoners.length,prisonerSeats.length);
-        const hadvar = manifest.references.find(ref => ref.original === 0x2bfa2);
-        assert.ok(hadvar?.disabled && !hadvar.deleted && hadvar.baseId === 0x2bf9f && hadvar.kind === "actor",
-          "Hadvar must be temporarily hidden from this party during the ride");
+        for (const [original,base] of [[0x2bfa2,0x2bf9f],[0x198ba,0x1327e]]) {
+          const officer=manifest.references.find(ref => ref.original === original);
+          assert.ok(officer?.disabled && !officer.deleted && officer.baseId === base && officer.kind === "actor",
+            "The party should hide road officer "+original.toString(16));
+          assert.equal(p.visible.has(officer.copy),false);
+        }
         const ulfric = manifest.references.find(ref => ref.original === 0x1b131);
         const model = models.find(m => m.refrId === ulfric?.copy && m.customPropsJsonDumps);
         const factions = model?.customPropsJsonDumps.find(prop => prop.propName === "campaignFactions");
