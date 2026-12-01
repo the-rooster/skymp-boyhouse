@@ -1,6 +1,7 @@
 #include "TestUtils.hpp"
 #include <catch2/catch_all.hpp>
 #include <chrono>
+#include <thread>
 
 #include "GetBaseActorValues.h"
 #include "HitMessage.h"
@@ -309,6 +310,10 @@ TEST_CASE("The private wagon roster suppresses hosting and combat only during it
   rider.SetWorldInstance("");
   npc.SetWorldInstance("");
   REQUIRE_FALSE(HelgenProcessionInterest::Active(npc));
+  REQUIRE(p.worldState.lastMovUpdateByIdx.size() <= npc.GetIdx());
+  p.GetActionListener().OnHostAttempt(raw, host);
+  REQUIRE(p.worldState.hosters.at(npcId) == riderId);
+  REQUIRE(p.worldState.lastMovUpdateByIdx.size() > npc.GetIdx());
   hit.data.target=0x14;
   rider.SetLastHitTime(riderId,std::chrono::steady_clock::now()-10s);
   p.GetActionListener().OnHit(raw,hit);
@@ -316,4 +321,60 @@ TEST_CASE("The private wagon roster suppresses hosting and combat only during it
   p.DestroyActor(npcId);
   p.DestroyActor(riderId);
   DoDisconnect(p,0);
+}
+
+
+TEST_CASE("Deferred host values only reach the live actor's hosting session",
+          "[HostAttempt][HelgenTruce]")
+{
+  auto& server = GetPartOne();
+  constexpr uint32_t player = 0xff000000, target = 0xff000001;
+  DoConnect(server, 0);
+  server.CreateActor(player, {}, 0, 0x3c);
+  server.SetUserActor(0, player);
+  auto& world = server.worldState;
+  RawMessageData incoming{};
+  incoming.userId = 0;
+  HostMessage host;
+  host.remoteId = target;
+  const auto addNpc = [&] {
+    world.AddForm(std::make_unique<MpActor>(
+                    LocationalData{ {}, {}, FormDesc::Tamriel() },
+                    server.CreateFormCallbacks(), 0x1414d), target);
+  };
+  bool expectValues = false;
+  SECTION("a newly granted actor receives current values") {
+    addNpc();
+    server.GetActionListener().OnHostAttempt(incoming, host);
+    expectValues = true;
+  }
+  SECTION("a nonactor can be hosted without sending actor values") {
+    world.AddForm(std::make_unique<MpObjectReference>(
+                    LocationalData{ {}, {}, FormDesc::Tamriel() },
+                    server.CreateFormCallbacks(), 0x75c16, "FURN"), target);
+    server.GetActionListener().OnHostAttempt(incoming, host);
+  }
+  SECTION("a reused form ID cannot inherit an old grant") {
+    addNpc();
+    server.GetActionListener().OnHostAttempt(incoming, host);
+    server.DestroyActor(target);
+    addNpc();
+  }
+  SECTION("a new phase cannot inherit an old grant") {
+    addNpc();
+    server.GetActionListener().OnHostAttempt(incoming, host);
+    world.GetFormAt<MpActor>(target).SetWorldInstance("test:private");
+  }
+  server.Messages().clear();
+  std::this_thread::sleep_for(1010ms);
+  REQUIRE_NOTHROW(server.Tick());
+  const auto& messages = server.Messages();
+  const auto valueCount = std::count_if(messages.begin(), messages.end(),
+    [](const auto& message) {
+      return message.j.value("t", -1) == static_cast<int>(MsgType::ChangeValues);
+    });
+  REQUIRE(valueCount == (expectValues ? 1 : 0));
+  world.DestroyForm(target);
+  server.DestroyActor(player);
+  DoDisconnect(server, 0);
 }

@@ -1106,28 +1106,27 @@ void ActionListener::OnHostAttempt(const RawMessageData& rawMsgData,
   auto& hoster = partOne.worldState.hosters[remoteId];
   const uint32_t prevHoster = hoster;
 
-  auto remoteIdx = remote.GetIdx();
-
-  std::optional<std::chrono::system_clock::time_point> lastRemoteUpdate;
-  if (partOne.worldState.lastMovUpdateByIdx.size() > remoteIdx) {
-    lastRemoteUpdate = partOne.worldState.lastMovUpdateByIdx[remoteIdx];
-  }
-
+  const auto remoteIdx = remote.GetIdx();
+  auto& timestamps = partOne.worldState.lastMovUpdateByIdx;
+  const auto now = std::chrono::system_clock::now();
   const auto hostResetTimeout = std::chrono::seconds(2);
 
-  if (hoster == 0 || !lastRemoteUpdate ||
-      std::chrono::system_clock::now() - *lastRemoteUpdate >
-        hostResetTimeout) {
-    partOne.GetLogger().info("Hoster changed from {0:x} to {0:x}", prevHoster,
-                             me->GetFormId());
+  if (hoster == 0 || timestamps.size() <= remoteIdx ||
+      !timestamps[remoteIdx] || now - *timestamps[remoteIdx] > hostResetTimeout) {
+    // A client can ask to host a new reference before its first movement.
+    if (timestamps.size() <= remoteIdx)
+      timestamps.resize(static_cast<size_t>(remoteIdx) + 1);
+    timestamps[remoteIdx] = now;
     hoster = me->GetFormId();
+    partOne.GetLogger().info("Hoster changed from {:x} to {:x} for {:x}",
+                             prevHoster, hoster, remoteId);
+    auto* remoteAsActor = remote.AsActor();
+    // Capture this grant before notifying clients. Deferred values belong to
+    // this actor, hosting connection and phase incarnation.
+    auto actorGrant = remoteAsActor
+      ? AuthorizeActorUpdate(remoteIdx, rawMsgData.userId)
+      : std::nullopt;
     remote.UpdateHoster(hoster);
-
-    // Prevents too fast host switch
-    partOne.worldState.lastMovUpdateByIdx[remoteIdx] =
-      std::chrono::system_clock::now();
-
-    auto remoteAsActor = remote.AsActor();
     if (remoteAsActor) {
       remoteAsActor->EquipBestWeapon();
     }
@@ -1141,23 +1140,26 @@ void ActionListener::OnHostAttempt(const RawMessageData& rawMsgData,
     message.target = longFormId;
     partOne.GetSendTarget().Send(rawMsgData.userId, message, true);
 
-    // Otherwise, health percentage would remain unsynced until someone hits
-    // npc
-    auto formId = remote.GetFormId();
-    partOne.worldState.SetTimer(std::chrono::seconds(1))
-      .Then([this, formId](Viet::Void) {
-        // Check if form is still here
-        auto& remote = partOne.worldState.GetFormAt<MpActor>(formId);
-
-        auto changeForm = remote.GetChangeForm();
-
-        ChangeValuesMessage msg;
-        msg.idx = remote.GetIdx();
-        msg.data.health = changeForm.actorValues.healthPercentage;
-        msg.data.magicka = changeForm.actorValues.magickaPercentage;
-        msg.data.stamina = changeForm.actorValues.staminaPercentage;
-        remote.GetActorToSendTo().SendToUser(msg, true);
-      });
+    if (actorGrant) {
+      partOne.worldState.SetTimer(std::chrono::seconds(1))
+        .Then([this, grant = std::move(*actorGrant)](Viet::Void) {
+          if (!IsActorUpdateCurrent(grant))
+            return;
+          auto* target = grant.actor->AsActor();
+          auto* requester = grant.requester->AsActor();
+          if (target->IsDisabled() || target->IsDeleted() ||
+              requester->IsDisabled() || requester->IsDeleted() ||
+              HelgenProcessionInterest::Active(*target))
+            return;
+          const auto values = target->GetActorValues();
+          ChangeValuesMessage msg;
+          msg.idx = grant.idx;
+          msg.data.health = values.healthPercentage;
+          msg.data.magicka = values.magickaPercentage;
+          msg.data.stamina = values.staminaPercentage;
+          requester->SendToUser(msg, true);
+        });
+    }
 
     auto& prevHosterForm = partOne.worldState.LookupFormById(prevHoster);
     if (MpActor* prevHosterActor =
