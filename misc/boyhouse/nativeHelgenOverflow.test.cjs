@@ -67,3 +67,14 @@ test('late cleanup does not delete a reused local ref handle',()=>{
   const id=f.render.seat(0);assert.ok(id);f.forms.get(id).handle++;
   f.step(new Set(),40);assert.equal(f.forms.get(id).deleted,false);
 });
+
+test('32 members use all 28 distinct trailing seats across exactly seven extra teams',()=>{
+  const f=fixture(),guests=new Set(Array.from({length:28},(_,i)=>i));
+  for(let frame=0;frame<170;frame++)f.step(guests);
+  const physical=new Set(Array.from(guests,i=>f.render.seat(i)));
+  assert.equal(physical.size,28);assert.ok([...physical].every(ref=>ref>=0xff000000));
+  assert.equal(f.writes.filter(c=>c[1]==='tetherToHorse'&&c[2][0]).length,7);
+  assert.equal(f.writes.filter(c=>c[1]==='keepOffsetFromActor').length,7);
+  f.step(guests,40);
+  assert.ok([...f.forms.values()].filter(r=>r.id>=0xff000000).every(r=>r.deleted));
+});
