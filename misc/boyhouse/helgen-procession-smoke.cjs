@@ -17,6 +17,14 @@ module.exports = async ({server,packet,finishCreation,party,bystander,until}) =>
         assert.equal(manifest.instance,instance);
         const models = p.replica.preparedBaseline().messages;
         p.visible = new Set(models.map(m => m.refrId));
+        const ulfric = manifest.references.find(ref => ref.original === 0x1b131);
+        const model = models.find(m => m.refrId === ulfric?.copy && m.customPropsJsonDumps);
+        const factions = model?.customPropsJsonDumps.find(prop => prop.propName === "campaignFactions");
+        assert.ok(factions,"Ulfric's private baseline must include his factions");
+        const rows = JSON.parse(factions.propValueJsonDump);
+        for (const id of [0xff0ab,0x50920,0x10e8ac])
+          assert.ok(rows.some(f => f.factionId === id && f.rank === 0 && f.isMember),
+            "The opening baseline must agree with Skyrim's DialogueWindhelm Jarl alias for "+id.toString(16));
         packet(p.bot,p.replica.applied(p.replica.version));
       }
     }
