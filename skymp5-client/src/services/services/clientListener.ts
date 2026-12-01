@@ -9,6 +9,8 @@ export interface ClientListenerEvents {
 // these are only available in the git version, so we augment the module
 // TODO: use typings from the current codebase, not npm module
 declare module "skyrimPlatform" {
+    function nativeHelgenCheckpoint(key:string, operation:'available'|'load'|'save'|'saveEscape'|'loadEscape'|'escapeAvailable'):boolean;
+    function nativeHelgenMainMenu(start:boolean):boolean;
     function getCarriageRestrained(refrFormId:number,handle:number):boolean | undefined;
     function setCarriageIgnoreCombat(refrFormId:number,handle:number,ignore:boolean):boolean | undefined;
     function setSceneActorYaw(refrFormId: number, handle: number, degrees: number): boolean;

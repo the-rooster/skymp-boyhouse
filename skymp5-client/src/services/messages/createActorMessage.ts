@@ -41,6 +41,7 @@ export interface CreateActorMessageMainProps {
 }
 
 export interface CreateActorMessageAdditionalProps {
+    nativeHelgenCheckpointKey?: string;
     isOpen?: boolean;
     isHarvested?: boolean;
     setNodeTextureSet?: SetNodeTextureSetEntry[];

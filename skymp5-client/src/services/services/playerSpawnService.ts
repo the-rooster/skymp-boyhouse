@@ -23,9 +23,11 @@ interface SpawnState {
     stableSamples: number;
     sawWorld: boolean;
     presentationApplied: boolean;
+    escapeKeyToLoad?: string;
+    requireBootstrap?: boolean;
     error?: string;
 }
-interface SpawnLifetime { version: 1; generation: number; loading: boolean; }
+interface SpawnLifetime { version: 1; generation: number; loading: boolean; loadingEscapeKey?: string; }
 
 // One self-spawn owns bootstrap, positioning, and presentation. Readiness comes
 // from engine observations, never from a delay expiring. Delays cannot retain a
@@ -35,6 +37,7 @@ export class PlayerSpawnService extends ClientListener {
     private lifetime: SpawnLifetime;
     private loading = false;
     private loadingScreen = false;
+    private escapedWorldKey?: string;
 
     constructor(private sp: Sp, private controller: CombinedController) {
         super();
@@ -55,6 +58,7 @@ export class PlayerSpawnService extends ClientListener {
         });
         controller.on('preLoadGame', () => {
             this.loading = true;
+            this.escapedWorldKey = undefined;
             if (!this.lifetime.loading) this.cancel();
         });
         controller.on('postLoadGame', (event?: { success: boolean }) => {
@@ -62,22 +66,29 @@ export class PlayerSpawnService extends ClientListener {
             const ownLoad = this.lifetime.loading;
             this.loading = false;
             this.lifetime.loading = false;
+            this.lifetime.loadingEscapeKey = undefined;
             if (ownLoad && this.state) this.fail(this.state, 'Generated multiplayer save failed to load');
         });
         controller.emitter.on('gameLoad', event => {
             const ownLoad = this.lifetime.loading;
+            const loadedKey = this.lifetime.loadingEscapeKey;
             this.loading = false;
             this.lifetime.loading = false;
+            this.lifetime.loadingEscapeKey = undefined;
             if (!event.isCausedBySkyrimPlatform || !ownLoad) this.cancel();
             else if (this.state) {
+                this.escapedWorldKey = loadedKey;
+                const requested = this.state.message.props?.nativeHelgenCheckpointKey;
+                this.state.requireBootstrap = loadedKey !== requested;
+                this.state.escapeKeyToLoad = this.state.requireBootstrap ? requested : undefined;
                 // A tick can precede the first update in the loaded world.
                 // Do not bootstrap another save while waiting to observe it.
-                this.state.phase = 'pending'; this.state.sawWorld = true;
+                this.state.phase = 'pending'; this.state.sawWorld = !this.state.requireBootstrap;
                 this.state.stableSamples = 0; this.state.presentationApplied = false;
             }
         });
         for (const event of ['connectionAccepted', 'connectionDisconnect', 'connectionFailed', 'connectionDenied'] as const)
-            controller.emitter.on(event, () => this.cancel());
+            controller.emitter.on(event, () => { this.escapedWorldKey = undefined; this.cancel(); });
         controller.emitter.on('destroyActorMessage', ({ message }) => {
             if (this.state?.message.idx === message.idx) this.cancel();
         });
@@ -90,11 +101,19 @@ export class PlayerSpawnService extends ClientListener {
             throw Error('Invalid player spawn transform');
         this.cancel();
         const snapshot: CreateActorMessage = JSON.parse(JSON.stringify(message));
+        const adopted = this.sp.storage.boyhouseAdoptNativeHelgen === true;
+        delete this.sp.storage.boyhouseAdoptNativeHelgen;
+        const escapeKey = snapshot.props?.nativeHelgenCheckpointKey;
+        if (escapeKey !== undefined && (typeof escapeKey !== 'string' || !/^[0-9a-f]{32}$/.test(escapeKey)))
+            throw Error('Invalid native Helgen campaign save identity');
+        if (adopted) this.escapedWorldKey = escapeKey;
         const generation = ++this.lifetime.generation;
         const loadoutGeneration = this.controller.lookupListener(PlayerLoadoutService).beginSpawn(snapshot);
         const factionGeneration = this.controller.lookupListener(ActorFactionsService).beginSpawn(snapshot);
         this.state = { generation, message: snapshot, loadoutGeneration, factionGeneration, phase: 'pending', started: Date.now(),
-            lastMove: 0, moves: 0, stableSamples: 0, sawWorld: false, presentationApplied: false };
+            lastMove: 0, moves: adopted ? 1 : 0, stableSamples: 0, sawWorld: adopted, presentationApplied: false,
+            requireBootstrap: this.escapedWorldKey !== undefined && escapeKey !== this.escapedWorldKey,
+            escapeKeyToLoad: escapeKey !== this.escapedWorldKey ? escapeKey : undefined };
         return generation;
     }
 
@@ -137,6 +156,12 @@ export class PlayerSpawnService extends ClientListener {
         if (this.loading || this.lifetime.loading || state.sawWorld || Date.now() - state.started < 500) return;
         if (this.loadingScreen) return;
         try {
+            if (state.escapeKeyToLoad) {
+                this.lifetime.loading = true;
+                this.lifetime.loadingEscapeKey = state.escapeKeyToLoad;
+                this.controller.lookupListener(LoadGameService).loadHelgenEscape(state.escapeKeyToLoad);
+                return;
+            }
             const order: string[] = [];
             for (let i = 0; i < this.sp.Game.getModCount(); ++i) order.push(this.sp.Game.getModName(i));
             const appearance = state.message.appearance;
@@ -150,12 +175,17 @@ export class PlayerSpawnService extends ClientListener {
             this.controller.lookupListener(LoadGameService).loadGame(state.message.transform.pos,
                 state.message.transform.rot, state.message.transform.worldOrCell, npc, order,
                 { minutes: 0, seconds: 0, hours: this.controller.lookupListener(TimeService).getTime().newGameHourValue });
-        } catch (error) { this.lifetime.loading = false; this.fail(state, error); }
+        } catch (error) {
+            this.lifetime.loading = false; this.lifetime.loadingEscapeKey = undefined; this.fail(state, error);
+        }
     }
 
     private onUpdate(): void {
         const state = this.state;
         if (!state || !this.current(state) || state.phase === 'ready' || this.loading || this.lifetime.loading) return;
+        // Even when the lobby was entered from a loaded world, resume this
+        // authenticated character's completed quest before moving its player.
+        if (state.escapeKeyToLoad || state.requireBootstrap) return;
         if (!this.controller.lookupListener(NetworkingService).isConnected()) return this.cancel();
         try {
             this.loadingScreen = this.sp.Ui.isMenuOpen('Loading Menu');

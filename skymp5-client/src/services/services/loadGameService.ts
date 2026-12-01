@@ -42,9 +42,24 @@ export class LoadGameService extends ClientListener {
         this._isCausedBySkyrimPlatform = true;
     }
 
+    public loadHelgenEscape(key: string): void {
+        this._isCausedBySkyrimPlatform = true;
+        try {
+            if (!this.sp.nativeHelgenCheckpoint(key, 'loadEscape'))
+                throw Error('This profile is missing its Helgen escape save. Restore the Boyhouse saves from the PC where you escaped Helgen.');
+        } catch (error) {
+            this._isCausedBySkyrimPlatform = false;
+            throw error;
+        }
+    }
+
     private onLoadGame(isNewGame = false) {
         try {
+            const expected = this.sp.storage?.boyhouseNativeHelgenExpected;
+            const managed = expected === (isNewGame ? 'new' : 'checkpoint');
+            if (this.sp.storage) delete this.sp.storage.boyhouseNativeHelgenExpected;
             const gameLoadEvent = {
+                ...(managed ? {isNativeHelgen: true} : {}),
                 isCausedBySkyrimPlatform: this._isCausedBySkyrimPlatform,
                 isNewGame,
             };

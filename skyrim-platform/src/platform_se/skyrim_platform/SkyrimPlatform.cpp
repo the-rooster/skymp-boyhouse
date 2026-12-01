@@ -15,6 +15,7 @@
 #include "HttpClientApi.h"
 #include "InventoryApi.h"
 #include "LoadGameApi.h"
+#include "HelgenCheckpointApi.h"
 #include "MagicApi.h"
 #include "MpClientPluginApi.h"
 #include "ObjectReferenceApi.h"
@@ -281,6 +282,7 @@ private:
       auto engine = GetJsEngine();
       EncodingApi::Register(env, e);
       LoadGameApi::Register(env, e);
+      HelgenCheckpointApi::Register(env, e);
       CameraApi::Register(env, e);
       MpClientPluginApi::Register(env, e);
       ObjectReferenceApi::Register(env, e);

@@ -46,6 +46,7 @@ public:
                   std::vector<std::string>* loadOrder = nullptr);
 
   static std::wstring GetPathToMyDocuments();
+  static std::filesystem::path GetActiveSaveDirectory();
 
 private:
   static std::wstring StringToWstring(const std::string& s);

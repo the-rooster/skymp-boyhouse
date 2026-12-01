@@ -15,7 +15,7 @@ constexpr auto g_saveFilePrefix = "TESMODPLATFORM-";
 
 // The engine resolves Load(name) under sLocalSavePath. MO2 points this at
 // its profile-specific virtual directory instead of the vanilla Saves folder.
-static fs::path GetActiveSaveDirectory()
+fs::path LoadGame::GetActiveSaveDirectory()
 {
   auto setting = RE::GetINISetting("sLocalSavePath:General");
   const char* value = setting ? setting->GetString() : nullptr;
@@ -51,7 +51,7 @@ public:
   {
     fs::path saveDirectory;
     try {
-      saveDirectory = GetActiveSaveDirectory();
+      saveDirectory = LoadGame::GetActiveSaveDirectory();
     } catch (const std::exception& e) {
       spdlog::warn("Skipping temporary save cleanup: {}", e.what());
     }

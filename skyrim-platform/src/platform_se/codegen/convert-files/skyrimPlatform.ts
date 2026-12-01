@@ -21,7 +21,9 @@ export declare function blockPapyrusEvents(block: boolean): void
 export declare function getPlayerDialogueResponse(speaker: number, speakerHandle: number, topic: number, info: number): string[]
 export declare function getSharedPlayerDialogueResponse(speaker: number, speakerHandle: number, topic: number, info: number, responseInfo: number, responseCount: number): string[]
 // Current-world engine identity; zero for absent/deleted references. Call on update.
+export declare function nativeHelgenMainMenu(start:boolean):boolean
 export declare function getCarriageRestrained(refrFormId:number,handle:number):boolean | undefined
+export declare function nativeHelgenCheckpoint(key:string, operation:'available'|'load'|'save'|'saveEscape'|'loadEscape'|'escapeAvailable'):boolean
 export declare function setCarriageIgnoreCombat(refrFormId: number, handle: number, ignore: boolean): boolean | undefined
 export declare function setSceneActorYaw(refrFormId: number, handle: number, degrees: number): boolean
 export declare function getQuestObjectiveText(questFormId: number, objectiveIndex: number): string | undefined

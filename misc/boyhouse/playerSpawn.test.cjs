@@ -67,7 +67,8 @@ function fixture(storage = {}) {
   };
   const service = new module.exports.PlayerSpawnService(sp, {
     on: (...args) => events.on(...args), emitter, lookupListener(type) {
-      if (type === LoadGameService) return { loadGame: (...args) => loads.push(args) };
+      if (type === LoadGameService) return { loadGame: (...args) => loads.push(args),
+        loadHelgenEscape: key => loads.push(['escape', key]) };
       if (type === PlayerLoadoutService) return loadout;
       if (type === ActorFactionsService) return factions;
       if (type === TimeService) return { getTime: () => ({ newGameHourValue: 12.5 }) };
@@ -162,6 +163,28 @@ test('a replacement arriving during generated loading positions the new snapshot
   f.present(true); f.message('gameLoad', { isCausedBySkyrimPlatform: true }); f.arrive(message);
   assert.equal(f.service.isReady(generation), true);
   assert.deepEqual(f.calls.filter(c => c[0] === 'appearance'), [['appearance', 'Player 2']]);
+});
+
+test('a returning escape loads its own native save even with another player already in world', () => {
+  const f = fixture(), key = 'a'.repeat(32), message = spawn();
+  message.props.nativeHelgenCheckpointKey = key;
+  const gen = f.service.request(message);
+  f.update(); f.tick(500);
+  assert.deepEqual(f.loads, [['escape', key]]); assert.equal(f.ready.length, 0);
+  f.native('preLoadGame'); f.message('gameLoad', { isCausedBySkyrimPlatform: true }); f.arrive(message);
+  assert.equal(f.service.isReady(gen), true);
+  f.service.request(message); f.arrive(message); f.tick(500);
+  assert.equal(f.loads.length, 1, 'A refresh of the same character keeps its active world');
+});
+
+test('a changed character key during escape load needs its own completed save', () => {
+  const f = fixture(), a = spawn(1), b = spawn(2);
+  a.props.nativeHelgenCheckpointKey = 'a'.repeat(32);
+  b.props.nativeHelgenCheckpointKey = 'b'.repeat(32);
+  f.service.request(a); f.tick(500); f.native('preLoadGame'); f.service.request(b);
+  f.message('gameLoad', { isCausedBySkyrimPlatform: true }); f.arrive(b); f.tick(500);
+  assert.deepEqual(f.loads, [['escape', a.props.nativeHelgenCheckpointKey], ['escape', b.props.nativeHelgenCheckpointKey]]);
+  assert.equal(f.ready.length, 0);
 });
 
 test('failed bootstrap stops immediately, releases its loading lifetime, and never retries the failed snapshot', () => {
