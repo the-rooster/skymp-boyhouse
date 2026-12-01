@@ -147,6 +147,21 @@ test('temporary procession NPCs ignore combat before enable and AI resume, resto
   assert.equal(actor.ignoring,true,'reused FormID must not receive the previous flag');
 });
 
+test('unboarded carriage copies released by the authority recover their own prior AI setting',async()=>{
+  for (const initialAI of [false,true]) {
+    const f=fixture(), actor=f.forms.get(id), lease=f.lifetime.claim(id);
+    Object.assign(actor,{ai:initialAI,dead:false});
+    f.spawn(lease,()=>{},null,[0,0,0],false,false,()=>true);
+    await f.drain(55);
+    assert.equal(actor.ai,false);
+    assert.equal(lease.carriageSpawnAI,initialAI);
+    f.lifetime.setProcessionPeace(lease,f.sp.Game.getFormEx(id),false);
+    assert.equal(lease.carriageSpawnAI,undefined);
+    assert.equal(actor.ai,initialAI);
+    assert.equal(actor.ignoring,false);
+  }
+});
+
 test('a projected favor restriction is installed before enabling its temporary copy', async () => {
   const f = fixture(2);
   f.setActor(false);
