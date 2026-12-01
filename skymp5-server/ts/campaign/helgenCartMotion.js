@@ -81,15 +81,17 @@ class HelgenCartMotion {
   }
 
   begin(owner) {
-    const state = this.authority.snapshot(owner);
+    const boarding = this.api.onboarding?.(owner);
+    if (boarding && boarding.phase !== "boarding") throw Error("The wagon arrival is not boarding");
+    const state = boarding?.roster ?? this.authority.snapshot(owner);
     const convoy = state.members.length > 4 && this.api.parked?.(owner) === true;
     const seats = seatsForParty(owner,state,convoy);
-    if (this.api.hasArrived(owner)) throw Error("The Helgen wagon has already arrived");
+    if (!boarding && this.api.hasArrived(owner)) throw Error("The Helgen wagon has already arrived");
     const required = [...carts, ...seats.filter(seat => seat.slot > 0 && (!convoy || seat.cart === 0))
       .map(seat => prisoners[seat.slot-1])];
     const area = this.api.area(owner);
     if (area !== "helgen_cart_test" && area !== "helgen") throw Error("Party is outside the Helgen carriage area");
-    if (area === "helgen") {
+    if (area === "helgen" && !boarding) {
       const stage = this.api.activeStage(owner);
       if (stage === null || stage < 12 || stage >= 39) throw Error("MQ101 is outside the wagon boarding stages");
     }
@@ -98,7 +100,7 @@ class HelgenCartMotion {
     if (convoy && (area !== "helgen" || !Array.isArray(extras) || extras.length !== Math.ceil((seats.length-4)/4) ||
         !extras.every(dynamicId) || new Set(extras).size !== extras.length))
       throw Error("The parked rehearsal is missing its reserved overflow wagons");
-    const run = {id:randomBytes(16).toString("hex"), version:convoy ? 3 : 2, owner, seats, area, instance, required, extras:[...extras], viewers:[], bindings:[], halted:false,
+    const run = {id:randomBytes(16).toString("hex"), version:convoy ? 3 : 2, owner, seats, area, instance, boarding, required, extras:[...extras], viewers:[], bindings:[], halted:false,
       created:this.now(), lastTime:0, sequence:0, positions:[], stopped:false};
     for (const {actor} of seats) {
       if (this.participants.has(actor) || !this.authority.canObserveScene(actor,owner))
@@ -144,13 +146,14 @@ class HelgenCartMotion {
     if (run.stopped || (run.area === "helgen_cart_test" && now-run.created > 5*60*1000)) return false;
     // The real quest can take as long as its actors need. Refresh its journal
     // on the server tick; incoming samples between ticks share this check.
-    if (run.area === "helgen" && (refreshQuest || !run.nextQuestCheck || now >= run.nextQuestCheck)) {
+    if (run.boarding && this.api.onboarding(run.owner) !== run.boarding) return false;
+    if (run.area === "helgen" && !run.boarding && (refreshQuest || !run.nextQuestCheck || now >= run.nextQuestCheck)) {
       const stage = this.api.activeStage(run.owner);
       run.questCurrent = stage !== null && stage >= 12 && (stage <= 50 || this.api.hasArrived(run.owner));
       run.nextQuestCheck = now + 250;
     }
-    if (run.area === "helgen" && !run.questCurrent) return false;
-    const currentSeats = seatsForParty(run.owner, this.authority.snapshot(run.owner),run.version === 3);
+    if (run.area === "helgen" && !run.boarding && !run.questCurrent) return false;
+    const currentSeats = seatsForParty(run.owner, run.boarding?.roster ?? this.authority.snapshot(run.owner),run.version === 3);
     if (currentSeats.length !== run.seats.length ||
         currentSeats.some((seat,i) => seat.actor !== run.seats[i].actor || seat.slot !== run.seats[i].slot || seat.cart !== run.seats[i].cart))
       return false;
@@ -168,7 +171,7 @@ class HelgenCartMotion {
 
   haltIfStopped(run) {
     if (run.area !== "helgen" || run.halted || !run.viewers.every(v => v.ready) ||
-        !this.api.hasHalted(run.owner)) return;
+        !(run.boarding ? ["halted","dismount"].includes(run.boarding.phase) : this.api.hasHalted(run.owner))) return;
     run.halted = true;
     for (const viewer of run.viewers) this.send(run,viewer,"halt");
   }
@@ -178,7 +181,7 @@ class HelgenCartMotion {
     if (run.area === "helgen") {
       // Stage 50 runs ExitCart on the original prisoner aliases. Return control
       // to that script; changing their authoritative positions would skip it.
-      if (!this.api.hasArrived(run.owner)) return false;
+      if (run.boarding ? run.boarding.phase !== "dismount" : !this.api.hasArrived(run.owner)) return false;
       this.haltIfStopped(run);
     } else {
       if (run.sequence === 0) return false;
@@ -244,7 +247,7 @@ class HelgenCartMotion {
         if (v.ready) return;
         v.ready = true;
         if (run.viewers.every(viewer => viewer.ready)) {
-          if (run.area === "helgen" && this.api.hasArrived(run.owner)) { this.stop(run); return; }
+          if (run.area === "helgen" && !run.boarding && this.api.hasArrived(run.owner)) { this.stop(run); return; }
           run.lastTime = this.now();
           this.send(run,run.viewers.find(viewer => viewer.actor === run.owner),"drive",
             this.api.parked?.(run.owner) ? {parked:true} : {});
@@ -276,7 +279,7 @@ class HelgenCartMotion {
     for (const run of this.runs.values()) {
       try {
         if (!this.current(run,true)) this.stop(run);
-        else if (run.area === "helgen" && this.api.hasArrived(run.owner)) {
+        else if (run.area === "helgen" && !run.boarding && this.api.hasArrived(run.owner)) {
           if (!this.arrive(run)) this.stop(run);
         } else if (run.lastTime ? this.now()-run.lastTime > 3000 : this.now()-run.created > 10000) this.stop(run);
         else this.haltIfStopped(run);

@@ -49,14 +49,20 @@ class CampaignLobby {
   send(member, error) {
     if (!this.adapter.connected(member.user)) return;
     const invitation = this.parties.invites.get(member.id);
-    const openingReason = this.openingReason(this.parties.snapshot(member.id).members.length || 1);
+    const party = this.parties.snapshot(member.id).members;
+    const own = new Set(party.length ? party : [member.id]);
+    const onboarding = this.adapter.onboards
+      ? new Map([...own].map(id => [id,this.adapter.onboards(this.byId.get(id).profile)])) : undefined;
+    const openingReason = this.openingReason(own.size);
     this.adapter.send(member.user, { ...envelope, op:"state", self:member.id,
       players:[...this.byId.values()].map(m => ({
         id:m.id, name:m.name, ready:m.ready, leader:this.parties.membership.get(m.id) ?? null,
+        ...(onboarding?.has(m.id) ? {wagonOnboarding:onboarding.get(m.id)} : {}),
       })),
       inviteFrom:invitation && invitation.expires > this.now() ? invitation.leader : null,
       openingAvailable:!openingReason, openingReason,
       ...(this.adapter.wagonRehearsal ? {wagonRehearsal:true} : {}),
+      ...(onboarding ? {wagonOnboarding:[...onboarding.values()].some(Boolean)} : {}),
       ...(error ? {error} : {}),
     });
   }

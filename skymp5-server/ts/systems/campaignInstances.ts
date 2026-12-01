@@ -8,6 +8,7 @@ import { CampaignSceneDialogue } from "../campaign/sceneDialogue";
 import { PlayerDialogue } from "../campaign/playerDialogue";
 import { HelgenWagonStages } from "../campaign/helgenWagonStages";
 import { HelgenWagonRehearsal, validateRehearsalSettings } from "../campaign/helgenWagonRehearsal";
+import { HelgenWagonOnboarding } from "../campaign/helgenWagonOnboarding";
 import { HelgenCartMotion, helgenSeatCapacity, helgenCartOriginals, helgenOpeningOriginals } from "../campaign/helgenCartMotion";
 import { ProjectionFeed } from "../campaign/projectionFeed";
 
@@ -18,6 +19,7 @@ export class CampaignInstances implements System {
   private helgenStages?: InstanceType<typeof HelgenWagonStages>;
   private helgenCart?: InstanceType<typeof HelgenCartMotion>;
   private rehearsal?: InstanceType<typeof HelgenWagonRehearsal>;
+  private onboarding?: InstanceType<typeof HelgenWagonOnboarding>;
   private projection: ProjectionFeed | undefined;
   private playerDialogue?: PlayerDialogue;
   private actionBudget = new Map<number, { next: number; notifyAfter: number }>();
@@ -25,7 +27,11 @@ export class CampaignInstances implements System {
   async initAsync(ctx: SystemContext): Promise<void> {
     const settings = await Settings.get();
     const config = settings.allSettings?.boyhouseInstances as
-      { experimental?: boolean; projection?: boolean; campaignLobby?: boolean; helgenCartMotionTest?: boolean; helgenWagonSeats?: boolean; helgenWagonRehearsal?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: unknown[] } | undefined;
+      { experimental?: boolean; projection?: boolean; campaignLobby?: boolean; helgenCartMotionTest?: boolean; helgenWagonSeats?: boolean; helgenWagonRehearsal?: boolean; helgenWagonOnboarding?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: {id?:string;worldOrCell?:number}[] } | undefined;
+    if (config?.helgenWagonOnboarding === true && (config.helgenWagonRehearsal === true ||
+        config.helgenWagonSeats !== true || config.campaignLobby !== true ||
+        !config.areas?.some(area => area.id === "helgen" && area.worldOrCell === 0x3c)))
+      throw Error("Wagon onboarding requires the campaign lobby, wagon seats and a private Helgen area.");
     if (config?.helgenWagonRehearsal === true) validateRehearsalSettings(settings.allSettings);
     if (config?.helgenWagonSeats === true && (config.experimental !== true || config.projection !== true))
       throw Error("Helgen wagon seats require experimental instances and projection");
@@ -152,9 +158,10 @@ export class CampaignInstances implements System {
         const carts = this.helgenCart = new HelgenCartMotion(projection, this.authority, {
           user: (actor: number) => ctx.svr.getUserByActor(actor),
           position: (copy: number) => api.get(copy, "pos"),
-          parked: (owner: number) => this.rehearsal?.isArmed(owner),
-          extraWagons: (owner: number) => this.rehearsal?.overflow.ids(owner),
-          currentExtraWagons: (owner: number,ids:number[]) => this.rehearsal?.overflow.current(owner,ids),
+          onboarding: (owner: number) => this.onboarding?.groups.get(owner),
+          parked: (owner: number) => this.rehearsal?.isArmed(owner) || this.onboarding?.groups.has(owner),
+          extraWagons: (owner: number) => (this.rehearsal ?? this.onboarding)?.overflow.ids(owner),
+          currentExtraWagons: (owner: number,ids:number[]) => (this.rehearsal ?? this.onboarding)?.overflow.current(owner,ids),
           area: (owner: number) => {
             if (this.rehearsal && !this.rehearsal.isArmed(owner)) return null;
             const instance = api.get(owner,"worldInstance");
@@ -200,6 +207,8 @@ export class CampaignInstances implements System {
         api.beginHelgenCartMotion = (owner: number) => carts.begin(owner);
         if (config.helgenWagonRehearsal === true)
           this.rehearsal = new HelgenWagonRehearsal(api, this.authority, carts);
+        if (config.helgenWagonOnboarding === true)
+          this.onboarding = new HelgenWagonOnboarding(api, this.authority, carts, undefined, settings.startPoints);
       }
       if (config.campaignLobby === true) {
         const authority = this.authority;
@@ -212,15 +221,23 @@ export class CampaignInstances implements System {
             if (ctx.svr.isConnected(user)) ctx.svr.kick(user);
           },
           wagonRehearsal: !!this.rehearsal,
+          onboards: this.onboarding ? (profile: number) => this.onboarding!.pending(profile) : undefined,
           openingCapacity: config.helgenWagonSeats === true ? helgenSeatCapacity : undefined,
           openingAvailable: () => typeof ctx.startCampaignOpening === "function",
-          launch: (group: {user:number; spawn:() => number}[], opening: boolean) => {
+          launch: (group: {user:number; profile:number; spawn:() => number}[], opening: boolean) => {
+            const newcomers = !opening && this.onboarding
+              ? group.map(m => this.onboarding!.pending(m.profile)) : [];
+            const riders = group.filter((m,i) => newcomers[i]);
+            if (riders.some(m => !projection.supportsHelgenSeats(m.user) ||
+                (riders.length > helgenSeatCapacity && !projection.supportsHelgenConvoy(m.user))))
+              throw Error("Each new rider needs the current Boyhouse wagon client.");
             if (this.rehearsal) this.rehearsal.validateSize(group.length);
             if (this.rehearsal && group.length > helgenSeatCapacity &&
                 group.some(member => !projection.supportsHelgenConvoy(member.user)))
               throw Error("All riders in a party of five or more need the updated wagon convoy client.");
             const handoff = this.rehearsal ? (owner: number, actors: number[]) => this.rehearsal!.launch(owner,actors) :
-              opening ? ctx.startCampaignOpening : undefined;
+              opening ? ctx.startCampaignOpening : riders.length ? (_: number, actors: number[]) =>
+                this.onboarding!.launch(actors.filter((actor,i) => newcomers[i])) : undefined;
             launchLobbyParty(group, authority, ctx.svr, handoff);
           },
         });
@@ -322,6 +339,7 @@ export class CampaignInstances implements System {
       const current = request && this.projection?.captureConnection(request.userId);
       try {
         if (request) this.rehearsal?.beforeSpawn(actor,request.userId);
+        if (request) this.onboarding?.beforeSpawn(actor,request.userId);
         this.authority?.recover(actor, request, current);
       }
       catch (error) {
@@ -343,6 +361,7 @@ export class CampaignInstances implements System {
     this.helgenCart?.poll();
     this.helgenStages?.poll();
     this.rehearsal?.poll();
+    this.onboarding?.poll();
     this.playerDialogue?.poll();
   }
 
@@ -420,6 +439,8 @@ export class CampaignInstances implements System {
     if (actor && this.authority) {
       try { this.rehearsal?.disconnect(actor); }
       catch (error) { console.error("Unable to close the disconnected wagon rehearsal",actor,error); }
+      try { this.onboarding?.disconnect(actor); }
+      catch (error) { console.error("Wagon arrival disconnect recovery pending",actor,error); }
       const members = this.authority.snapshot(actor).members;
       this.authority.leave(actor);
       for (const member of members) if (member !== actor) this.sendState(member, ctx);

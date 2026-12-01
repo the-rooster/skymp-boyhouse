@@ -24,6 +24,7 @@ class ProjectionFeed {
   disconnect(user) { this.users.delete(user); }
 
   supportsHelgenConvoy(user) { return this.users.get(user)?.helgenConvoyVersion === 1; }
+  supportsHelgenSeats(user) { return this.users.get(user)?.helgenCartVersion === 2; }
 
   holdLobby(user, waiting) {
     const state = this.users.get(user);

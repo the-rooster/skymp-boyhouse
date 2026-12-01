@@ -7,6 +7,45 @@ const {HelgenRehearsalCarts,sites} = require("./helgenRehearsalCarts");
 const quest = 0x3372b;
 const rideMs = 40000, haltMs = 8000;
 
+function prepareParkedWagons(group, server, overflow, checkpoint) {
+  const {owner, members} = group;
+  const instance = "campaign:" + owner + ":helgen";
+  server.set(owner,"campaignReferences",{instanceArea:"helgen",references:helgenOpeningOriginals,encounterLevel:1});
+  const allocations = server.get(owner,"private.boyhouse.referenceAllocations").copies;
+  // Put the occupied private stand-ins in view at the near cart. Their
+  // released presentation resumes at these same positions after dismount.
+  const occupied = members.length === 1 ? 0 : Math.min(3,members.length);
+  const copies = helgenCartOriginals.slice(0,2+occupied).map(original => {
+    const copy = server.getIdFromDesc(allocations[server.getDescFromId(original)]);
+    const binding = server.get(copy,"private.indexed.boyhouse.campaignReference");
+    if (!Number.isInteger(copy) || copy < 0xff000000 || server.get(copy,"worldInstance") !== instance ||
+        binding?.owner !== server.getDescFromId(owner) || binding.original !== server.getDescFromId(original) ||
+        server.get(copy,"worldOrCellDesc") !== "3c:Skyrim.esm")
+      throw Error("Expected a bound private wagon or prisoner in Tamriel");
+    return copy;
+  });
+  checkpoint?.(copies);
+  const cart = server.get(copies[0],"locationalData");
+  const alongside = (wagon,side,along) => {
+    const yaw = wagon.rot[2]*Math.PI/180;
+    return [wagon.pos[0]+side*Math.cos(yaw)+along*Math.sin(yaw),
+      wagon.pos[1]-side*Math.sin(yaw)+along*Math.cos(yaw),wagon.pos[2]+8];
+  };
+  for (const [i,copy] of copies.slice(2).entries()) {
+    server.set(copy,"locationalData",{...cart,pos:alongside(cart,162,(i-1)*90),rot:[0,0,(cart.rot[2]+270)%360]});
+  }
+  for (const copy of copies) server.set(copy,"isDisabled",false);
+  const extras = sites.slice(0,Math.max(0,Math.ceil((members.length-4)/4)));
+  overflow.create(group,copies[0],extras);
+  const rear = server.get(copies[1],"locationalData");
+  for (const [i,member] of members.entries()) {
+    const playerSeat = i === 0 && (members.length === 1 || members.length >= 4);
+    const wagon = i >= 4 ? extras[Math.floor((i-4)/4)] : playerSeat ? rear : cart;
+    server.set(member.actor,"locationalData",{...cart,pos:alongside(wagon,-135,(i%4-1)*65),rot:[0,0,(wagon.rot[2]+90)%360]});
+  }
+}
+
+
 function validateRehearsalSettings(settings) {
   const config = settings.boyhouseInstances;
   const database = path.resolve("helgen-wagon-rehearsal.sqlite3");
@@ -88,43 +127,6 @@ class HelgenWagonRehearsal {
       throw Error("The isolated MQ101 journal did not retain rehearsal stage " + index);
   }
 
-  prepare(group) {
-    const {owner, members} = group, server = this.server;
-    const instance = "campaign:" + owner + ":helgen";
-    server.set(owner,"campaignReferences",{instanceArea:"helgen",references:helgenOpeningOriginals,encounterLevel:1});
-    const allocations = server.get(owner,"private.boyhouse.referenceAllocations").copies;
-    // Put the occupied private stand-ins in view at the near cart. Their
-    // released presentation resumes at these same positions after dismount.
-    const occupied = members.length === 1 ? 0 : Math.min(3,members.length);
-    const copies = helgenCartOriginals.slice(0,2+occupied).map(original => {
-      const copy = server.getIdFromDesc(allocations[server.getDescFromId(original)]);
-      const binding = server.get(copy,"private.indexed.boyhouse.campaignReference");
-      if (!Number.isInteger(copy) || copy < 0xff000000 || server.get(copy,"worldInstance") !== instance ||
-          binding?.owner !== server.getDescFromId(owner) || binding.original !== server.getDescFromId(original) ||
-          server.get(copy,"worldOrCellDesc") !== "3c:Skyrim.esm")
-        throw Error("Expected a bound private wagon or prisoner in Tamriel");
-      return copy;
-    });
-    const cart = server.get(copies[0],"locationalData");
-    const alongside = (wagon,side,along) => {
-      const yaw = wagon.rot[2]*Math.PI/180;
-      return [wagon.pos[0]+side*Math.cos(yaw)+along*Math.sin(yaw),
-        wagon.pos[1]-side*Math.sin(yaw)+along*Math.cos(yaw),wagon.pos[2]+8];
-    };
-    for (const [i,copy] of copies.slice(2).entries()) {
-      server.set(copy,"locationalData",{...cart,pos:alongside(cart,162,(i-1)*90),rot:[0,0,(cart.rot[2]+270)%360]});
-    }
-    for (const copy of copies) server.set(copy,"isDisabled",false);
-    const extras = sites.slice(0,Math.max(0,Math.ceil((members.length-4)/4)));
-    this.overflow.create(group,copies[0],extras);
-    const rear = server.get(copies[1],"locationalData");
-    for (const [i,member] of members.entries()) {
-      const playerSeat = i === 0 && (members.length === 1 || members.length >= 4);
-      const wagon = i >= 4 ? extras[Math.floor((i-4)/4)] : playerSeat ? rear : cart;
-      server.set(member.actor,"locationalData",{...cart,pos:alongside(wagon,-135,(i%4-1)*65),rot:[0,0,(wagon.rot[2]+90)%360]});
-    }
-  }
-
   advance(group) {
     const {owner, members} = group, server = this.server;
     const riders = partyRiders(owner,this.authority.snapshot(owner));
@@ -135,7 +137,7 @@ class HelgenWagonRehearsal {
     if (group.phase === "creation") {
       if (this.overflow.live.has(owner)) return; // Previous dismount animation still owns its carts.
       if (!members.every(m => !server.getGameplayBlocked(m.user) && server.get(m.actor,"appearance"))) return;
-      this.prepare(group);
+      prepareParkedWagons(group,this.server,this.overflow);
       group.phase = "entering";
     }
     if (group.phase === "entering") {
@@ -207,4 +209,4 @@ class HelgenWagonRehearsal {
   }
 }
 
-module.exports = {HelgenWagonRehearsal,validateRehearsalSettings};
+module.exports = {HelgenWagonRehearsal,validateRehearsalSettings,prepareParkedWagons};

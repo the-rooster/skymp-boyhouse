@@ -1,5 +1,6 @@
 import { Settings } from "../settings";
 import { System, Log, SystemContext } from "./system";
+import { arrival, road } from "../campaign/helgenWagonOnboarding";
 
 type Mp = any; // TODO
 
@@ -28,14 +29,16 @@ export class Spawn implements System {
         }
       } else {
         const idx = randomInteger(0, startPoints.length - 1);
+        const onboard = (settingsObject.allSettings?.boyhouseInstances as { helgenWagonOnboarding?: boolean } | undefined)?.helgenWagonOnboarding === true;
         actorId = ctx.svr.createActor(
           0,
-          startPoints[idx].pos,
-          startPoints[idx].angleZ,
-          +startPoints[idx].worldOrCell,
+          onboard ? road.pos : startPoints[idx].pos,
+          onboard ? road.rot[2] : startPoints[idx].angleZ,
+          onboard ? 0x3c : +startPoints[idx].worldOrCell,
           userProfileId,
           (settingsObject.allSettings?.boyhouseInstances as { experimental?: boolean } | undefined)?.experimental === true
         );
+        if (onboard) (ctx.svr as Mp).set(actorId, arrival, {status:"pending"});
         this.log("Creating character", actorId.toString(16));
         ctx.svr.setUserActor(userId, actorId);
         ctx.svr.setRaceMenuOpen(actorId, true);
