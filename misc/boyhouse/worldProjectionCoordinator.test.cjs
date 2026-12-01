@@ -543,7 +543,9 @@ function engineFixture(options = {}) {
       valid();
       return state.vehicle && !state.standing && (!state.needsAliasPackage || state.restrained) ? 3 : 0;
     }, isOnMount() { valid(); return false; },
-      getFurnitureReference() { valid(); return null; }, clearKeepOffsetFromActor() { valid(); },
+      getFurnitureReference() { valid(); return null; },
+    keepOffsetFromActor(other,...offset) { valid(); state.walkOffset=[other.getFormID(),...offset]; },
+    clearKeepOffsetFromActor() { valid(); delete state.walkOffset; },
       setRestrained(active) { valid(); calls.push(['restraint',id,active]); if (!state.refuseRestraint) state.restrained=active; },
     setVehicle(vehicle) { valid(); state.vehicle = vehicle?.getFormID() ?? 0; },
       playIdle(idle) { valid(); if (state.refuseIdle) return false; state.idle=idle.getFormID(); return true; },
@@ -822,6 +824,10 @@ test('moving Helgen uses both draft horses, driver and passenger idles on every 
     h.drive(); packet('pose',{version:4,sequence:1,poses,horsePoses}); tick(); tick();
     assert.equal(sent.at(-1).op,'ready');
     assert.ok(horse.Speed>0);
+    for(const original of [0xb9df2,0xbb971]) {
+      const id=placed.get(original);
+      assert.deepEqual(f.forms.get(id).walkOffset,[id,0,3,-512,0,0,0,2048,1]);
+    }
     assert.ok(f.calls.some(c=>Array.isArray(c)&&c[0]==='animation'&&c[1]===placed.get(0xbb971)&&c[2]==='moveForward'));
     Object.assign(horse,{x:101,y:110,z:32,frozen:false}); tick();
     assert.equal(sent.at(-1).op,'seen'); assert.equal(sent.at(-1).sequence,1);
@@ -829,6 +835,7 @@ test('moving Helgen uses both draft horses, driver and passenger idles on every 
     assert.deepEqual(locals.map(id=>f.forms.get(id).x),[100,101]);
     packet('halt',{version:4}); tick();
     assert.equal(horse.Speed,0);
+    for(const original of [0xb9df2,0xbb971]) assert.equal(f.forms.get(placed.get(original)).walkOffset,undefined);
     assert.equal(f.forms.get(placed.get(0x654f5)).idle,0xb8c4e);
     const displacedCopy=f.view.getRemoteRefrId(h.prisoner);
     packet('stop',{version:4,reason:'arrived',displaced:[

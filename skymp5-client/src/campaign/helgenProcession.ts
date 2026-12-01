@@ -77,12 +77,16 @@ export function prepareProcession(sp:Sp, data:Procession, target:WorldProjection
     const gait = (horse:Actor,i:number,speed:number) => {
         if (speed > 3 && !halted) {
             if (!walking.has(i)) {
+                // Match the native walking controller used for remote actors in movementApply.
+                // TranslateTo positions the reference, but alone leaves HorseSpeedSampled at zero.
+                horse.keepOffsetFromActor(horse,0,3,-512,0,0,0,2048,1);
                 sp.Debug.sendAnimationEvent(horse,'moveStart');
                 sp.Debug.sendAnimationEvent(horse,'moveForward');
                 walking.add(i);
             }
             horse.setAnimationVariableFloat('Speed',speed);
         } else if (walking.delete(i)) {
+            horse.clearKeepOffsetFromActor();
             horse.setAnimationVariableFloat('Speed',0);
             sp.Debug.sendAnimationEvent(horse,'moveStop');
         }
