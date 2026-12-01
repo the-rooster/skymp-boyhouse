@@ -7,11 +7,11 @@ build files, dependency recipes and the project's distribution terms:
 https://github.com/the-rooster/skymp-boyhouse/tree/7a6ff2626993dd6bbdb5bf28a7a0a01e8a5c662e
 
 The native implementation with the multiplayer join and save fixes is built from:
-https://github.com/the-rooster/skymp-boyhouse/tree/0a8d641d480e64ba11d30eec6be76b22019d2f57/skyrim-platform
+https://github.com/the-rooster/skymp-boyhouse/tree/b33a91ff2a2d78f0157498e30a234138468fe975/skyrim-platform
 
 The JavaScript overlay is built from the following revision and includes
 EventEmitter3. See eventemitter3.txt.
-https://github.com/the-rooster/skymp-boyhouse/tree/555862a973e22e38f64f93344145ad3332ba970a/skymp5-client
+https://github.com/the-rooster/skymp-boyhouse/tree/f44e6829bb7d00c0b1c19203617a1f371f43d380/skymp5-client
 https://github.com/primus/eventemitter3
 
 Compiled dependencies use the x64-windows-sp vcpkg triplet. Per-port notices
