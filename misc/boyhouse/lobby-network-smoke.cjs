@@ -6,7 +6,7 @@ const { WorldProjectionReplica } = require("../../skymp5-client/src/campaign/wor
 // The same login, custom packets and gameplay gate used by the Windows client.
 async function run({ server, packet, sleep, finishCreation, rehearsal = false }) {
   const onboarding = process.env.BOYHOUSE_FIRST_JOIN_TEST;
-  const size = rehearsal || onboarding === "convoy" ? Number(process.env.BOYHOUSE_WAGON_PARTY || 2) : ["return","interrupt"].includes(onboarding) ? 1 : 2;
+  const size = rehearsal || onboarding === "convoy" ? Number(process.env.BOYHOUSE_WAGON_PARTY || 2) : ["return","interrupt","cancel"].includes(onboarding) ? 1 : 2;
   const players = [];
   async function join(profile) {
     const bot = server.createBot(true);
@@ -56,7 +56,8 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
     packet(p.bot, { customPacketType: "boyhouse.lobby", version: 1, action, ...fields });
   }
   const party = [];
-  for (let i=0; i<size; i++) party.push(await join(onboarding === "mixed" && i === 1 ? 52003 : 52001+i));
+  const firstProfile = onboarding === "cancel" ? 52040 : 52001;
+  for (let i=0; i<size; i++) party.push(await join(onboarding === "mixed" && i === 1 ? 52003 : firstProfile+i));
   const leader = party[0], guest = party[1];
   const bystander = size < 32 ? await join(52999) : undefined;
   await until("complete lobby rosters", () => players.every(p => p.state?.players.length === players.length));
@@ -64,7 +65,7 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
   assert.ok(players.every(held));
   if (!onboarding) assert.equal(leader.state.openingAvailable, false);
   assert.equal(leader.state.wagonRehearsal === true, rehearsal);
-  const newLeader = ["first","interrupt","convoy"].includes(onboarding);
+  const newLeader = ["first","interrupt","convoy","cancel"].includes(onboarding);
   if (onboarding) assert.equal(leader.state.wagonOnboarding, newLeader);
   for (const member of party.slice(1)) {
     act(leader, "invite", {target:member.state.self});

@@ -10,7 +10,7 @@ module.exports = async (fixture, mode) => {
   const leader = party[0];
   for (const member of party) member.actor = server.getUserActor(member.user);
   const evidence = "first-join-return.json";
-  if (mode === "interrupt") {
+  if (mode === "interrupt" || mode === "cancel") {
     await fixture.finishCreation(leader);
     await until("persisted character before boarding", () => {
       const manifest = leader.replica.prepared();
@@ -19,6 +19,25 @@ module.exports = async (fixture, mode) => {
       const key = server.getDescFromId(leader.actor);
       return !!readSavedForms("world.sqlite3",[key]).get(key)?.appearanceDump;
     },20000);
+    if (mode === "cancel") {
+      const begin = leader.carts.find(p => p.op === "begin");
+      leader.bot.send({t:34,epoch:leader.replica.packetEpoch,message:{t:1,contentJsonDump:JSON.stringify({
+        customPacketType:"boyhouse.helgenCart",version:begin.version,run:begin.run,epoch:begin.epoch,op:"failed",
+      })}});
+      await until("failed seating to return the player to the shared road", () => {
+        const manifest = leader.replica.prepared();
+        if (manifest) {
+          assert.equal(manifest.instance,"");
+          packet(leader.bot,leader.replica.applied(leader.replica.version));
+        }
+        return leader.replica.ready && !server.getGameplayBlocked(leader.user) &&
+          server.get(leader.actor,"worldInstance") === "" &&
+          server.get(leader.actor,"private.boyhouse.helgenWagonArrival")?.status === "pending";
+      },15000);
+      assert.ok(server.get(leader.actor,"appearance"));
+      assert.equal(server.getUserActor(bystander.user),0);
+      return;
+    }
     // End this server process before any renderer accepts its seat. The next
     // process must recognize this named character as still needing the wagon.
     fs.writeFileSync("first-join-interrupted.json",JSON.stringify(leader.actor));
