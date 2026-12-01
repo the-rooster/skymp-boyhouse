@@ -103,3 +103,32 @@ test('wrong peer sample, foreign world and branch never bind an authored role',(
   renderer.receive(2,1,{...sample,world:0});renderer.update(null,sample);assert.deepEqual(removed,[]);
   renderer.left(2);renderer.update(null,sample);assert.deepEqual(removed,[0]);
 });
+
+test('named peer keeps its own actor base across stream-out and clears dynamic identity on a native load',()=>{
+  const forms=new Map(),collisions=[],removed=[],worn=[],labels=[];
+  let next=0xff000100, bases=0;
+  const newBase=()=>{const id=next++;const b={type:'base',getFormID:()=>id};forms.set(id,b);++bases;return b;};
+  const clone=(base,count,persist,disabled)=>{
+    assert.deepEqual([count,persist,disabled],[1,false,true]);
+    const id=next++,a={type:'actor',handle:id,getFormID:()=>id,getBaseObject:()=>base,is3DLoaded:()=>true,
+      getPositionX:()=>10,getPositionY:()=>5,getPositionZ:()=>3,
+      setGhost(){},setRestrained(){},blockActivation(){},setActorValue(){},setAngle(){},setPosition(){},
+      enableNoWait(){},addItem(){},equipItem(item){worn.push(item.id);},translateTo(){},
+      clearKeepOffsetFromActor(){},disableNoWait(){},delete(){removed.push(id);forms.delete(id);}};
+    forms.set(id,a);return a;
+  };
+  const peers=load('campaign/nativeHelgenPeers.ts',{'./nativeHelgenOverflow':{},'../sync/appearance':{applyAppearance:newBase},
+    '../sync/movementApply':{keepOffsetFromActor(){}}},()=>1000);
+  const sp={Game:{getFormEx:id=>forms.get(id)||{id}},Actor:{from:r=>r?.type==='actor'?r:null},
+    ActorBase:{from:r=>r?.type==='base'?r:null},Armor:{from:r=>r},getReferenceHandle:id=>forms.get(id)?.handle,
+    getTextsVisibility:()=> 'inheritBrowser',setTextsVisibility(){},createText:(_x,_y,name)=>{labels.push(name);return 3;},
+    setTextRefr(){},setTextRefrNode(){},setTextRefrOffset(){},destroyText(){},setCollision:(id,on)=>collisions.push([id,on])};
+  const r=new peers.NativeHelgenPeers(sp,offer.party,1),player={placeAtMe:clone};
+  const p={stage:220,branch:2,cell:0x5de24,world:0,pos:[10,5,3],rot:[0,0,0],sit:0,completed:false};
+  r.appearance(2,{name:'Named player',raceId:15,options:[],presets:[],headpartIds:[]},[18]);
+  r.receive(2,1,p);r.update(player,p);r.update(player,p);
+  assert.equal(bases,1);assert.equal(collisions.length,1);assert.deepEqual(worn,[18]);assert.deepEqual(labels,['Named player']);
+  r.update(player,{...p,branch:1});assert.equal(removed.length,1);
+  r.update(player,p);assert.equal(bases,1);assert.equal(collisions.length,2);
+  r.clear();r.forgetWorld();r.receive(2,1,p);r.update(player,p);assert.equal(bases,2);
+});

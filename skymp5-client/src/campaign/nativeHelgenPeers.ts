@@ -10,7 +10,7 @@ export interface HelgenSample {
 export interface PartyMember { id: number; name: string; }
 interface Peer {
     name: string; slot: number; seq: number; seen: number; sample?: HelgenSample; appearance?: Appearance; armor?: number[];
-    label?: number; anchor?: number; ref?: number; handle?: number; applied?: number;
+    label?: number; anchor?: number; ref?: number; handle?: number; applied?: number; base?: number; collisionOff?:boolean; refreshAppearance?:boolean;
 }
 const prisoners = [0x654f0, 0x654ef, 0x654ee];
 const vector = (v: unknown, max: number) => Array.isArray(v) && v.length === 3 &&
@@ -39,12 +39,14 @@ export class NativeHelgenPeers {
     }
     appearance(id: number, appearance: Appearance, armor?: number[]): void {
         const peer = this.peers.get(id);
-        if (peer && !peer.appearance && appearance && Array.isArray(appearance.headpartIds) &&
+        if (peer && appearance && Array.isArray(appearance.headpartIds) &&
             Array.isArray(appearance.options) && Array.isArray(appearance.presets) &&
             Number.isInteger(appearance.raceId) && typeof appearance.name === 'string') {
-            peer.appearance = appearance;
-            peer.armor = Array.isArray(armor) && armor.length <= 16 ?
+            const worn = Array.isArray(armor) && armor.length <= 16 ?
                 armor.filter(id => Number.isInteger(id) && id > 0 && id <= 0xffffff) : [];
+            if (peer.appearance && (JSON.stringify(peer.appearance)!==JSON.stringify(appearance) ||
+                JSON.stringify(peer.armor)!==JSON.stringify(worn))) peer.refreshAppearance=true;
+            peer.appearance=appearance; peer.armor=worn;
         }
     }
     left(id: number): void {
@@ -55,7 +57,7 @@ export class NativeHelgenPeers {
         this.extra?.forgetWorld();
         // A native load invalidates every previous reference handle.
         for (const p of Array.from(this.peers.values())) {
-            this.unlabel(p); p.ref = p.handle = p.applied = undefined; p.sample = undefined; p.seq = 0;
+            this.unlabel(p); p.ref = p.handle = p.applied = p.base = undefined; p.collisionOff = false; p.sample = undefined; p.seq = 0;
         }
         this.restoreVisibility();
     }
@@ -84,7 +86,7 @@ export class NativeHelgenPeers {
         this.unlabel(p);
         const actor = this.actor(p);
         if (actor) { actor.clearKeepOffsetFromActor(); actor.disableNoWait(false); void actor.delete(); }
-        p.ref = p.handle = p.applied = undefined;
+        p.ref = p.handle = p.applied = undefined; p.collisionOff = false;
     }
     private label(p: Peer, ref: number): void {
         if (p.anchor === ref) return;
@@ -103,6 +105,9 @@ export class NativeHelgenPeers {
             this.extra.update(player,local.stage,new Set(active.map(p=>p.slot-3)));
         }
         for (const p of Array.from(this.peers.values())) {
+            if (p.refreshAppearance) {
+                this.hide(p); p.base=undefined; p.refreshAppearance=false;
+            }
             const sample = p.sample;
             if (!sample || Date.now()-p.seen > 3000 || sample.world !== local.world ||
                 (sample.branch && local.branch && sample.branch !== local.branch) || (!local.world && sample.cell !== local.cell) || (sample.stage < 50) !== (local.stage < 50)) {
@@ -120,7 +125,11 @@ export class NativeHelgenPeers {
             if (!p.appearance) continue;
             let actor = this.actor(p);
             if (!actor) {
-                const base = applyAppearance(p.appearance);
+                // A separate actor reference can stream out and rejoin many
+                // times while its immutable, generated NPC base stays valid.
+                const base = (p.base ? this.sp.ActorBase.from(this.sp.Game.getFormEx(p.base)) : null) ||
+                    applyAppearance(p.appearance);
+                p.base = base.getFormID();
                 actor = this.sp.Actor.from(player.placeAtMe(base,1,false,true));
                 if (!actor) continue;
                 p.ref = actor.getFormID(); p.handle = this.sp.getReferenceHandle(p.ref);
@@ -136,8 +145,11 @@ export class NativeHelgenPeers {
                 }
                 p.applied = undefined;
             }
-            if (!actor.is3DLoaded()) continue;
-            (this.sp as Sp & {setCollision(id:number,on:boolean):void}).setCollision(actor.getFormID(),false);
+            if (!actor.is3DLoaded()) { p.collisionOff = false; continue; }
+            if (!p.collisionOff) {
+                (this.sp as Sp & {setCollision(id:number,on:boolean):void}).setCollision(actor.getFormID(),false);
+                p.collisionOff = true;
+            }
             this.label(p,actor.getFormID());
             if (p.applied === p.seq) continue;
             const [x,y,z] = sample.pos;
