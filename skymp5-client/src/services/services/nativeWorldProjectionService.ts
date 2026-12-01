@@ -43,7 +43,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     }
 
     get supportsNativeHelgenOverflow(): boolean {
-        return this.supportsNativeHelgen && this.supportsHelgenProcession &&
+        return this.supportsNativeHelgen && typeof this.sp.updateNativeHelgenVisuals === 'function' &&
             this.sp.settings['skymp5-client']['campaign-native-helgen-overflow'] === true;
     }
 

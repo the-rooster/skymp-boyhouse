@@ -112,6 +112,22 @@ export class NativeHelgenPeers {
         this.sp.setTextRefr(p.label,ref); this.sp.setTextRefrNode(p.label,'NPC Head [Head]');
         this.sp.setTextRefrOffset(p.label,[0,0,12]); p.anchor = ref;
     }
+    frame():void {
+        if (!this.extra?.active) return;
+        const points=new Map(this.extra.frame().map(s=>[s.index,s]));
+        for(const p of Array.from(this.peers.values())) {
+            if (p.slot<3) continue;
+            const point=points.get(p.slot-3);
+            if (!point) { if (p.anchor===-1) this.unlabel(p); continue; }
+            if (p.anchor!==-1) {
+                this.unlabel(p);
+                if (this.visibility===undefined) {
+                    this.visibility=this.sp.getTextsVisibility(); this.sp.setTextsVisibility('on');
+                }
+                p.label=this.sp.createText(point.x,point.y,p.appearance?.name||p.name,[1,1,1,0.85]);p.anchor=-1;
+            } else if (p.label!==undefined) this.sp.setTextPos(p.label,point.x,point.y);
+        }
+    }
     update(player: Actor, local: HelgenSample): void {
         if (this.retiring.size) this.disposed();
         if (this.extra) {
@@ -131,7 +147,8 @@ export class NativeHelgenPeers {
             if (local.stage < 50 || (!p.appearance && local.world === 0x3c && local.stage < 150)) {
                 // Each original prisoner has real carriage physics and alias
                 // scripts; attaching a second body would change the wagon load.
-                const ref = prisoners[p.slot] || this.extra?.seat(p.slot-3);
+                if (p.slot>=3 && this.extra?.active && local.stage<50) continue;
+                const ref = prisoners[p.slot];
                 if (ref && this.sp.Actor.from(this.sp.Game.getFormEx(ref))?.is3DLoaded()) this.label(p,ref);
                 else this.unlabel(p);
                 continue;

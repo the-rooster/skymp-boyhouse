@@ -161,7 +161,8 @@ export class NativeHelgenService extends ClientListener {
     }
     private packet(p:any): void {
         if (p.op === 'offer') {
-            if (p.overflow === true && this.sp.settings['skymp5-client']['campaign-native-helgen-overflow'] !== true) return;
+            if (p.overflow===true && (this.sp.settings['skymp5-client']['campaign-native-helgen-overflow']!==true ||
+                typeof this.sp.updateNativeHelgenVisuals!=='function')) return;
             if (!validOffer(p) || (this.offer && this.offer.run !== p.run) ||
                 (this.liveRun && this.liveRun !== p.run)) return;
             if (this.offer?.token === p.token) return;
@@ -258,6 +259,7 @@ export class NativeHelgenService extends ClientListener {
             return;
         }
         if (this.naming.gamePaused) return;
+        this.peers?.frame(); // Display interpolation follows native frames, independently of network samples.
         if (this.respawn) {
             this.respawn = false;
             if (this.save!.available()) {

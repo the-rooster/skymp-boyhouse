@@ -32,6 +32,7 @@ function fixture(){
   const controller={on:events.on.bind(events),once:events.once.bind(events),emitter:bus};
   const peerModule=load('campaign/nativeHelgenPeers.ts',{'./nativeHelgenOverflow':{},'../sync/appearance':{},'../sync/movementApply':{}},()=>now);
   class MockPeers {
+    frame(){}
     update(){calls.push(['peers']);} clear(){calls.push(['clear']);return true;}
     receive(...args){calls.push(['peer',...args]);} forgetWorld(){} resetSequences(){}
   }

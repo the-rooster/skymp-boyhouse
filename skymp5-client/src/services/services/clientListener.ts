@@ -11,6 +11,7 @@ export interface ClientListenerEvents {
 declare module "skyrimPlatform" {
     function nativeHelgenCheckpoint(key:string, operation:'revision'):string;
     function nativeHelgenCheckpoint(key:string, operation:'available'|'load'|'save'|'saveEscape'|'loadEscape'|'escapeAvailable'):boolean;
+    function updateNativeHelgenVisuals(guestMask?:number):{status:string; seats:{index:number;x:number;y:number;visible:boolean}[]; horses:number[][]; carts:number[][]};
     function resolveNativeHelgenEnemy(alias:number):number|undefined;
     function setNativeHelgenNamingPause(pause:boolean):boolean;
     function nativeHelgenMainMenu(start:boolean):boolean;

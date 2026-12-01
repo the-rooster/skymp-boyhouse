@@ -55,7 +55,7 @@ export class WorldProjectionCoordinator {
             this.transport.block(); this.engine.cancel();
             this.transport.send({ customPacketType: 'boyhouse.projection', protocolVersion: 2,
                 action: 'hello', sessionId: session, scenePhaseVersion: 2, playerDialogueVersion: 2, linkedDialogueVersion: 1,
-                ...(this.engine.supportsNativeHelgenOverflow ? {nativeHelgenOverflowVersion: 1} : {}),
+                ...(this.engine.supportsNativeHelgenOverflow ? {nativeHelgenOverflowVersion: 1, nativeHelgenVisualOverflowVersion: 1} : {}),
                 ...(this.engine.supportsNativeHelgenRendezvous ? {nativeHelgenRendezvousVersion: 1, nativeHelgenNamingHeartbeatVersion: 1} : {}),
                 ...(this.engine.supportsNativeHelgenAliasEncounters ? {nativeHelgenAliasEncountersVersion: 1} : {}),
                 ...(this.engine.supportsNativeHelgen ? {nativeHelgenVersion: 1} : {}),
