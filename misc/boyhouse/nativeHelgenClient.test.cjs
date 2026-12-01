@@ -17,20 +17,20 @@ const offer={op:'offer',version:1,customPacketType:'boyhouse.nativeHelgen',run:'
   checkpointKey:'3'.repeat(32),self:1,leader:1,party:[{id:1,name:'Host'},{id:2,name:'Guest'}],checkpoint:0,resume:false};
 function fixture(){
   const calls=[],sent=[],events=new EventEmitter(),bus=new EventEmitter();
-  let now=1000,slot=false,escaped=false,menu=true,stage=12,cell=500,world=60,seq=0;
+  let now=1000,slot=false,escaped=false,menu=true,stage=12,cell=500,world=60,sit;
   const form=id=>({getFormID:()=>id});
   const player={is3DLoaded:()=>true,getParentCell:()=>form(cell),getWorldSpace:()=>world?form(world):null,
     getPositionX:()=>12772,getPositionY:()=>-72186,getPositionZ:()=>6067,
-    getAngleX:()=>0,getAngleY:()=>0,getAngleZ:()=>75,getSitState:()=>stage<50?3:0};
+    getAngleX:()=>0,getAngleY:()=>0,getAngleZ:()=>75,getSitState:()=>sit??(stage<50?3:0)};
   const sp={storage:{},browser:{setVisible(){},setFocused(){}},printConsole(){},writeLogs(){},
     blockPapyrusEvents:b=>calls.push(['papyrus',b]),nativeHelgenMainMenu:start=>{calls.push(['menu',start]);return menu;},
-    Ui:{isMenuOpen:()=>false},Game:{getPlayer:()=>player,getFormEx:form,isMovementControlsEnabled:()=>true},
+    Ui:{isMenuOpen:()=>false},Utility:{isInMenuMode:()=>false},Game:{getPlayer:()=>player,getFormEx:form,isMovementControlsEnabled:()=>true},
     Quest:{from:()=>({getCurrentStageID:()=>stage,isCompleted:()=>stage>=900,isStageDone:n=>n===210&&stage>=210})},
     Armor:{from:x=>x}};
   const controller={on:events.on.bind(events),once:events.once.bind(events),emitter:bus};
   const peerModule=load('campaign/nativeHelgenPeers.ts',{'./nativeHelgenOverflow':{},'../sync/appearance':{},'../sync/movementApply':{}},()=>now);
   class MockPeers {
-    update(){calls.push(['peers']);} clear(){calls.push(['clear']);}
+    update(){calls.push(['peers']);} clear(){calls.push(['clear']);return true;}
     receive(...args){calls.push(['peer',...args]);} forgetWorld(){} resetSequences(){}
   }
   class Save {
@@ -52,7 +52,7 @@ function fixture(){
   return {calls,sent,sp,events,bus,packet,validOffer,peerModule,tick,update,
     ready(){bus.emit('connectionAccepted');packet('offer');tick();},
     start(){packet('start');bus.emit('gameLoad',{isNativeHelgen:true,isNewGame:true});menu=false;},
-    stage:(s,c,w)=>{stage=s;cell=c;world=w;}, slot:v=>slot=v, escaped:v=>escaped=v};
+    stage:(s,c,w)=>{stage=s;cell=c;world=w;}, setSit:v=>sit=v, slot:v=>slot=v, escaped:v=>escaped=v};
 }
 test('native launch requires a bound offer, title readiness and authenticated all-ready start',()=>{
   const f=fixture();
@@ -135,4 +135,24 @@ test('named peer keeps its own actor base across stream-out and clears dynamic i
   r.update(player,{...p,branch:1});assert.equal(removed.length,1);
   r.update(player,p);assert.equal(bases,1);assert.equal(collisions.length,2);
   r.clear();r.forgetWorld();r.receive(2,1,p);r.update(player,p);assert.equal(bases,2);
+});
+
+test('original named square creates one checkpoint on foot, after the creator closes and menus release, with stock movement still locked',()=>{
+  const f=fixture();f.ready();f.start();f.sp.Game.isMovementControlsEnabled=()=>false;
+  f.packet('checkpoint',{checkpoint:2});f.stage(75,300,60);f.update();
+  f.events.emit('menuClose',{name:'RaceSex Menu'});f.update();
+  assert.equal(f.calls.some(c=>c[0]==='save'),false);assert.equal(f.sent.some(s=>s.op==='appearance'),false);
+  f.events.emit('menuOpen',{name:'RaceSex Menu'});f.update();
+  f.events.emit('menuClose',{name:'RaceSex Menu'});f.sp.Ui.isMenuOpen=m=>m==='MessageBoxMenu';f.update();
+  f.sp.Ui.isMenuOpen=()=>false;f.sp.Utility.isInMenuMode=()=>true;f.update();
+  f.sp.Utility.isInMenuMode=()=>false;f.setSit(3);f.update();
+  assert.equal(f.calls.some(c=>c[0]==='save'),false);
+  f.setSit(0);f.update();f.update();assert.equal(f.calls.filter(c=>c[0]==='save').length,1);
+  f.stage(160,300,60);f.sp.Game.isMovementControlsEnabled=()=>true;f.update(5000);
+  assert.equal(f.calls.filter(c=>c[0]==='save').length,2);
+});
+test('a resumed enrolled rider without an actual named local save restarts in the prospective player state',()=>{
+  const f=fixture();f.bus.emit('connectionAccepted');f.packet('offer',{resume:true,checkpoint:2});f.tick();f.start();
+  f.stage(75,300,60);f.update();assert.equal(f.sp.storage.boyhouseNativeHelgenExpected,'new');
+  assert.equal(f.sent.some(p=>p.op==='appearance'),false);assert.equal(f.calls.some(c=>c[0]==='save'),false);
 });

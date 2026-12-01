@@ -25,6 +25,7 @@ export function validSample(p: HelgenSample): boolean {
 
 export class NativeHelgenPeers {
     private peers = new Map<number,Peer>();
+    private retiring = new Map<number,number>();
     private visibility?: ReturnType<Sp['getTextsVisibility']>;
     private extra?: NativeHelgenOverflow;
     constructor(private sp: Sp, party: PartyMember[], self: number, overflow=false) {
@@ -54,7 +55,7 @@ export class NativeHelgenPeers {
         if (peer) { peer.sample = undefined; peer.seq = 0; }
     }
     forgetWorld(): void {
-        this.extra?.forgetWorld();
+        this.retiring.clear(); this.extra?.forgetWorld();
         // A native load invalidates every previous reference handle.
         for (const p of Array.from(this.peers.values())) {
             this.unlabel(p); p.ref = p.handle = p.applied = p.base = undefined; p.collisionOff = false; p.sample = undefined; p.seq = 0;
@@ -64,10 +65,18 @@ export class NativeHelgenPeers {
     resetSequences(): void {
         for (const p of Array.from(this.peers.values())) { p.seq = 0; p.sample = undefined; }
     }
-    clear(): void {
+    clear(): boolean {
         this.extra?.retire();
         for (const p of Array.from(this.peers.values())) this.hide(p);
         this.restoreVisibility();
+        return this.disposed();
+    }
+    private disposed():boolean {
+        for (const [id,handle] of Array.from(this.retiring)) {
+            const actor=this.sp.getReferenceHandle(id)===handle ? this.sp.Actor.from(this.sp.Game.getFormEx(id)) : null;
+            if (!actor || actor.isDeleted()) this.retiring.delete(id);
+        }
+        return this.retiring.size===0;
     }
     private restoreVisibility(): void {
         if (this.visibility !== undefined) {
@@ -85,7 +94,10 @@ export class NativeHelgenPeers {
     private hide(p: Peer): void {
         this.unlabel(p);
         const actor = this.actor(p);
-        if (actor) { actor.clearKeepOffsetFromActor(); actor.disableNoWait(false); void actor.delete(); }
+        if (actor) {
+            this.retiring.set(p.ref!,p.handle!);
+            actor.clearKeepOffsetFromActor(); actor.disableNoWait(false); void actor.delete();
+        }
         p.ref = p.handle = p.applied = undefined; p.collisionOff = false;
     }
     private label(p: Peer, ref: number): void {
@@ -99,6 +111,7 @@ export class NativeHelgenPeers {
         this.sp.setTextRefrOffset(p.label,[0,0,12]); p.anchor = ref;
     }
     update(player: Actor, local: HelgenSample): void {
+        if (this.retiring.size) this.disposed();
         if (this.extra) {
             const active = Array.from(this.peers.values()).filter(p=>p.slot>=3 &&
                 p.sample?.world===0x3c && p.sample.stage<50 && Date.now()-p.seen<=3000);

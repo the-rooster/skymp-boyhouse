@@ -40,7 +40,9 @@ export class NativeHelgenService extends ClientListener {
     private named = false;
     private sentCharacter = false;
     private waitForSave = 0;
-    private preparingSave = 0;
+    private creatorOpen = false;
+    private namedHere = false;
+    private confirmNamedSave = 0;
     private resuming = false;
     private loadingEscape = false;
     private respawn = false;
@@ -73,14 +75,20 @@ export class NativeHelgenService extends ClientListener {
             }
             if (this.state !== 'loading' || !this.offer) return;
             this.liveRun = this.offer.run; this.state = 'playing';
-            if (this.resuming) this.named = true;
+            this.creatorOpen = this.namedHere = false;
+            this.named = this.resuming; // Only post-naming milestones write our managed save slots.
             if (this.loadingEscape) this.saved = 4;
             this.loadingEscape = false;
             this.respawn = false;
             this.log('Skyrim loaded the original Helgen campaign.');
         });
+        controller.on('menuOpen', e => {
+            if (this.liveRun && e.name === 'RaceSex Menu') this.creatorOpen = true;
+        });
         controller.on('menuClose', e => {
-            if (this.liveRun && e.name === 'RaceSex Menu') this.named = true;
+            if (this.liveRun && this.creatorOpen && e.name === 'RaceSex Menu') {
+                this.creatorOpen = false; this.named = this.namedHere = true;
+            }
         });
         controller.on('update', () => {
             try { this.update(); } catch (error) { this.fail(error); }
@@ -111,7 +119,8 @@ export class NativeHelgenService extends ClientListener {
     private reset(): void {
         this.offer = this.liveRun = undefined; this.save = undefined;
         this.encounter = undefined;
-        this.state = 'waiting'; this.checkpoint = this.saved = this.waitForSave = this.preparingSave = 0;
+        this.state = 'waiting'; this.checkpoint = this.saved = this.waitForSave = 0;
+        this.creatorOpen = this.namedHere = false; this.confirmNamedSave = 0;
         this.sentCharacter = this.named = this.appearanceSent = false;
         this.loadingEscape = this.respawn = false;
         delete this.sp.storage.boyhouseNativeHelgenExpected;
@@ -183,6 +192,12 @@ export class NativeHelgenService extends ClientListener {
         const now = Date.now();
         if (now < this.nextSample || this.sp.Ui.isMenuOpen('Loading Menu') || this.sp.Ui.isMenuOpen('Main Menu')) return;
         this.nextSample = now+250;
+        if (this.confirmNamedSave && now>=this.confirmNamedSave) {
+            if (this.save!.available()) {
+                this.confirmNamedSave=0;
+                this.log('Confirmed the local named Helgen square save.');
+            } else this.confirmNamedSave=now+1000;
+        }
         const player = this.sp.Game.getPlayer();
         const quest = this.sp.Quest.from(this.sp.Game.getFormEx(0x3372b));
         if (!player || !quest || !player.is3DLoaded()) return;
@@ -201,18 +216,25 @@ export class NativeHelgenService extends ClientListener {
         }
         // A local .ess contains actual quest aliases, inventory and Havok.
         // Never serialize a moving wagon, or ephemeral peer references.
-        const stable = this.checkpoint === 2 && this.named && sample.sit === 0 && sample.stage >= 150 &&
-            sample.stage < 200 && sample.world === 0x3c || this.checkpoint === 3 && sample.cell === 0x5de24 ||
-            this.checkpoint === 4 && sample.completed && sample.world === 0x3c;
-        if (stable && this.saved < this.checkpoint && this.sp.Game.isMovementControlsEnabled()) {
-            this.peers?.clear();
-            if (this.preparingSave !== this.checkpoint) {
-                this.preparingSave = this.checkpoint; this.waitForSave = now+1000; return;
-            }
-            if (now < this.waitForSave) return;
-            if (this.checkpoint === 4) this.save!.saveEscape();
+        const namedSquare = this.namedHere && this.checkpoint >= 2 && sample.stage === 75 &&
+            sample.sit === 0 && sample.world === 0x3c;
+        let milestone = 0;
+        if (namedSquare) milestone = 1;
+        else if (this.checkpoint === 2 && this.named && sample.sit === 0 && sample.stage >= 150 &&
+            sample.stage < 200 && sample.world === 0x3c) milestone = 2;
+        else if (this.checkpoint === 3 && sample.cell === 0x5de24) milestone = 3;
+        else if (this.checkpoint === 4 && sample.completed && sample.world === 0x3c) milestone = 4;
+        if (milestone > this.saved && !this.sp.Utility.isInMenuMode() &&
+            !this.sp.Ui.isMenuOpen('RaceSex Menu') && !this.sp.Ui.isMenuOpen('MessageBoxMenu') &&
+            (namedSquare || this.sp.Game.isMovementControlsEnabled())) {
+            // The original square still locks movement. It is safe to save
+            // immediately on foot after naming, once all peer replicas retire.
+            if (this.peers && !this.peers.clear()) return;
+            if (milestone === 4) this.save!.saveEscape();
             else this.save!.save();
-            this.saved = this.checkpoint; this.waitForSave = now+1500;
+            this.saved = milestone; this.waitForSave = now+1500;
+            if (milestone === 1) this.confirmNamedSave=now+500;
+            this.log('Queued native Helgen checkpoint at quest stage '+sample.stage+'.');
             return;
         }
         if (now < this.waitForSave) return;
