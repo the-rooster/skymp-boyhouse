@@ -491,7 +491,11 @@ function engineFixture(options = {}) {
       getPositionX() { valid(); return state.x || 0; }, getPositionY() { valid(); return state.y || 0; },
       clearLookAt() { valid(); calls.push(['clear-look', id]); },
       getCombatTarget() { valid(); return null; },
-      getSitState() { valid(); return 0; }, isOnMount() { valid(); return false; },
+      tetherToHorse(horse) { valid(); state.horse = horse?.getFormID() ?? 0; },
+      translateTo(x,y,z,pitch,roll,yaw,speed) { valid(); assert.ok(speed>0);
+        if (!state.frozen) Object.assign(state,{x,y,z,pitch,roll,yaw}); },
+      setAnimationVariableFloat(name,value) { valid(); state[name]=value; },
+      getSitState() { valid(); return state.vehicle && !state.standing ? 3 : 0; }, isOnMount() { valid(); return false; },
       getFurnitureReference() { valid(); return null; }, clearKeepOffsetFromActor() { valid(); },
       setVehicle(vehicle) { valid(); state.vehicle = vehicle?.getFormID() ?? 0; },
       playIdle(idle) { valid(); if (state.refuseIdle) return false; state.idle=idle.getFormID(); return true; },
@@ -527,6 +531,7 @@ function engineFixture(options = {}) {
   const dependencies = {
     './clientListener': { ClientListener: class {} }, '../../logging': { logError: (...args) => errors.push(args) },
     '../../campaign/helgenCartRenderer': load('campaign/helgenCartRenderer.ts',{}),
+    '../../campaign/helgenProcession': load('campaign/helgenProcession.ts',{}),
     '../../campaign/helgenSeats': load('campaign/helgenSeats.ts',{}),
     '../../sync/animation': {allowPrisonerCartIdles(id,letter) {calls.push(['allow-idles',id,letter]);}},
     skyrimPlatform: {MotionType:{Dynamic:1,Keyframed:4}},
@@ -707,6 +712,116 @@ test('private cart host and guest leases scope native work to real handles and r
     if (isHost) assert.equal(f.forms.get(0x14).idle,0x7592c);
     assert.equal(f.errors.length,0);
   }
+});
+
+async function movingHelgenFixture(host) {
+  const h=await helgenSeatFixture(host,true);
+  const {f,world,copies,locals,peers}=h;
+  for (const id of [0x106ae5,0x106ae9,0xb8c4e,0x7592f]) f.forms.set(id,{handle:id,kind:'IDLE'});
+  const placed=new Map(), projected=f.view.getProjectedLocalRefrId;
+  f.view.getProjectedLocalRefrId=original=>placed.get(original) ?? projected(original);
+  function add(original,base,cart) {
+    const i=placed.size, copy=0xff010100+i, local=0xff020100+i;
+    f.projection.references.push({original,baseId:base,kind:'actor',copy,disabled:false,deleted:false});
+    f.forms.set(local,{handle:700+i,base,actor:true,loaded:true,world:60,x:cart,y:40,z:30});
+    peers.set(copy,local); placed.set(original,local); f.owned.references.claim(local);
+    world.forms.push({refrId:copy,baseId:base,movement:{worldOrCell:60}});
+    return copy;
+  }
+  const teams=[{horse:add(0xb9df2,0xb9e1d,0),driver:add(0x654f5,0x47cba,0)},
+    {horse:add(0xbb971,0xb9e1d,1),driver:add(0x654f6,0x47cba,1)}];
+  const cast=[[0,0,0x654ed,0xf778f],[0,3,0x654ee,0xcd6bc],[1,1,0x654fb,0x4679a],
+    [1,2,0x2bf9e,0x2bf9d],[1,3,0x1b131,0x1414d]]
+    .map(([cart,slot,original,base])=>({actor:add(original,base,cart),cart,slot}));
+  const poses=[[ [0,20,30],[0,0,0] ],[ [1,20,30],[0,0,0] ]];
+  const horsePoses=[[ [0,40,30],[0,0,0] ],[ [1,40,30],[0,0,0] ]];
+  const data={version:4,owner:h.owner,copies,seats:h.seats.map(s=>({...s,cart:0})),teams,cast,poses,horsePoses};
+  const tick=()=>h.renderer.tick(h.epoch);
+  const begin=async()=>{ h.packet('begin',data); await f.drain(); tick(); tick(); tick(); };
+  const drive=()=>h.packet('drive',{version:4,moving:true});
+  return {...h,placed,data,tick,begin,drive};
+}
+
+test('moving Helgen uses both draft horses, driver and passenger idles on every viewer, and acknowledges observed travel only',async()=>{
+  for (const host of [true,false]) {
+    const h=await movingHelgenFixture(host);
+    const {f,placed,locals,world,data,sent,packet,tick}=h;
+    await h.begin();
+    assert.equal(sent.at(-1).op,'ready');
+    assert.deepEqual(locals.map(id=>f.forms.get(id).horse),[placed.get(0xb9df2),placed.get(0xbb971)]);
+    for(const [i,original] of [0x654f5,0x654f6].entries()) {
+      const driver=f.forms.get(placed.get(original));
+      assert.equal(driver.vehicle,locals[i]); assert.equal(driver.idle,0x106ae9);
+    }
+    assert.equal(f.forms.get(placed.get(0x654ed)).idle,0x106ae5);
+    assert.equal(f.forms.get(placed.get(0x2bf9e)).idle,0x106ae6);
+    assert.equal(world.forms[0].helgenProcession,true);
+    const poses=data.poses.map(([,rot],i)=>[[100+i,80,31],rot]);
+    const horsePoses=data.horsePoses.map(([,rot],i)=>[[100+i,110,32],rot]);
+    const horse=f.forms.get(placed.get(0xbb971)); horse.frozen=true;
+    h.drive(); packet('pose',{version:4,sequence:1,poses,horsePoses}); tick(); tick();
+    assert.equal(sent.at(-1).op,'ready');
+    assert.ok(horse.Speed>0);
+    assert.ok(f.calls.some(c=>Array.isArray(c)&&c[0]==='animation'&&c[1]===placed.get(0xbb971)&&c[2]==='moveForward'));
+    Object.assign(horse,{x:101,y:110,z:32,frozen:false}); tick();
+    assert.equal(sent.at(-1).op,'seen'); assert.equal(sent.at(-1).sequence,1);
+    assert.equal(sent.some(p=>p.op==='sample'),false);
+    assert.deepEqual(locals.map(id=>f.forms.get(id).x),[100,101]);
+    packet('halt',{version:4}); tick();
+    assert.equal(horse.Speed,0);
+    assert.equal(f.forms.get(placed.get(0x654f5)).idle,0xb8c4e);
+    const displacedCopy=f.view.getRemoteRefrId(h.prisoner);
+    packet('stop',{version:4,reason:'arrived',displaced:[
+      {actor:displacedCopy,pos:[121,75,31],rot:[0,0,9]},
+      {actor:data.teams[0].driver,pos:[-30,80,31],rot:[0,0,0]}]}); await f.drain();
+    assert.equal(f.forms.get(h.prisoner).x,121); assert.equal(f.forms.get(h.prisoner).scale,1.12);
+    assert.notEqual(f.forms.get(placed.get(0x654f5)).x,-30);
+    assert.deepEqual(locals.map(id=>f.forms.get(id).horse),[0,0]);
+    assert.equal(f.forms.get(placed.get(0x654f6)).vehicle,0);
+    assert.equal(f.forms.get(placed.get(0x654f6)).idle,0x7592f);
+    assert.ok(world.forms.filter(Boolean).every(form=>!form.helgenProcession));
+  }
+});
+
+test('all moving party sizes fill the two original carriages and unique overflow teams with no phantom passengers',()=>{
+  const {validCartRoster,validProcession}=load('campaign/helgenCartRenderer.ts',{});
+  for(let size=1;size<=32;size++) {
+    let id=0xff002000;
+    const count=2+Math.ceil(Math.max(0,size-4)/4);
+    const copies=Array.from({length:count},()=>id++);
+    const seats=Array.from({length:size},(_,i)=>{
+      const slot=(i+(size===2||size===3?1:0))%4;
+      return {actor:id++,cart:i>=4?2+Math.floor((i-4)/4):slot===0?1:0,slot};
+    });
+    const cast=[];
+    for(const cart of [0,1]) for(let slot=0;slot<4;slot++) {
+      if ((cart!==1||slot!==0) && !seats.some(s=>s.cart===cart&&s.slot===slot))
+        cast.push({actor:id++,cart,slot});
+    }
+    const data={teams:copies.map(()=>({horse:id++,driver:id++})),cast,
+      poses:copies.map(()=>[[1,2,3],[0,0,0]]),horsePoses:copies.map(()=>[[1,8,3],[0,0,0]])};
+    assert.ok(validCartRoster(seats,seats[0].actor,copies,4));
+    assert.ok(validProcession(data,seats,copies));
+    data.teams.at(-1).driver=data.teams[0].horse;
+    assert.equal(validProcession(data,seats,copies),false);
+  }
+});
+
+test('moving admission rejects stale or aliased cast, occupied NPC seats and private copies with a different base',async()=>{
+  for (const mutate of [d=>{d.teams[0].horse=d.seats[0].actor;},d=>{d.cast[0].slot=1;},
+    d=>{d.cast.pop();},d=>{[d.teams[0].horse,d.teams[0].driver]=[d.teams[0].driver,d.teams[0].horse];}]) {
+    const h=await movingHelgenFixture(true);
+    mutate(h.data); await h.begin();
+    assert.equal(h.sent.at(-1).op,'failed');
+    assert.equal(h.f.forms.get(0x14).vehicle,undefined);
+    assert.ok(h.locals.every(id=>!h.f.forms.get(id).horse));
+  }
+  const h=await movingHelgenFixture(true);
+  await h.begin(); h.drive();
+  const id=h.placed.get(0x654f6), replacement={...h.f.forms.get(id),handle:90000,vehicle:999};
+  h.f.forms.set(id,replacement); h.tick();
+  assert.equal(h.sent.at(-1).op,'failed');
+  await h.f.drain(); assert.equal(replacement.vehicle,999);
 });
 
 test('parked rehearsal keeps both carts keyframed and reports their poses through dismount', async()=>{

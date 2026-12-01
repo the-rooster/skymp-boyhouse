@@ -37,7 +37,7 @@ const prisonerCartIdles = new Map<number, { handle: number; events: string[] }>(
 export function allowPrisonerCartIdles(id: number, letter?: string): void {
   if (!letter) { prisonerCartIdles.delete(id); return; }
   prisonerCartIdles.set(id, {handle: getReferenceHandle(id), events:
-    ['Sway','Idle','Exit'].map(action => 'IdleCartPrisoner' + letter + action)});
+    ['Sway','Idle','Exit'].map(action => (letter === 'driver' ? 'IdleCartDriver' : 'IdleCartPrisoner' + letter) + action)});
 }
 const allowedAnims = new Set<string>();
 

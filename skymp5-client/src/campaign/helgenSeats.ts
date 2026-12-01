@@ -1,7 +1,7 @@
 import type { Actor, ObjectReference } from 'skyrimPlatform';
 import type { Sp } from '../services/services/clientListener';
 import type { FormModel, WorldModel } from '../view/model';
-import type { CartSeat, SeatControl } from './helgenCartRenderer';
+import type { CartSeat, DisplacedRider, SeatControl } from './helgenCartRenderer';
 import type { OwnedReferenceLifetime } from './ownedReferenceLifetime';
 import type { WorldProjection } from './worldProjection';
 
@@ -11,6 +11,7 @@ const seats = [
     {cart: 0, original: 0x654f0, base: 0xcd6bd, idle: 0x106ae4, stop: 0xb8c51, exit: 0x7592c, letter: 'B'},
     {cart: 0, original: 0x654ef, base: 0x1098a1, idle: 0x106ae6, stop: 0xb8c52, exit: 0x7592e, letter: 'D'},
     {cart: 0, original: 0x654ee, base: 0xcd6bc, idle: 0x106ae3, stop: 0xb8c50, exit: 0x1c0bf, letter: 'A'},
+    {cart: 0, original: 0, base: 0, idle: 0x106ae9, stop: 0xb8c4e, exit: 0x7592f, letter: 'driver'},
 ] as const;
 const rootNode = 'NPC Root [Root]';
 
@@ -36,7 +37,11 @@ interface HiddenPrisoner {
     resolve: Resolve;
     scale: number;
 }
+export interface CastRider {slot:number; cart:number; id:number; model:FormModel; resolve:Resolve;}
 interface Prisoner {
+    copy:number;
+    land?(row:DisplacedRider):void;
+    landingPending?:boolean;
     observe(): {resolve: Resolve; actor: Actor} | undefined;
     hidden?: HiddenPrisoner;
 }
@@ -44,6 +49,8 @@ interface Ride {
     riders: Rider[];
     prisoners: Prisoner[];
     cart: (() => ObjectReference | undefined)[];
+    procession?: boolean;
+    waitingFor?:string;
     halted?: boolean;
     arrived?: boolean;
     exitDeadline?: number;
@@ -67,12 +74,12 @@ export class HelgenSeats {
     get occupied() { return !!this.ride || !!this.mountedPlayerHandle; }
 
     prepare(plan: CartSeat[], target: WorldProjection, model: WorldModel, view: SeatView,
-            owned: OwnedReferenceLifetime, cart: Ride['cart']): SeatControl {
+            owned: OwnedReferenceLifetime, cart: Ride['cart'], cast?: CastRider[]): SeatControl {
         if (this.occupied || !plan.some(s => s.actor === target.actor) ||
             plan[0]?.actor !== target.campaignOwner ||
             model.playerCharacterRefrId !== target.actor)
             throw Error('Invalid party seat roster');
-        const ride: Ride = {riders: [], prisoners: [], cart};
+        const ride: Ride = {riders: [], prisoners: [], cart, procession:cast !== undefined};
         for (const entry of plan) {
             const seat = seats[entry.slot];
             if (!seat || !this.sp.Idle.from(this.sp.Game.getFormEx(seat.idle)) ||
@@ -110,7 +117,7 @@ export class HelgenSeats {
             if (prisoner.disabled) continue; // The released projection already hides the original.
             // A surviving alias may be at its later Helgen marker outside
             // streaming range. Capture its owned display only when it loads.
-            ride.prisoners.push({observe: () => {
+            const passenger:Prisoner = {copy:prisoner.copy,observe: () => {
                 const local = view.getProjectedLocalRefrId(seat.original);
                 if (!local) return;
                 const ref = owned.state.references.get(local);
@@ -127,11 +134,42 @@ export class HelgenSeats {
                 if (npc.getWorldSpace()?.getFormID() !== 0x3c ||
                     !this.sp.NetImmerse.hasNode(npc,rootNode,false)) throw Error('Private prisoner skeleton changed');
                 return {resolve,actor:npc};
-            }});
+            }};
+            passenger.land = row => {
+                const vehicle = cart[index]();
+                if (!vehicle || Math.hypot(row.pos[0]-vehicle.getPositionX(),row.pos[1]-vehicle.getPositionY(),
+                    row.pos[2]-vehicle.getPositionZ()) > 512) return;
+                const form = model.forms.find(f => f?.refrId === prisoner.copy);
+                if (form?.movement) {
+                    form.movement = {...form.movement,pos:row.pos,rot:row.rot};
+                    form.numMovementChanges = (form.numMovementChanges ?? 0)+1;
+                }
+                const local = view.getProjectedLocalRefrId(seat.original);
+                const ref = local && owned.state.references.get(local);
+                if (!local || !ref || !passenger.hidden?.resolve() || !owned.isCurrent(ref)) return;
+                const resolve = passenger.hidden.resolve;
+                passenger.landingPending = true;
+                owned.enqueue(ref,() => { const actor=resolve(); if (actor) return actor.setAngle(...row.rot); });
+                owned.enqueue(ref,() => { const actor=resolve(); if (actor) return actor.setPosition(...row.pos); },
+                    () => { passenger.landingPending=false; });
+            };
+            ride.prisoners.push(passenger);
+        }
+        for (const member of cast ?? []) {
+            const seat = seats[member.slot];
+            if (!member.resolve() || !seat || ![seat.idle,seat.stop,seat.exit].every(id => this.sp.Idle.from(this.sp.Game.getFormEx(id))))
+                throw Error('Missing carriage performer or animation');
+            ride.riders.push({...member,current:() => !!member.resolve(),mounted:false});
         }
         this.ride = ride;
-        return {ready: () => this.board(ride), halt: () => { ride.halted = true; }, release: arrived => {
-            if (this.ride === ride && ride.arrived === undefined) ride.arrived = arrived;
+        return {ready: () => this.board(ride), pendingSeat:() => ride.waitingFor, halt: () => { ride.halted = true; }, release: (arrived,displaced) => {
+            if (this.ride !== ride || ride.arrived !== undefined) return;
+            ride.arrived = arrived;
+            if (arrived && ride.procession) for (const row of displaced ?? []) {
+                // Only an occupied generic seat can supply a private restored prisoner.
+                const prisoner=ride.prisoners.find(p => p.copy === row.actor);
+                prisoner?.land?.(row);
+            }
         }};
     }
 
@@ -152,11 +190,21 @@ export class HelgenSeats {
             }
         }
         if (!hidden) return false;
+        let seated = true;
+        ride.waitingFor = undefined;
         for (const r of ride.riders) {
             const actor = r.resolve(), seat = seats[r.slot];
             if (!actor || !r.current() || actor.isDead() || actor.isDisabled() || !actor.is3DLoaded())
                 throw Error('Party rider or carriage changed');
             if (r.mounted) {
+                if (ride.procession) {
+                    const sit = actor.getSitState();
+                    if (sit !== 3) {
+                        seated = false;
+                        ride.waitingFor = 'Wagon '+(r.cart+1)+' '+(r.slot === 4 ? 'driver' : 'passenger '+seat.letter)+
+                            ' 0x'+r.id.toString(16)+' has seat state '+sit+' (expected 3).';
+                    }
+                }
                 if (ride.halted && !r.stopped) {
                     const idle = this.sp.Idle.from(this.sp.Game.getFormEx(seat.stop));
                     if (!idle || !actor.playIdle(idle)) throw Error('Engine refused the stopped carriage idle');
@@ -164,9 +212,10 @@ export class HelgenSeats {
                 }
                 continue;
             }
-            const idle = this.sp.Idle.from(this.sp.Game.getFormEx(r.cart >= 2 ? seat.stop : seat.idle));
+            const idle = this.sp.Idle.from(this.sp.Game.getFormEx(ride.procession && r.slot === 0 ? 0x106ae5 : !ride.procession && r.cart >= 2 ? seat.stop : seat.idle));
             const vehicle = ride.cart[r.cart]();
             if (!idle || !vehicle) throw Error('Missing prisoner seat idle or private vehicle');
+            if (ride.procession) { r.model.helgenProcession = true; seated = false; }
             r.mounted = true;
             r.model.helgenSeat = true;
             // A script reload can retire every remote reference while leaving PlayerRef alive.
@@ -177,7 +226,7 @@ export class HelgenSeats {
             actor.setVehicle(vehicle);
             if (!actor.playIdle(idle)) throw Error('Engine refused the prisoner seat idle');
         }
-        return true;
+        return seated;
     }
 
     cancel(): void { if (this.ride) this.ride.arrived = false; }
@@ -185,7 +234,7 @@ export class HelgenSeats {
     postLoad(replaced: boolean): void {
         this.worldLoaded = true;
         if (replaced) {
-            this.ride?.riders.forEach(r => { delete r.model.helgenSeat; this.allowIdle(r.id); });
+            this.ride?.riders.forEach(r => { delete r.model.helgenSeat; delete r.model.helgenProcession; this.allowIdle(r.id); });
             this.ride = undefined;
             delete this.sp.storage.boyhouseMountedPlayer;
         }
@@ -222,13 +271,13 @@ export class HelgenSeats {
                 r.mounted = false;
             }
             this.allowIdle(r.id);
-            delete r.model.helgenSeat;
+            delete r.model.helgenSeat; delete r.model.helgenProcession;
         }
         for (const p of ride.prisoners) {
             if (!p.hidden) continue;
             const npc = p.hidden.resolve();
             if (!npc || npc.isDeleted()) { p.hidden = undefined; continue; } // The owned clone was retired.
-            if (!npc.is3DLoaded() || !this.sp.NetImmerse.hasNode(npc,rootNode,false)) continue;
+            if (p.landingPending || !npc.is3DLoaded() || !this.sp.NetImmerse.hasNode(npc,rootNode,false)) continue;
             const observed = this.sp.NetImmerse.getNodeScale(npc,rootNode,false);
             if (observed !== 0) { p.hidden = undefined; continue; }
             this.sp.NetImmerse.setNodeScale(npc,rootNode,p.hidden.scale,false);

@@ -3,10 +3,11 @@ import { ProjectedReference, WorldBaseline, WorldProjection } from '../../campai
 import type { FormModel } from '../../view/model';
 import { MotionType } from 'skyrimPlatform';
 import type { Actor, ObjectReference } from 'skyrimPlatform';
+import { prepareProcession } from '../../campaign/helgenProcession';
 import { HelgenSeats } from '../../campaign/helgenSeats';
 import { allowPrisonerCartIdles } from '../../sync/animation';
-import { validCartRoster } from '../../campaign/helgenCartRenderer';
-import type { CartControl, CartPose, CartSeat, CartVersion, SeatControl } from '../../campaign/helgenCartRenderer';
+import { validCartRoster, validProcession } from '../../campaign/helgenCartRenderer';
+import type { CartControl, CartPose, CartSeat, CartVersion, Procession, ProcessionControl, SeatControl } from '../../campaign/helgenCartRenderer';
 import { ordinarySceneYaw } from '../../campaign/ownedReferenceLifetime';
 import type { OwnedReference } from '../../campaign/ownedReferenceLifetime';
 import type { SceneDialogueCue, ScenePhaseCue } from './campaignProjectionService';
@@ -58,6 +59,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     private error?: string;
     private controls: ControlLease;
     private seats: HelgenSeats;
+    private releaseDraftTeam?: () => void;
 
     constructor(private sp: Sp, private controller: CombinedController) {
         super();
@@ -181,8 +183,8 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         this.reconcileControls();
     }
 
-    acquireHelgenCarts(owner: number, copies: number[], epoch: string, plan: CartSeat[], version: CartVersion = 2):
-        {host: boolean; controls: CartControl[]; seats: SeatControl} | 'pending' | undefined {
+    acquireHelgenCarts(owner: number, copies: number[], epoch: string, plan: CartSeat[], version: CartVersion = 2, procession?:Procession):
+        {host: boolean; controls: CartControl[]; seats: SeatControl; procession?:ProcessionControl} | 'pending' | undefined {
         const target = this.target;
         const settings = this.sp.settings['skymp5-client'];
         const area = target?.instance;
@@ -190,8 +192,8 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
             (area === 'campaign:'+owner+':helgen' && settings['campaign-helgen-wagon-seats'] === true);
         if (!allowed || this.blocked || this.loading || !this.installed ||
             !target?.identity || target.campaignOwner !== owner ||
-            epoch !== this.packetEpoch || (version === 3 && area !== 'campaign:'+owner+':helgen') ||
-            !validCartRoster(plan,owner,copies,version)) return;
+            epoch !== this.packetEpoch || (version >= 3 && area !== 'campaign:'+owner+':helgen') ||
+            !validCartRoster(plan,owner,copies,version) || (version === 4 && (!procession || !validProcession(procession,plan,copies)))) return;
         const model = this.controller.lookupListener(RemoteServer).getWorldModel();
         if (!Array.isArray(plan) || !plan.some(s => s.actor === target.actor) ||
             plan.some(s => this.copies.has(s.actor))) return;
@@ -203,6 +205,10 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
                 ref.disabled || ref.deleted;
         })) return;
         const needed = new Set([...copies,...plan.map(s => s.actor)]);
+        if (version === 4 && procession) {
+            procession.teams.forEach(t => { needed.add(t.horse); needed.add(t.driver); });
+            procession.cast.forEach(c => needed.add(c.actor));
+        }
         const ready = this.view.getSpawnReadiness(model);
         if (ready.failed.some(f => needed.has(f.remoteId))) return;
         if (ready.pending?.some(id => needed.has(id))) return 'pending';
@@ -218,6 +224,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         const acquire: (() => void)[] = [];
         const vehicles: (() => ObjectReference | undefined)[] = [];
         let seats: SeatControl | undefined;
+        let rig: ReturnType<typeof prepareProcession> | undefined;
         try {
             for (let i = 0; i < copies.length; ++i) {
                 const original = originals[i], copy = copies[i];
@@ -303,20 +310,29 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
                 // Verify all bindings before changing any cart or boarding a rider.
                 acquire.push(() => {
                     owned.cartMotion = true;
+                    if (version === 4) return;
                     busy = true;
                     job(ref => ref.stopTranslation(),() => { busy = false; });
                 });
             }
-            seats = this.seats.prepare(plan,target,model,this.view,this.owned,vehicles);
+            if (version === 4 && procession)
+                rig = prepareProcession(this.sp,procession,target,model,this.view,this.owned,
+                    () => this.target === target && !this.blocked && !this.loading && this.packetEpoch === epoch,vehicles);
+            seats = this.seats.prepare(plan,target,model,this.view,this.owned,vehicles,rig?.cast);
+            rig?.start();
             for (const start of acquire) start();
         } catch (error) {
+            rig?.control.release();
             if (seats) {
                 seats.release(false);
                 for (const control of controls) control.release(false);
             }
             throw error;
         }
-        return {host:target.actor === owner,controls,seats};
+        const team = rig?.control;
+        return {host:target.actor === owner,controls,seats,procession:team && {
+            ...team, release:() => { this.releaseDraftTeam = () => team.release(); },
+        }};
     }
 
     private sceneActor(copy: number, epoch: string): Actor | 'missing' | 'unloaded' | 'ineligible' {
@@ -546,6 +562,11 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     }
 
     private update(): void {
+        if (this.releaseDraftTeam) {
+            const release = this.releaseDraftTeam;
+            this.releaseDraftTeam = undefined;
+            release();
+        }
         this.seats.update();
         if (!this.loading && this.pendingSceneRestore.size)
             this.pendingSceneRestore.forEach(ref => this.restoreSceneFacing(ref));

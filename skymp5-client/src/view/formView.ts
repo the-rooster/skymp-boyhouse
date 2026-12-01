@@ -452,7 +452,7 @@ export class FormView {
     }
     setDefaultAnimsDisabled(this.refrId, alreadyHosted ? false : true);
 
-    if (alreadyHosted) {
+    if (alreadyHosted && !model.helgenProcession) {
       Actor.from(refr)?.clearKeepOffsetFromActor();
     }
 

@@ -121,8 +121,8 @@ export function lobbyPanelScript(state?: LobbyState, generation = 0): string {
         dialog.appendChild(actions);
         if (persistent) {
             const destination = mixed ? 'New characters board the wagon at Helgen. Returning characters resume at their saved locations. You stay in the same party.' :
-                model.wagonOnboarding ? (members.length === 1 ? 'Board a parked wagon at Helgen, then step onto the road into the shared world.' :
-                    'Board a parked wagon together at Helgen, then step onto the road into the shared world.') :
+                model.wagonOnboarding ? (members.length === 1 ? 'Ride the wagon into Helgen, then enter the shared world.' :
+                    'Ride the wagons into Helgen together, then enter the shared world.') :
                 (members.length === 1 ? 'You’ll resume at your saved location.' : 'Each party member resumes at their saved location.');
             dialog.appendChild(el('p',destination));
         }

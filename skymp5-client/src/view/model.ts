@@ -10,6 +10,7 @@ import { CreateActorMessageMainProps, CreateActorMessageAdditionalProps } from "
 export interface FormModel extends CreateActorMessageAdditionalProps, CreateActorMessageMainProps{
   // A server-assigned cart seat currently owns this actor's rendered movement and idle.
   helgenSeat?: true;
+  helgenProcession?: true;
   campaignFactions?: CampaignFactionRank[];
   idx?: number;
   movement?: Movement;
