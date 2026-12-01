@@ -60,7 +60,7 @@
     "skymp5-client/src/services/services/nativeReferenceOperationService.ts": "166ccecfac6011aa585a10366f972b00c2434da3a29969055820816bb1e2c8c0",
     "skymp5-client/src/services/services/nativeWorldProjectionService.ts": "2759c624da0c17cfb080fd3b33de7b231698894508d6f30087170427ee5dda13",
     "skymp5-client/src/services/services/networkingService.ts": "71bf80586258d8a4a0725e47e32fb5577b4c7f77f58a4da4d04f81dfb05c3b34",
-    "skymp5-client/src/services/services/ownedReferenceService.ts": "e47b22ec56536d2a9c89c0ccf6aa2ce50adb6f53302602fff52b21aceff19d0c",
+    "skymp5-client/src/services/services/ownedReferenceService.ts": "c15a055f83bcc2b13e8fe1f2bfb803c20ce66d012a2aecb3c251254fb2caa14d",
     "skymp5-client/src/services/services/playerLoadoutService.ts": "72279185db634d7ba21aa5a649078216766efc7991fcbfc498fc85cfbe270bef",
     "skymp5-client/src/services/services/playerSpawnService.ts": "2043092a5bf2c6332d7f4244a25e35d185740791d9a79e46f4bf680bcda9d393",
     "skymp5-client/src/services/services/referenceSuppressionService.ts": "38efff0397758f15b865baa7779ace740832b5a191b03e23b3bc2f912b479d04",
