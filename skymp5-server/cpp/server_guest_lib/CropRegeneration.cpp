@@ -4,20 +4,6 @@
 #include "MpActor.h"
 #include "MpChangeForms.h"
 
-namespace {
-
-BaseActorValues GetValues(MpActor* actor)
-{
-  uint32_t baseId = actor->GetBaseId();
-  auto appearance = actor->GetAppearance();
-  uint32_t raceId = appearance ? appearance->raceId : 0;
-  auto worldState = actor->GetParent();
-  return GetBaseActorValues(worldState, baseId, raceId,
-                            actor->GetTemplateChain());
-}
-
-}
-
 float CropRegeneration(float newAttributeValue, float secondsAfterLastRegen,
                        float attributeRate, float attributeRateMult,
                        float oldAttributeValue, bool hasActiveMagicEffects)
@@ -68,7 +54,7 @@ float CropRegeneration(float newAttributeValue, float secondsAfterLastRegen,
 float CropHealthRegeneration(float newAttributeValue,
                              float secondsAfterLastRegen, MpActor* actor)
 {
-  const BaseActorValues baseValues = GetValues(actor);
+  const BaseActorValues baseValues = actor->GetBaseValues();
   const ActorValues& actorValues = actor->GetActorValues();
   const float rate = std::max(baseValues.healRate, actorValues.healRate);
   const float rateMult =
@@ -82,7 +68,7 @@ float CropHealthRegeneration(float newAttributeValue,
 float CropMagickaRegeneration(float newAttributeValue,
                               float secondsAfterLastRegen, MpActor* actor)
 {
-  const BaseActorValues baseValues = GetValues(actor);
+  const BaseActorValues baseValues = actor->GetBaseValues();
   const ActorValues& actorValues = actor->GetActorValues();
   const float rate = std::max(baseValues.magickaRate, actorValues.magickaRate);
   const float rateMult =
@@ -96,7 +82,7 @@ float CropMagickaRegeneration(float newAttributeValue,
 float CropStaminaRegeneration(float newAttributeValue,
                               float secondsAfterLastRegen, MpActor* actor)
 {
-  const BaseActorValues baseValues = GetValues(actor);
+  const BaseActorValues baseValues = actor->GetBaseValues();
   const ActorValues& actorValues = actor->GetActorValues();
   const float rate = actor->IsBlockActive()
     ? actorValues.staminaRate

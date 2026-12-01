@@ -24,6 +24,31 @@ function validateAppearance(a,records,limits) {
   }
   return a;
 }
+function validateActorValues(values,raceId,limits) {
+  const base=limits.actorValues?.[raceId];
+  if (!object(values) || !base || !integer(values.level,1,65535)) fail("missing native level or actor values");
+  const result={level:values.level};
+  const increment=limits.levelUpPoints;
+  if (!integer(increment,1,1000)) fail("missing stock level-up allocation");
+  let assigned=0;
+  for (const key of ["health","magicka","stamina"]) {
+    const bonus=values[key]-base[key], ratio=values[key+"Percentage"];
+    if (!integer(values[key],1,base[key]+(values.level-1)*increment) || bonus<0 || bonus%increment!==0 || !finite(ratio,0,1))
+      fail("invalid native "+key+" base or percentage");
+    result[key]=values[key];
+    result[key+"Percentage"]=ratio;
+    assigned+=bonus/increment;
+  }
+  // The installed game setting grants one allocation per level. Players can
+  // leave increases unspent or train repeated legendary skills before escape.
+  if (assigned>values.level-1) fail("attribute increases exceed the native opening level budget");
+  for (const key of ["healRate","magickaRate","staminaRate","healRateMult","magickaRateMult","staminaRateMult"]) {
+    if (!Number.isFinite(values[key]) || Math.abs(values[key]-base[key])>0.001)
+      fail("unexpected native base regeneration "+key);
+    result[key]=values[key];
+  }
+  return result;
+}
 function validateCharacter(c,records,limits) {
   if (!object(c)||Buffer.byteLength(JSON.stringify(c))>96000) fail("invalid character data");
   const appearance=validateAppearance(c.appearance,records,limits);
@@ -55,6 +80,6 @@ function validateCharacter(c,records,limits) {
   if (spells.some(id=>!validSpells.has(id)||records(id)!=="SPEL")) fail("unsupported spell");
   const equipment={inv:{entries},numChanges:0};
   for(const key of slots) if (c.equipment[key]) equipment[key]=c.equipment[key];
-  return {appearance,inventory:{entries},equipment,spells};
+  return {appearance,inventory:{entries},equipment,spells,actorValues:validateActorValues(c.actorValues,appearance.raceId,limits)};
 }
 module.exports={validateAppearance,validateCharacter};

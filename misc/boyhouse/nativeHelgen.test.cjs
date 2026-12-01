@@ -9,11 +9,21 @@ const appearance={name:"Prisoner",raceId:79686,isFemale:false,weight:50,hairColo
   headTextureSetId:0,options:Array(19).fill(0),presets:Array(4).fill(0),tints:[]};
 function character(count=1) {
   const inventory={entries:[{baseId:15,count}]};
-  return {appearance,inventory,equipment:{inv:inventory,numChanges:0},spells:[77772]};
+  return {appearance,inventory,equipment:{inv:inventory,numChanges:0},spells:[77772],actorValues:{...limits.actorValues[79686],level:3,health:120,healthPercentage:0.65,staminaPercentage:0.3,magickaPercentage:1}};
 }
 test("the intro validates stock races, acquired items, matching equipment and known spells",()=>{
   assert.deepEqual(validateCharacter(character(338),recordType,limits),character(338));
   assert.throws(()=>validateCharacter(character(339),recordType,limits),/count/);
+  for (const altered of [{level:1},{health:121},{healRate:5},{magickaPercentage:1.1}]) {
+    const c=character(); Object.assign(c.actorValues,altered); assert.throws(()=>validateCharacter(c,recordType,limits));
+  }
+  const trained=character();
+  trained.actorValues.level=65535;
+  trained.actorValues.health=100+limits.levelUpPoints*65534;
+  trained.actorValues.stamina=100;
+  assert.deepEqual(validateCharacter(trained,recordType,limits).actorValues,trained.actorValues);
+  trained.actorValues.magicka=100+limits.levelUpPoints;
+  assert.throws(()=>validateCharacter(trained,recordType,limits),/level budget/);
   const wrong=character();wrong.equipment.inv={entries:[]};
   assert.throws(()=>validateCharacter(wrong,recordType,limits),/disagree/);
   for(const invalid of [{spells:[123]}, {appearance:{...appearance,extra:"arbitrary"}}])

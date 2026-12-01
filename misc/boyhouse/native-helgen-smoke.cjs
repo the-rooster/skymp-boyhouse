@@ -5,6 +5,13 @@ const assert=require("node:assert/strict");
 const {writeSync}=require("node:fs");
 module.exports=async function({server,packet,sleep}) {
   const users=[];
+  const actorValues={level:3,health:110,stamina:110,magicka:100,healRate:0.7,magickaRate:3,staminaRate:5,
+    healRateMult:100,magickaRateMult:100,staminaRateMult:100,healthPercentage:0.73,magickaPercentage:0.54,staminaPercentage:0.62};
+  function checkValues(self) {
+    const value=k=>self.props[k];
+    for(const [key,n] of Object.entries(actorValues).filter(([k])=>k!=="level"))
+      assert.ok(typeof value(key)==="number" && Math.abs(value(key)-n)<0.001,key+" expected "+n+" received "+value(key));
+  }
   const overflow=process.env.BOYHOUSE_NATIVE_HELGEN==="overflow";
   const returned=process.env.BOYHOUSE_NATIVE_HELGEN==="return";
   const savedPath=require("node:path").join(process.cwd(),"native-helgen-restart-proof.json");
@@ -79,6 +86,7 @@ module.exports=async function({server,packet,sleep}) {
       const baseline=JSON.parse(p.projection.filter(m=>m.kind==="baseline").map(m=>m.data).join(""));
       const actor=server.getUserActor(p.user);
       assert.equal(actor,previous[p.profile].actor);
+      checkValues(baseline.messages[1]);
       assert.equal(server.get(actor,"appearance").name,"Cave survivor");
       assert.equal(server.get(actor,"inventory").entries[0].count,17);
       const keys=baseline.messages.flatMap(m=>(m.customPropsJsonDumps??[]).filter(d=>d.propName==="nativeHelgenCheckpointKey").map(d=>[m.isMe,JSON.parse(d.propValueJsonDump)]));
@@ -118,7 +126,7 @@ module.exports=async function({server,packet,sleep}) {
   assert.equal(outsider.messages.length,0);
   const inventory={entries:[{baseId:15,count:17}]},appearance={name:"Cave survivor",raceId:0x13746,isFemale:false,weight:50,
     hairColor:0,skinColor:0,headpartIds:[],headTextureSetId:0,options:Array(19).fill(0),presets:Array(4).fill(0),tints:[]};
-  const character={appearance,inventory,equipment:{inv:inventory,numChanges:0},spells:[77772]};
+  const character={appearance,inventory,equipment:{inv:inventory,numChanges:0},spells:[77772],actorValues};
   send(host,"escape",{character:{...character,spells:[0xffffffff]}});
   await until("rejected out-of-scope spell",()=>saw(host,"error"));
   for(const rider of [guest,host]) {
@@ -134,6 +142,7 @@ module.exports=async function({server,packet,sleep}) {
     assert.deepEqual(server.get(actor,"pos"),route[3][3]);
     const chunks=rider.projection.filter(m=>m.kind==="baseline").map(m=>m.data??m.chunk??m);
     assert.ok(JSON.stringify(chunks).includes("nativeHelgenCheckpointKey"));
+    checkValues(JSON.parse(chunks.join("")).messages[1]);
   }
   assert.equal(server.getUserActor(outsider.user),0);
   require("node:fs").writeFileSync(savedPath,JSON.stringify(Object.fromEntries([host,guest].map(p=>[p.profile,{actor:server.getUserActor(p.user),key:p.offer.checkpointKey}]))));

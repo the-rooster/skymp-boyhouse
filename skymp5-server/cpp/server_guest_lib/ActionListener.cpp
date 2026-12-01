@@ -1271,17 +1271,11 @@ bool IsUnarmedAttack(const uint32_t sourceFormId)
   return sourceFormId == 0x1f4;
 }
 
-float CalculateCurrentHealthPercentage(const MpActor& actor, float damage,
+float CalculateCurrentHealthPercentage(MpActor& actor, float damage,
                                        float healthPercentage,
                                        float* outBaseHealth)
 {
-  const uint32_t baseId = actor.GetBaseId();
-  const uint32_t raceId = actor.GetRaceId();
-  WorldState* espmProvider = actor.GetParent();
-
-  const float baseHealth =
-    GetBaseActorValues(espmProvider, baseId, raceId, actor.GetTemplateChain())
-      .health;
+  const float baseHealth = actor.GetBaseValues().health;
 
   if (outBaseHealth) {
     *outBaseHealth = baseHealth;

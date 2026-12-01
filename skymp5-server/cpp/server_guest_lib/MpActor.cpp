@@ -1,6 +1,7 @@
 #include "MpActor.h"
 #include "ActiveMagicEffectsMap.h"
 #include "ActorValues.h"
+#include "ActorValueFields.h"
 #include "CampaignFactionApi.h"
 #include "HelgenProcessionInterest.h"
 #include "CampaignReferenceBinding.h"
@@ -378,15 +379,12 @@ void MpActor::VisitProperties(CreateActorMessage& message,
                               VisitPropertiesMode mode)
 {
   const auto baseId = GetBaseId();
-  const uint32_t raceId = GetAppearance() ? GetAppearance()->raceId : 0;
-
   BaseActorValues baseActorValues;
   WorldState* worldState = GetParent();
   // this "if" is needed for unit testing: tests can call VisitProperties
   // without espm attached, which will cause tests to fail
   if (worldState && worldState->HasEspm()) {
-    baseActorValues = GetBaseActorValues(worldState, baseId, raceId,
-                                         ChangeForm().templateChain);
+    baseActorValues = GetBaseValues();
   }
 
   MpChangeForm changeForm = GetChangeForm();
@@ -761,8 +759,10 @@ void MpActor::ApplyChangeForm(const MpChangeForm& newChangeForm)
       if (GetParent() && GetParent()->HasEspm()) {
         EnsureTemplateChainEvaluated(GetParent()->GetEspm(),
                                      Mode::NoRequestSave);
-        changeForm.actorValues = GetBaseActorValues(
-          GetParent(), GetBaseId(), GetRaceId(), changeForm.templateChain);
+        if (changeForm.dynamicFields.GetValueDump("private.boyhouse.nativeHelgenBaseValues") == "null")
+          changeForm.actorValues = GetBaseValues();
+        // Imported players have separate permanent base values. Their saved
+        // current values, including damage and active effects, survive reload.
       }
     },
     Mode::NoRequestSave);
@@ -1681,6 +1681,25 @@ void MpActor::ImportNativeHelgen(const std::string& run, const nlohmann::json& c
     throw std::runtime_error("Native Helgen equipment differs from inventory");
   for (const auto& spell : character.at("spells"))
     next.learnedSpells.LearnSpell(spell.get<uint32_t>());
+  const auto& values = character.at("actorValues");
+  nlohmann::json baseValues = nlohmann::json::object();
+  for (const auto& [name, field] : kActorValueFields) {
+    const auto value = values.at(name).get<float>();
+    if (!std::isfinite(value) || value < 0)
+      throw std::invalid_argument("Invalid imported native Helgen actor value");
+    next.actorValues.*field = value;
+    baseValues[name] = value;
+  }
+  const auto percentage = [&](const char* name) {
+    const auto value = values.at(name).get<float>();
+    if (!std::isfinite(value) || value < 0 || value > 1)
+      throw std::invalid_argument("Invalid imported native Helgen attribute percentage");
+    return value;
+  };
+  next.actorValues.healthPercentage = percentage("healthPercentage");
+  next.actorValues.magickaPercentage = percentage("magickaPercentage");
+  next.actorValues.staminaPercentage = percentage("staminaPercentage");
+  next.dynamicFields.SetValueDump("private.boyhouse.nativeHelgenBaseValues", baseValues.dump());
   next.baseContainerAdded = true;
   next.isRaceMenuOpen = false;
   next.dynamicFields.SetValueDump(receipt, runDump);
@@ -1849,8 +1868,14 @@ void MpActor::DamageActorValue(espm::ActorValue av, float value)
 
 BaseActorValues MpActor::GetBaseValues()
 {
-  return GetBaseActorValues(GetParent(), GetBaseId(), GetRaceId(),
-                            ChangeForm().templateChain);
+  constexpr auto key = "private.boyhouse.nativeHelgenBaseValues";
+  if (GetDynamicFields().GetValueDump(key) == "null")
+    return GetBaseActorValues(GetParent(), GetBaseId(), GetRaceId(), ChangeForm().templateChain);
+  const auto& saved = GetDynamicFields().GetAsJson().at(key);
+  BaseActorValues result;
+  for (const auto& [name, field] : kActorValueFields)
+    result.*field = saved.at(name).get<float>();
+  return result;
 }
 
 BaseActorValues MpActor::GetMaximumValues()
@@ -2122,8 +2147,7 @@ void MpActor::ApplyMagicEffect(espm::Effects::Effect& effect, bool hasSweetpie,
 
   if (isRate || isMult) {
     MpChangeForm changeForm = GetChangeForm();
-    BaseActorValues baseValues = GetBaseActorValues(
-      GetParent(), GetBaseId(), GetRaceId(), changeForm.templateChain);
+    BaseActorValues baseValues = GetBaseValues();
     const ActiveMagicEffectsMap& activeEffects = changeForm.activeMagicEffects;
     const float baseValue = baseValues.GetValue(av);
     const uint32_t formId = GetFormId();
@@ -2203,8 +2227,7 @@ void MpActor::ApplyMagicEffects(std::vector<espm::Effects::Effect>& effects,
 void MpActor::RemoveMagicEffect(const espm::ActorValue actorValue)
 {
   try {
-    const ActorValues baseActorValues = GetBaseActorValues(
-      GetParent(), GetBaseId(), GetRaceId(), ChangeForm().templateChain);
+    const ActorValues baseActorValues = GetBaseValues();
     const float baseActorValue = baseActorValues.GetValue(actorValue);
     SetActorValue(actorValue, baseActorValue);
     EditChangeForm([actorValue](MpChangeForm& changeForm) {
@@ -2219,8 +2242,7 @@ void MpActor::RemoveMagicEffect(const espm::ActorValue actorValue)
 void MpActor::RemoveAllMagicEffects()
 {
   try {
-    const ActorValues baseActorValues = GetBaseActorValues(
-      GetParent(), GetBaseId(), GetRaceId(), ChangeForm().templateChain);
+    const ActorValues baseActorValues = GetBaseValues();
     SetActorValues(baseActorValues);
     EditChangeForm(
       [](MpChangeForm& changeForm) { changeForm.activeMagicEffects.Clear(); });

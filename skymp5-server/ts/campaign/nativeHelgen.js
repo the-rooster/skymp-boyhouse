@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const {randomBytes} = require("node:crypto");
+const {isDeepStrictEqual}=require("node:util");
 
 const {validateAppearance,validateCharacter}=require("./nativeHelgenCharacter");
 const {NativeHelgenEncounters}=require("./nativeHelgenEncounter");
@@ -183,8 +184,15 @@ class NativeHelgen {
             this.send(peer,"peerAppearance",{peer:member.id,appearance,armor:s.armor});
         } else if (p.op==="escape") {
           if (member.witness!==4 || !member.exit) throw Error("The native Helgen cave escape has not been observed.");
-          if (!member.character) {
+          if (!member.character?.actorValues) {
             const character=validateCharacter(p.character,this.api.recordType,limits);
+            if (member.character) {
+              // Upgrade an accepted but uncommitted escape from the initial
+              // native pilot. Its committed appearance and items stay immutable.
+              const {actorValues,...prior}=character;
+              if (!isDeepStrictEqual(member.character,prior))
+                throw Error("Resume the original escape checkpoint to recover the accepted character.");
+            }
             this.store.change(runs=>{runs[s.run].members.find(m=>m.profile===s.profile).character=character;});
           }
           s.adopting=true;
