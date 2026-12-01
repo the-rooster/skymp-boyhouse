@@ -1,5 +1,13 @@
 ﻿# Native client runtime audit
 
+## Helgen wagon rehearsal on 2026-12-01 UTC
+
+One Windows Steam 1.7.104.0 client completed a fresh solo join on Boyhouse port 17789 using the release client from `df2606c` and Skyrim Platform from `0a8d641`. The test used a disposable multiplayer profile and the ordinary lobby and character creation controls. Both the shared starting world and private Helgen reached the ready state. Skyrim reported the character seated on the parked wagon for over 50 seconds, then standing on the ground after dismount.
+
+The test covers the parked rehearsal with one rendered player. The moving intro, Helgen escape and multi-client quest playthroughs still need separate in-game acceptance.
+
+## Earlier native tests
+
 Updated 2026-11-17 UTC. **Experimental port; full multiplayer gameplay is unverified.**
 The installed Steam runtime is 1.7.104.0. The locally built SKSE 2.3.1 and
 Skyrim Platform implementation now load a generated test world and execute native

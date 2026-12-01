@@ -21,7 +21,7 @@ To repair, run setup again with the same multiplayer folder. The launch and sett
 
 ## Building the installer
 
-Use Python 3.11 or newer with Pillow and Brotli, and Inno Setup 6 with `ExecAndLogOutput` support. The staging script reads the clean client checkout at `1ee3903` with Release targets `skyrim_platform`, `skyrim_platform_entry` and `SkyrimPlatformCEF` built, and the pinned vcpkg tree, verified scripts and client overlay under the build repository. Its defaults use the sibling checkouts `skymp-client-quest-release` and `skymp-boyhouse`. The packager checks every staged file against `runtime-files.json` before embedding the runtime and setup scripts.
+Use Python 3.11 or newer with Pillow and Brotli, and Inno Setup 6 with `ExecAndLogOutput` support. The staging script reads the clean client checkout at the `NATIVE_REVISION` specified in `payload_build.py` with Release targets `skyrim_platform`, `skyrim_platform_entry` and `SkyrimPlatformCEF` built, and the pinned vcpkg tree, verified scripts and client overlay under the build repository. Its defaults use the sibling checkouts `skymp-client-quest-release` and `skymp-boyhouse`. The packager checks every staged file against `runtime-files.json` before embedding the runtime and setup scripts.
 
 ```powershell
 Push-Location skymp5-client
