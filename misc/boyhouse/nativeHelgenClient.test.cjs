@@ -21,12 +21,14 @@ function fixture(){
   const form=id=>({getFormID:()=>id});
   const player={is3DLoaded:()=>true,getParentCell:()=>form(cell),getWorldSpace:()=>world?form(world):null,
     getPositionX:()=>12772,getPositionY:()=>-72186,getPositionZ:()=>6067,
+    isDead:()=>false,isBleedingOut:()=>false,isOnMount:()=>false,isSwimming:()=>false,isInKillMove:()=>false,
+    isInCombat:()=>false,getCombatState:()=>0,getActorValuePercentage:()=>1,
     getAngleX:()=>0,getAngleY:()=>0,getAngleZ:()=>75,getSitState:()=>sit??(stage<50?3:0)};
   const sp={storage:{},browser:{setVisible(){},setFocused(){}},printConsole(){},writeLogs(){},
     blockPapyrusEvents:b=>calls.push(['papyrus',b]),nativeHelgenMainMenu:start=>{calls.push(['menu',start]);return menu;},
     Ui:{isMenuOpen:()=>false},Utility:{isInMenuMode:()=>false},Game:{getPlayer:()=>player,getFormEx:form,isMovementControlsEnabled:()=>true},
     Quest:{from:()=>({getCurrentStageID:()=>stage,isCompleted:()=>stage>=900,isStageDone:n=>n===210&&stage>=210})},
-    Armor:{from:x=>x}};
+    Actor:{from:()=>null},Armor:{from:x=>x}};
   const controller={on:events.on.bind(events),once:events.once.bind(events),emitter:bus};
   const peerModule=load('campaign/nativeHelgenPeers.ts',{'./nativeHelgenOverflow':{},'../sync/appearance':{},'../sync/movementApply':{}},()=>now);
   class MockPeers {
@@ -34,6 +36,7 @@ function fixture(){
     receive(...args){calls.push(['peer',...args]);} forgetWorld(){} resetSequences(){}
   }
   class Save {
+    revision(){return String(calls.filter(c=>c[0]==='save').length);}
     available(){return slot;} resume(){calls.push(['resume']);return slot;}
     save(){calls.push(['save']);} saveEscape(){calls.push(['saveEscape']);}
     escapeAvailable(){return escaped;}
@@ -41,6 +44,7 @@ function fixture(){
   const {NativeHelgenService,validOffer}=load('services/services/nativeHelgenService.ts',{
     '../../campaign/nativeHelgenNaming':load('campaign/nativeHelgenNaming.ts',{},()=>now),
     '../../campaign/lobbyState':load('campaign/lobbyState.ts',{},()=>now),
+    '../../campaign/nativeHelgenKeepSaves':load('campaign/nativeHelgenKeepSaves.ts',{},()=>now),
     '../../campaign/nativeHelgenAliasEncounter':{NativeHelgenAliasEncounter:class { update(){} forgetWorld(){} }},
     '../../campaign/nativeHelgenEncounter':{NativeHelgenEncounter:class { update(){} forgetWorld(){} }},
     '../../campaign/nativeHelgenCheckpoints':{NativeHelgenCheckpoints:Save,captureHelgenCharacter:()=>({actual:true})},
@@ -87,7 +91,7 @@ test('checkpoint restoration, disconnected socket token renewal and no double ne
 test('native capture waits for actual completion plus confirmed durable final save',()=>{
   const f=fixture();f.ready();f.start();f.update(3000);
   assert.equal(f.calls.some(c=>c[0]==='save'),false);
-  f.stage(210,0x5de24,0);f.packet('checkpoint',{checkpoint:3});f.update();f.update(1100);
+  f.stage(210,0x5de24,0);f.packet('checkpoint',{checkpoint:3});f.update();for(let i=0;i<9;i++)f.update();
   assert.equal(f.calls.filter(c=>c[0]==='save').length,1);
   f.stage(900,600,60);f.packet('checkpoint',{checkpoint:4});f.update(2000);f.update(1300);f.update(1800);
   assert.equal(f.calls.filter(c=>c[0]==='saveEscape').length,1);
@@ -166,7 +170,7 @@ test('a rejected cosmetic appearance never interrupts the original quest, regula
   assert.ok(f.sent.some(p=>p.op==='appearance'));f.packet('appearanceRejected',{message:'invalid head part'});
   f.update(2600);assert.equal(f.sent.filter(p=>p.op==='appearance').length,2);
   assert.equal(f.calls.filter(c=>c[0]==='save').length,1);
-  f.stage(220,0x5de24,0);f.packet('checkpoint',{checkpoint:3});f.update(2500);
+  f.stage(220,0x5de24,0);f.packet('checkpoint',{checkpoint:3});f.update(2500);for(let i=0;i<9;i++)f.update();
   assert.equal(f.sent.findLast(p=>p.op==='observe').stage,220);assert.equal(f.calls.filter(c=>c[0]==='save').length,2);
 });
 test('confirmed handoff retains completed native save through a retry and releases only on authenticated entered',()=>{

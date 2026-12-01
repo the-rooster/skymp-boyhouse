@@ -5,8 +5,18 @@ import { getEquipment } from '../sync/equipment';
 
 /** The key is private to one authenticated character on one campaign run. */
 export class NativeHelgenCheckpoints {
+    private revisionSupported = true;
     constructor(private sp: Sp, private key: string) {
         if (!/^[0-9a-f]{32}$/.test(key)) throw Error('Invalid Helgen checkpoint key');
+    }
+    revision(): string|undefined {
+        if (!this.revisionSupported) return;
+        try {
+            const revision=this.sp.nativeHelgenCheckpoint(this.key,'revision');
+            if (typeof revision==='string') return revision;
+        } catch { /* An older platform only supports its original checkpoint operations. */ }
+        this.revisionSupported=false;
+        return undefined;
     }
     available(): boolean { return this.escapeAvailable() || this.sp.nativeHelgenCheckpoint(this.key, 'available'); }
     resume(): boolean {

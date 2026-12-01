@@ -9,6 +9,7 @@ export interface ClientListenerEvents {
 // these are only available in the git version, so we augment the module
 // TODO: use typings from the current codebase, not npm module
 declare module "skyrimPlatform" {
+    function nativeHelgenCheckpoint(key:string, operation:'revision'):string;
     function nativeHelgenCheckpoint(key:string, operation:'available'|'load'|'save'|'saveEscape'|'loadEscape'|'escapeAvailable'):boolean;
     function resolveNativeHelgenEnemy(alias:number):number|undefined;
     function setNativeHelgenNamingPause(pause:boolean):boolean;

@@ -1,3 +1,4 @@
+import { NativeHelgenKeepSaves } from '../../campaign/nativeHelgenKeepSaves';
 import { NativeHelgenNaming } from '../../campaign/nativeHelgenNaming';
 import { isLobbyState } from '../../campaign/lobbyState';
 import { NativeHelgenAliasEncounter } from '../../campaign/nativeHelgenAliasEncounter';
@@ -61,9 +62,11 @@ export class NativeHelgenService extends ClientListener {
     private namePauseBy = 0;
     private squareSaveConfirmed = false;
     private naming: NativeHelgenNaming;
+    private keepSaves: NativeHelgenKeepSaves;
 
     constructor(private sp:Sp, private controller:CombinedController) {
         super();
+        this.keepSaves = new NativeHelgenKeepSaves(sp);
         this.naming = new NativeHelgenNaming(sp,()=>this.send('named'));
         controller.emitter.on('connectionAccepted', () => {
             this.connected = true; this.offer = undefined; this.sequence = 0; this.peers?.resetSequences();
@@ -104,7 +107,8 @@ export class NativeHelgenService extends ClientListener {
             this.liveRun = this.offer.run; this.state = 'playing';
             this.creatorOpen = this.namedHere = false; this.namePauseBy = 0; this.squareSaveConfirmed = this.resuming;
             this.named = this.resuming; // Only post-naming milestones write our managed save slots.
-            if (this.loadingEscape) this.saved = 4;
+            this.saved = this.loadingEscape ? 4 : 0;
+            this.keepSaves.reset(this.resuming);
             this.loadingEscape = false;
             this.respawn = false;
             this.log('Skyrim loaded the original Helgen campaign.');
@@ -145,7 +149,7 @@ export class NativeHelgenService extends ClientListener {
         this.controller.once('update', () => this.sp.Debug.notification(reason));
     }
     private reset(): void {
-        this.naming.stop();
+        this.naming.stop(); this.keepSaves.reset(false);
         this.offer = this.liveRun = undefined; this.save = undefined;
         this.encounter = this.aliasEncounter = undefined;
         this.state = 'waiting'; this.checkpoint = this.saved = this.waitForSave = 0;
@@ -318,8 +322,8 @@ export class NativeHelgenService extends ClientListener {
         if (namedSquare) milestone = 1;
         else if (this.checkpoint === 2 && this.named && sample.sit === 0 && sample.stage >= 150 &&
             sample.stage < 200 && sample.world === 0x3c) milestone = 2;
-        else if (this.checkpoint === 3 && sample.cell === 0x5de24) milestone = 3;
         else if (this.checkpoint === 4 && sample.completed && sample.world === 0x3c) milestone = 4;
+        if (this.keepSaves.update(player,quest,sample,this.checkpoint,this.save!,()=>this.peers?.clear()!==false)) return;
         if (milestone > this.saved && !this.sp.Utility.isInMenuMode() &&
             !this.sp.Ui.isMenuOpen('RaceSex Menu') && !this.sp.Ui.isMenuOpen('MessageBoxMenu') &&
             (namedSquare || this.sp.Game.isMovementControlsEnabled())) {
