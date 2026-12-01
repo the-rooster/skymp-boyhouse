@@ -141,6 +141,7 @@ Napi::Object ScampServer::Init(Napi::Env env, Napi::Object exports)
       InstanceMethod("getUserIp", &ScampServer::GetUserIp),
       InstanceMethod("kick", &ScampServer::Kick),
       InstanceMethod("setGameplayBlocked", &ScampServer::SetGameplayBlocked),
+      InstanceMethod("importNativeHelgenCharacter", &ScampServer::ImportNativeHelgenCharacter),
       InstanceMethod("getGameplayBlocked", &ScampServer::GetGameplayBlocked),
       InstanceMethod("beginPacketEpoch", &ScampServer::BeginPacketEpoch),
       InstanceMethod("getPacketEpoch", &ScampServer::GetPacketEpoch),
@@ -1011,6 +1012,30 @@ Napi::Value ScampServer::SetGameplayBlocked(const Napi::CallbackInfo& info)
     throw Napi::Error::New(info.Env(), error.what());
   }
   return info.Env().Undefined();
+}
+
+Napi::Value ScampServer::ImportNativeHelgenCharacter(const Napi::CallbackInfo& info)
+{
+  try {
+    const auto user = NapiHelper::ExtractUInt32(info[0], "userId");
+    const auto profile = NapiHelper::ExtractUInt32(info[1], "profile");
+    if (user >= partOne->serverState.userInfo.size() ||
+        !partOne->serverState.userInfo[user] ||
+        !partOne->serverState.userInfo[user]->gameplayBlocked)
+      throw std::invalid_argument("Native Helgen transfer requires a held connection");
+    auto* actor = partOne->serverState.ActorByUser(user);
+    if (!actor || actor->GetProfileId() != static_cast<int32_t>(profile) ||
+        !actor->GetWorldInstance().empty())
+      throw std::invalid_argument("Native Helgen character assignment changed");
+    const auto run = info[2].As<Napi::String>().Utf8Value();
+    if (run.size() != 32 || run.find_first_not_of("0123456789abcdef") != std::string::npos)
+      throw std::invalid_argument("Invalid native Helgen receipt");
+    actor->ImportNativeHelgen(run, nlohmann::json::parse(NapiHelper::Stringify(info.Env(), info[3])),
+                             nlohmann::json::parse(NapiHelper::Stringify(info.Env(), info[4])));
+    return info.Env().Undefined();
+  } catch (const std::exception& error) {
+    throw Napi::Error::New(info.Env(), error.what());
+  }
 }
 
 Napi::Value ScampServer::GetGameplayBlocked(const Napi::CallbackInfo& info)

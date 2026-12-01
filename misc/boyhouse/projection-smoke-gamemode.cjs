@@ -88,6 +88,10 @@ async function finishCreation(p) {
 }
 
 (async () => {
+  if (process.env.BOYHOUSE_NATIVE_HELGEN) {
+    await require("./native-helgen-smoke.cjs")({server,packet,sleep});
+    process.exit(0);
+  }
   if (process.env.BOYHOUSE_HELGEN_CART_MOTION) {
     await require("./helgen-cart-motion-smoke.cjs")({server,login,acknowledge,finishCreation,command,sleep});
     process.exit(0);

@@ -59,6 +59,7 @@ public:
   Napi::Value GetUserIp(const Napi::CallbackInfo& info);
   Napi::Value Kick(const Napi::CallbackInfo& info);
   Napi::Value SetGameplayBlocked(const Napi::CallbackInfo& info);
+  Napi::Value ImportNativeHelgenCharacter(const Napi::CallbackInfo& info);
   Napi::Value GetGameplayBlocked(const Napi::CallbackInfo& info);
   Napi::Value BeginPacketEpoch(const Napi::CallbackInfo& info);
   Napi::Value GetPacketEpoch(const Napi::CallbackInfo& info);

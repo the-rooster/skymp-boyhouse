@@ -1660,6 +1660,49 @@ void MpActor::Respawn(bool shouldTeleport)
   respawnEvent.Fire(GetParent());
 }
 
+void MpActor::ImportNativeHelgen(const std::string& run, const nlohmann::json& character,
+                                const nlohmann::json& exit)
+{
+  constexpr auto receipt = "private.boyhouse.nativeHelgenImport";
+  auto next = GetChangeForm();
+  const auto& existing = next.dynamicFields.GetValueDump(receipt);
+  const auto runDump = nlohmann::json(run).dump();
+  if (existing == runDump)
+    return;
+  if (existing != "null" || !next.appearanceDump.empty() || !next.worldInstance.empty() ||
+      GetBaseId() != 7 || next.profileId < 0)
+    throw std::runtime_error("Native Helgen import requires an unfinished player character");
+
+  // Decode the entire candidate before changing the actor or its position.
+  next.appearanceDump = Appearance::FromJson(character.at("appearance")).ToJson();
+  next.inv = Inventory::FromJson(character.at("inventory"));
+  next.equipment = Equipment::FromJson(character.at("equipment"));
+  if (next.equipment.inv.ToJson() != next.inv.ToJson())
+    throw std::runtime_error("Native Helgen equipment differs from inventory");
+  for (const auto& spell : character.at("spells"))
+    next.learnedSpells.LearnSpell(spell.get<uint32_t>());
+  next.baseContainerAdded = true;
+  next.isRaceMenuOpen = false;
+  next.dynamicFields.SetValueDump(receipt, runDump);
+  next.dynamicFields.SetValueDump("private.boyhouse.helgenWagonArrival", R"({"status":"complete","opening":"MQ101"})");
+  LocationalData location;
+  location.cellOrWorldDesc = FormDesc::Tamriel();
+  for (size_t i = 0; i < 3; ++i) {
+    location.pos[i] = exit.at("pos").at(i).get<float>();
+    location.rot[i] = exit.at("rot").at(i).get<float>();
+    if (!std::isfinite(location.pos[i]) || !std::isfinite(location.rot[i]))
+      throw std::runtime_error("Invalid native Helgen cave exit");
+  }
+  if (std::hypot(location.pos[0] - 12771.97f, location.pos[1] + 72186.10f,
+                 location.pos[2] - 6067.12f) > 4096)
+    throw std::runtime_error("Native Helgen character must arrive near the cave");
+  next.position = location.pos;
+  next.angle = location.rot;
+  next.worldOrCellDesc = location.cellOrWorldDesc;
+  Teleport(location);
+  EditChangeForm([&](MpChangeForm& current) { current = std::move(next); });
+}
+
 void MpActor::Teleport(const LocationalData& position)
 {
   RequireActorPositionMutation(*this);

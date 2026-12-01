@@ -475,7 +475,8 @@ void PartOne::SendCustomPacket(Networking::UserId userId,
     const auto content = nlohmann::json::parse(jContent);
     const auto type = content.is_object()
       ? content.value("customPacketType", std::string{}) : std::string{};
-    if (type == "boyhouse.projection" || type == "boyhouse.lobby") {
+    if (type == "boyhouse.projection" || type == "boyhouse.lobby" ||
+        type == "boyhouse.nativeHelgen") {
       pImpl->sendTarget->SendUnframed(userId, message, true);
       return;
     }

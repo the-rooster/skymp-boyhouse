@@ -1,3 +1,4 @@
+import { NativeHelgen, NativeHelgenStore } from "../campaign/nativeHelgen";
 import { Settings } from "../settings";
 import { System, SystemContext, Content } from "./system";
 import { CampaignLobby, launchLobbyParty } from "../campaign/campaignLobby";
@@ -18,6 +19,7 @@ export class CampaignInstances implements System {
   private lobby?: CampaignLobby;
   private helgenStages?: InstanceType<typeof HelgenWagonStages>;
   private helgenCart?: InstanceType<typeof HelgenCartMotion>;
+  private nativeHelgen?: InstanceType<typeof NativeHelgen>;
   private rehearsal?: InstanceType<typeof HelgenWagonRehearsal>;
   private onboarding?: InstanceType<typeof HelgenWagonOnboarding>;
   private projection: ProjectionFeed | undefined;
@@ -27,7 +29,7 @@ export class CampaignInstances implements System {
   async initAsync(ctx: SystemContext): Promise<void> {
     const settings = await Settings.get();
     const config = settings.allSettings?.boyhouseInstances as
-      { experimental?: boolean; projection?: boolean; campaignLobby?: boolean; helgenCartMotionTest?: boolean; helgenWagonSeats?: boolean; helgenWagonRehearsal?: boolean; helgenWagonOnboarding?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: {id?:string;worldOrCell?:number}[] } | undefined;
+      { experimental?: boolean; projection?: boolean; campaignLobby?: boolean; helgenCartMotionTest?: boolean; helgenWagonSeats?: boolean; helgenWagonRehearsal?: boolean; helgenWagonOnboarding?: boolean; helgenWagonRoutePlaytest?: boolean; changedInteriors?: boolean; dialogueTimingFile?: string; areas?: {id?:string;worldOrCell?:number}[] } | undefined;
     if (config?.helgenWagonOnboarding === true && (config.helgenWagonRehearsal === true ||
         config.helgenWagonSeats !== true || config.campaignLobby !== true ||
         !config.areas?.some(area => area.id === "helgen" && area.worldOrCell === 0x3c)))
@@ -132,7 +134,14 @@ export class CampaignInstances implements System {
       epoch: (user: number) => ctx.svr.getPacketEpoch(user),
       baseline: (user: number, epoch: string) => {
         const baseline = ctx.svr.getWorldBaseline(user, epoch);
-        this.onboarding?.markGateCast(baseline);
+        const receipt=api.get(baseline.actor,"private.boyhouse.nativeHelgenImport");
+        if (!receipt) this.onboarding?.markGateCast(baseline);
+        else if (this.nativeHelgen) {
+          const key=this.nativeHelgen.checkpointKey(api.get(baseline.actor,"profileId"),receipt);
+          const self=baseline.messages[1];
+          if (key && self?.t===33 && self.isMe && self.refrId===baseline.actor && Array.isArray(self.customPropsJsonDumps))
+            self.customPropsJsonDumps.push({propName:"nativeHelgenCheckpointKey",propValueJsonDump:JSON.stringify(key)});
+        }
         return baseline;
       },
       resume: (user: number) => ctx.svr.getCampaignResume(user),
@@ -219,6 +228,53 @@ export class CampaignInstances implements System {
       }
       if (config.campaignLobby === true) {
         const authority = this.authority;
+        if (config.helgenWagonOnboarding===true && config.helgenWagonRoutePlaytest!==true) {
+          const imported=(profile:number) => {
+            const actor=api.getActorsByProfileId(profile)[0];
+            return actor && api.get(actor,"private.boyhouse.nativeHelgenImport");
+          };
+          this.nativeHelgen=new NativeHelgen({
+            actor:(user:number)=>api.getUserActor(user), connected:(user:number)=>api.isConnected(user),
+            capture:(user:number)=>projection.captureConnection(user),
+            supports:(user:number)=>projection.supportsNativeHelgen(user), imported,
+            send:(user:number,data:unknown)=>api.sendCustomPacket(user,JSON.stringify(data)),
+            reject:(user:number,message:string)=>{ console.warn(message); api.kick(user); },
+            recordType:(id:number)=>Number.isInteger(id)&&id>0&&id<=0x04ffffff && api.lookupEspmRecordById(id)?.record?.type,
+            adopt:(socket:{user:number;profile:number;spawn:()=>number;run:string},row:any,partyProfiles:number[])=>{
+              const actor=socket.spawn();
+              try {
+                api.importNativeHelgenCharacter(socket.user,socket.profile,socket.run,row.character,row.exit);
+                const present=partyProfiles.map(p=>api.getActorsByProfileId(p)[0]).filter(a=>{
+                  if (!a) return false;
+                  const u=api.getUserByActor(a);
+                  return api.isConnected(u) && api.getUserActor(u)===a;
+                });
+                const leader=api.getActorsByProfileId(partyProfiles[0])[0];
+                if (leader && present.includes(leader) && present.includes(actor)) {
+                  for (const peer of present.filter(id=>id!==leader)) {
+                    const leaderParty=authority.snapshot(leader).leader;
+                    if ((leaderParty===null || leaderParty===leader) && authority.snapshot(peer).leader===null) {
+                      authority.invite(leader,peer);
+                      authority.accept(peer,leader);
+                    }
+                  }
+                }
+                projection.holdLobby(socket.user,false);
+              } catch (error) {
+                api.detachCampaignActor(socket.user);
+                throw error;
+              }
+            },
+          }, new NativeHelgenStore((settings.allSettings?.databaseName ?? "world")+".native-helgen"));
+        }
+        const eligibleNative=(profile:number)=>{
+          if (!this.nativeHelgen || !this.onboarding?.pending(profile)) return false;
+          const actor=api.getActorsByProfileId(profile)[0];
+          if (!actor) return true;
+          return api.get(actor,"appearance")===null && !api.get(actor,"worldInstance") &&
+            !api.get(actor,"inventory")?.entries?.length && !api.get(actor,"private.boyhouse.referenceAllocations") &&
+            !Object.keys(api.get(actor,"private.boyhouse.questJournal")?.quests??{}).length;
+        };
         ctx.campaignLobby = this.lobby = new CampaignLobby({
           connected: (user: number) => ctx.svr.isConnected(user),
           hold: (user: number, waiting: boolean) => projection.holdLobby(user, waiting),
@@ -227,11 +283,25 @@ export class CampaignInstances implements System {
             console.error("Lobby packet delivery failed", user, error);
             if (ctx.svr.isConnected(user)) ctx.svr.kick(user);
           },
+          nativeHelgen:!!this.nativeHelgen,
+          resumeNative:(member:any)=>this.nativeHelgen?.attach(member)===true,
           wagonRehearsal: !!this.rehearsal,
           onboards: this.onboarding ? (profile: number) => this.onboarding!.pending(profile) : undefined,
           openingCapacity: config.helgenWagonSeats === true ? helgenSeatCapacity : undefined,
           openingAvailable: () => typeof ctx.startCampaignOpening === "function",
-          launch: (group: {user:number; profile:number; spawn:() => number}[], opening: boolean) => {
+          launch: (group: {user:number; profile:number; name:string; spawn:() => number}[], opening: boolean) => {
+            const native=group.filter(m=>eligibleNative(m.profile));
+            if (native.length) {
+              if (native.some(m=>!projection.supportsNativeHelgen(m.user)))
+                throw Error("Each new player needs the current original Helgen client.");
+              const others=group.filter(m=>!native.includes(m));
+              if (others.some(m=>this.onboarding?.pending(m.profile)))
+                throw Error("Finish the interrupted wagon arrival before joining a new native Helgen party.");
+              const enroll=()=>this.nativeHelgen!.begin(native,group.map(m=>m.profile));
+              if (others.length) launchLobbyParty(others,authority,ctx.svr,enroll);
+              else enroll();
+              return new Set(native.map(m=>m.user));
+            }
             const newcomers = !opening && this.onboarding
               ? group.map(m => this.onboarding!.pending(m.profile)) : [];
             const riders = group.filter((m,i) => newcomers[i]);
@@ -379,6 +449,7 @@ export class CampaignInstances implements System {
   }
 
   customPacket(userId: number, type: string, content: Content, ctx: SystemContext): void {
+    if (type === "boyhouse.nativeHelgen") { this.nativeHelgen?.packet(userId,content); return; }
     if (type === "boyhouse.helgenCart") { this.helgenCart?.packet(userId, content); return; }
     if (type === "boyhouse.lobby") { this.lobby?.command(userId, content); return; }
     if (type === "boyhouse.playerDialogue") {
@@ -386,7 +457,7 @@ export class CampaignInstances implements System {
       catch (error) { console.debug("Player dialogue turn declined", error); }
       return;
     }
-    if (type === "boyhouse.projection") { this.projection?.packet(userId, content); return; }
+    if (type === "boyhouse.projection") { this.projection?.packet(userId, content); if (content.action==="hello") this.nativeHelgen?.hello(userId); return; }
     if (type !== "boyhouse.instance" || !this.authority) return;
     const actor = ctx.svr.getUserActor(userId);
     if (!actor) return;
@@ -437,6 +508,7 @@ export class CampaignInstances implements System {
   }
 
   disconnect(userId: number, ctx: SystemContext): void {
+    this.nativeHelgen?.disconnect(userId);
     this.lobby?.disconnect(userId);
     this.playerDialogue?.disconnect(userId);
     this.projection?.disconnect(userId);

@@ -1,0 +1,61 @@
+"use strict";
+const test=require("node:test"), assert=require("node:assert/strict");
+const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
+const {NativeHelgen,NativeHelgenStore}=require("../../skymp5-server/ts/campaign/nativeHelgen");
+const {validateCharacter}=require("../../skymp5-server/ts/campaign/nativeHelgenCharacter");
+const limits=require("../../skymp5-server/ts/campaign/nativeHelgenLoot.json");
+const recordType=id=>({79686:"RACE",15:"MISC",77772:"SPEL"})[id];
+const appearance={name:"Prisoner",raceId:79686,isFemale:false,weight:50,hairColor:0,skinColor:0,headpartIds:[],
+  headTextureSetId:0,options:Array(19).fill(0),presets:Array(4).fill(0),tints:[]};
+function character(count=1) {
+  const inventory={entries:[{baseId:15,count}]};
+  return {appearance,inventory,equipment:{inv:inventory,numChanges:0},spells:[77772]};
+}
+test("the intro validates stock races, acquired items, matching equipment and known spells",()=>{
+  assert.deepEqual(validateCharacter(character(338),recordType,limits),character(338));
+  assert.throws(()=>validateCharacter(character(339),recordType,limits),/count/);
+  const wrong=character();wrong.equipment.inv={entries:[]};
+  assert.throws(()=>validateCharacter(wrong,recordType,limits),/disagree/);
+  for(const invalid of [{spells:[123]}, {appearance:{...appearance,extra:"arbitrary"}}])
+    assert.throws(()=>validateCharacter({...character(),...invalid},recordType,limits));
+});
+test("private start, observed milestones, compatible peers, restart and authenticated adoption",t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),"bh-native-helgen-"));
+  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  const offers=new Map(),packets=[],receipts=new Map();let time=1;
+  const api={connected:()=>true,supports:()=>true,capture:()=>()=>true,actor:()=>0,recordType,imported:p=>receipts.get(p),
+    send:(user,p)=>{packets.push({...p,user});if(p.op==="offer") offers.set(user,p);},
+    adopt:(s,m,party)=>{assert.deepEqual(m.character,character()); assert.deepEqual(party,[100,101,102]);receipts.set(s.profile,s.run);}};
+  const create=()=>new NativeHelgen(api,new NativeHelgenStore(directory),()=>time+=300);
+  let native=create();
+  const me={profile:100,user:0,name:"Host"},peer={profile:101,user:1,name:"Guest"};
+  native.begin([me,peer],[100,101,102]);native.begin([{user:2,profile:222,name:"Other"}]);
+  const send=(user,op,more={})=>{const {token,run}=offers.get(user);native.packet(user,{version:1,token,run,op,...more});};
+  const seen=(user,op)=>packets.filter(p=>p.user===user&&p.op===op);
+  const initial=offers.get(0);
+  assert.notEqual(initial.token,offers.get(1).token);assert.notEqual(initial.checkpointKey,offers.get(1).checkpointKey);
+  send(0,"ready");assert.equal(seen(0,"start").length,0);send(1,"ready");send(2,"ready");
+  assert.equal(seen(1,"start").length,1);
+  let seq=1;
+  const observe=(u,stage,world,branch=0,completed=false)=>send(u,"observe",{seq:seq++,stage,world,cell:world?111:0x5de24,
+    pos:world?[12772,-72186,6067]:[0,0,0],rot:[0,0,0],sit:0,branch,completed});
+  observe(0,900,60,0,true);send(0,"escape",{character:character()});assert.equal(seen(0,"adopt").length,0);
+  observe(0,15,60);observe(1,15,60);observe(0,14,60);
+  assert.ok(seen(1,"peer").some(p=>p.stage===14));assert.equal(seen(2,"peer").length,0);
+  for(const u of [0,1]) observe(u,80,60);
+  observe(1,220,0,2);observe(0,210,0,1);
+  assert.ok(seen(1,"peerLeft").length);
+  native.disconnect(0);native=create();
+  assert.equal(native.attach(me),true);
+  const resumed=offers.get(0);
+  assert.equal(resumed.resume,true);assert.equal(resumed.run,initial.run);
+  assert.equal(resumed.checkpointKey,initial.checkpointKey);assert.notEqual(resumed.token,initial.token);
+  assert.equal(resumed.checkpoint,3);send(0,"ready");
+  native.packet(0,{...initial,op:"observe",version:1,seq:999,world:60,stage:900,completed:true});
+  observe(0,900,60,1,true);send(0,"escape",{character:character(339)});
+  assert.ok(seen(0,"error").at(-1).message.includes("count"));
+  send(0,"escape",{character:character()});assert.equal(seen(0,"adopt").at(-1).self,1);
+  send(0,"adopted");assert.equal(native.attach(me),false);
+  assert.equal(native.checkpointKey(100,resumed.run),resumed.checkpointKey);
+  assert.equal(native.checkpointKey(101,"different"),undefined);
+});

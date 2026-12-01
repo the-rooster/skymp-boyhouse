@@ -1,0 +1,108 @@
+"use strict";
+// Real transport, addon and actor persistence. The quest observations here are
+// fixtures; a Skyrim renderer is separately required to exercise the quest.
+const assert=require("node:assert/strict");
+const {writeSync}=require("node:fs");
+module.exports=async function({server,packet,sleep}) {
+  const users=[];
+  const returned=process.env.BOYHOUSE_NATIVE_HELGEN==="return";
+  const savedPath=require("node:path").join(process.cwd(),"native-helgen-restart-proof.json");
+  async function until(name,check) {
+    const end=Date.now()+6000;
+    while(Date.now()<end) {
+      for(const p of users) {
+        for(const raw of p.bot.pollCustomPackets()) {
+          const m=JSON.parse(raw);
+          if (m.customPacketType==="boyhouse.lobby" && m.op==="state") p.lobby=m;
+          if (m.customPacketType==="boyhouse.nativeHelgen") {
+            p.messages.push(m);
+            if(m.op==="offer") p.offer=m;
+          }
+          if(m.customPacketType==="boyhouse.projection") p.projection.push(m);
+        }
+      }
+      if(check()) return;
+      await sleep(20);
+    }
+    throw Error("Missing "+name+"; packets: "+JSON.stringify(users.map(p=>[p.lobby?.error,p.messages.map(x=>[x.op,x.message]),p.projection.map(x=>x.kind)])));
+  }
+  const lobby=(p,action,data)=>packet(p.bot,{customPacketType:"boyhouse.lobby",version:1,action,...data});
+  const send=(p,op,fields)=>packet(p.bot,{customPacketType:"boyhouse.nativeHelgen",version:1,token:p.offer.token,run:p.offer.run,op,...fields});
+  const saw=(p,op)=>p.messages.some(m=>m.op===op);
+  for(const profile of [87001,87002,87003]) {
+    const bot=server.createBot(true);
+    await sleep(75);
+    const p={bot,user:bot.getUserId(),profile,messages:[],projection:[]};
+    users.push(p);
+    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",nativeHelgenVersion:1,sessionId:"real-mq101-"+profile});
+    packet(bot,{customPacketType:"loginWithSkympIo",gameData:{profileId:profile}});
+  }
+  const [host,guest,outsider]=users;
+  if (returned) {
+    const previous=JSON.parse(require("node:fs").readFileSync(savedPath,"utf8"));
+    await until("returning survivor's normal lobby",()=>users.every(p=>p.lobby?.players?.length===3));
+    for(const p of [host,guest]) {
+      assert.equal(p.lobby.wagonOnboarding,false);
+      assert.equal(p.offer,undefined);
+      lobby(p,"ready",{ready:true});
+      lobby(p,"explore");
+      await until("saved survivor baseline",()=>p.projection.some(m=>m.kind==="baseline"));
+      const baseline=JSON.parse(p.projection.filter(m=>m.kind==="baseline").map(m=>m.data).join(""));
+      const actor=server.getUserActor(p.user);
+      assert.equal(actor,previous[p.profile].actor);
+      assert.equal(server.get(actor,"appearance").name,"Cave survivor");
+      assert.equal(server.get(actor,"inventory").entries[0].count,17);
+      const keys=baseline.messages.flatMap(m=>(m.customPropsJsonDumps??[]).filter(d=>d.propName==="nativeHelgenCheckpointKey").map(d=>[m.isMe,JSON.parse(d.propValueJsonDump)]));
+      assert.deepEqual(keys,[[true,previous[p.profile].key]]);
+    }
+    writeSync(1,"Both cave survivors restored exact actors, loot and self-only save keys after a server restart.\n");
+    return;
+  }
+  await until("rosters",()=>users.every(p=>p.lobby?.players.length===3));
+  assert.ok(users.every(p=>p.lobby.nativeHelgen));
+  lobby(host,"invite",{target:guest.lobby.self});
+  await until("invite",()=>guest.lobby.inviteFrom===host.lobby.self);
+  lobby(guest,"accept",{target:host.lobby.self});
+  await until("group",()=>host.lobby.players.find(p=>p.id===guest.lobby.self).leader===host.lobby.self);
+  for(const rider of [host,guest]) lobby(rider,"ready",{ready:true});
+  await until("ready",()=>host.lobby.players.filter(p=>p.ready).length===2);
+  lobby(host,"explore");
+  await until("offers",()=>host.offer&&guest.offer);
+  assert.equal(host.offer.run,guest.offer.run);
+  assert.notEqual(host.offer.checkpointKey,guest.offer.checkpointKey);
+  assert.notEqual(host.offer.token,guest.offer.token);
+  for(const rider of [host,guest]) send(rider,"ready");
+  await until("native start",()=>saw(host,"start")&&saw(guest,"start"));
+  const route=[[12,60,1,[22400,-93900,13905]],[50,60,2,[15100,-81340,8212]],[210,0,0x5de24,[0,0,0]],[900,60,3,[12772,-72186,6067]]];
+  for(const [i,[stage,world,cell,pos]] of route.entries()) {
+    for(const p of [host,guest]) send(p,"observe",{seq:i+1,stage,world,cell,pos,rot:[0,0,72],sit:0,completed:i===3,branch:i>=2?1:0});
+    await until("checkpoint "+i,()=>[host,guest].every(p=>p.messages.some(m=>m.op==="checkpoint"&&m.checkpoint===i+1)));
+    await sleep(100);
+  }
+  assert.ok(saw(host,"peer")||saw(guest,"peer"));
+  assert.ok(users.every(p=>!p.projection.length&&!server.getUserActor(p.user)&&server.getGameplayBlocked(p.user)));
+  assert.equal(outsider.messages.length,0);
+  const inventory={entries:[{baseId:15,count:17}]},appearance={name:"Cave survivor",raceId:0x13746,isFemale:false,weight:50,
+    hairColor:0,skinColor:0,headpartIds:[],headTextureSetId:0,options:Array(19).fill(0),presets:Array(4).fill(0),tints:[]};
+  const character={appearance,inventory,equipment:{inv:inventory,numChanges:0},spells:[77772]};
+  send(host,"escape",{character:{...character,spells:[0xffffffff]}});
+  await until("rejected out-of-scope spell",()=>saw(host,"error"));
+  for(const rider of [guest,host]) {
+    send(rider,"escape",{character});
+    await until("validated native escape",()=>saw(rider,"adopt"));
+    send(rider,"adopted");
+    await until("normal projection",()=>rider.projection.some(m=>m.kind==="begin"));
+    const actor=server.getUserActor(rider.user);
+    assert.ok(actor);
+    assert.deepEqual(server.get(actor,"appearance"),appearance);
+    assert.deepEqual(server.get(actor,"inventory"),inventory);
+    assert.equal(server.get(actor,"private.boyhouse.nativeHelgenImport"),rider.offer.run);
+    assert.deepEqual(server.get(actor,"pos"),route[3][3]);
+    const chunks=rider.projection.filter(m=>m.kind==="baseline").map(m=>m.data??m.chunk??m);
+    assert.ok(JSON.stringify(chunks).includes("nativeHelgenCheckpointKey"));
+  }
+  assert.equal(server.getUserActor(outsider.user),0);
+  require("node:fs").writeFileSync(savedPath,JSON.stringify(Object.fromEntries([host,guest].map(p=>[p.profile,{actor:server.getUserActor(p.user),key:p.offer.checkpointKey}]))));
+  await sleep(2200);
+  writeSync(1,"Native MQ101 held three clients, relayed a private pair, validated and adopted both at the cave exit.\n");
+};

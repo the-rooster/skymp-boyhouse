@@ -156,6 +156,7 @@ public:
   void Kill(MpActor* killer = nullptr, bool shouldTeleport = false);
   void Respawn(bool shouldTeleport = true);
   void RespawnWithDelay(bool shouldTeleport = true);
+  void ImportNativeHelgen(const std::string& run, const nlohmann::json& character, const nlohmann::json& exit);
   void Teleport(const LocationalData& position);
   void SetSpawnPoint(const LocationalData& position);
   LocationalData GetSpawnPoint() const;

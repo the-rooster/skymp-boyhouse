@@ -25,6 +25,7 @@ class ProjectionFeed {
 
   disconnect(user) { this.users.delete(user); }
 
+  supportsNativeHelgen(user) { return this.users.get(user)?.nativeHelgenVersion === 1; }
   supportsHelgenConvoy(user) { return this.users.get(user)?.helgenConvoyVersion === 1; }
   supportsHelgenProcession(user) { return this.users.get(user)?.helgenProcessionVersion === HELGEN_PROCESSION_VERSION; }
   supportsHelgenSeats(user) { return this.users.get(user)?.helgenCartVersion === 2; }
@@ -313,6 +314,7 @@ class ProjectionFeed {
           ? HELGEN_PROCESSION_VERSION : 0;
         state.helgenConvoyVersion = state.helgenCartVersion === 2 && packet.helgenConvoyVersion === 1 ? 1 : 0;
         state.playerDialogueVersion = packet.playerDialogueVersion === 2 ? 2 : 0;
+        state.nativeHelgenVersion = packet.nativeHelgenVersion === 1 ? 1 : 0;
         state.sharedDialogueVersion = packet.sharedDialogueVersion === 1 ? 1 : 0;
         state.linkedDialogueVersion = state.playerDialogueVersion === 2 && packet.linkedDialogueVersion === 1 ? 1 : 0;
         state.session = packet.sessionId;

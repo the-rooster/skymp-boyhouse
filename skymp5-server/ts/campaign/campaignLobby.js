@@ -34,6 +34,7 @@ class CampaignLobby {
     const member = { id, user, profile, name: name?.trim().slice(0, 64) || `Player ${id}`,
       spawn, ready:false, next:0, lastNotice:0 };
     this.adapter.hold(user, true);
+    if (this.adapter.resumeNative?.(member)) return;
     this.byUser.set(user, member);
     this.byId.set(id, member);
     this.broadcast();
@@ -61,6 +62,7 @@ class CampaignLobby {
       })),
       inviteFrom:invitation && invitation.expires > this.now() ? invitation.leader : null,
       openingAvailable:!openingReason, openingReason,
+      ...(this.adapter.nativeHelgen ? {nativeHelgen:true} : {}),
       ...(this.adapter.wagonRehearsal ? {wagonRehearsal:true} : {}),
       ...(onboarding ? {wagonOnboarding:[...onboarding.values()].some(Boolean)} : {}),
       ...(error ? {error} : {}),
@@ -159,12 +161,12 @@ class CampaignLobby {
             const reason = this.openingReason(group.length);
             if (reason) throw Error(reason);
           }
-          this.adapter.launch(group, packet.action === "start");
+          const held = this.adapter.launch(group, packet.action === "start");
           for (const m of group) this.remove(m);
           for (const m of group) {
             try {
               this.adapter.send(m.user, {...envelope, op:"departed"});
-              this.adapter.hold(m.user, false);
+              if (!(held instanceof Set && held.has(m.user))) this.adapter.hold(m.user, false);
             } catch (error) {
               this.adapter.deliveryFailed(m.user, error);
             }
