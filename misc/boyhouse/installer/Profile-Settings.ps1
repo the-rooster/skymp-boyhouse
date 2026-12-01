@@ -1,3 +1,9 @@
+function Test-OfficialSkseLoader([string]$Path) {
+    if (-not [IO.File]::Exists($Path)) { return $false }
+    $releaseHash = 'cde6ae26e7340a59c72fc113e7e5534087db5a86b7cb833876d2d1d84a39dd59'
+    return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path -ErrorAction Stop).Hash -eq $releaseHash
+}
+
 function Write-AtomicText([string]$Path, [string]$Value, [Text.Encoding]$Encoding = [Text.UTF8Encoding]::new($false)) {
     $temp = "$Path.$([Guid]::NewGuid().ToString('N')).tmp"
     $backup = "$temp.bak"

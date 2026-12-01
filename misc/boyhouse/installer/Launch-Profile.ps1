@@ -37,6 +37,9 @@ try {
     if (!(Test-Path -LiteralPath $loader -PathType Leaf) -or !(Test-Path -LiteralPath $mo -PathType Leaf)) {
         throw 'The multiplayer runtime is incomplete. Repair it with the Boyhouse installer.'
     }
+    if (-not (Test-OfficialSkseLoader $loader)) {
+        throw 'Repair this profile using the original SKSE64 2.3.1 Steam archive from the SKSE team.'
+    }
     # The separate Steam-owned copy uses the same app identity. MO2 supplies this
     # game's own working directory and maps the selected profile's INIs and saves.
     $env:SteamAppId = '489830'

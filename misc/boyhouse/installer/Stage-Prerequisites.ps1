@@ -11,6 +11,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'Profile-Settings.ps1')
 
 # Hashes from the primary files' reportLink on api-router.nexusmods.com/graphql.
 $sksePage = 'https://www.nexusmods.com/skyrimspecialedition/mods/30379?show_file=795992&tab=files'
@@ -30,13 +31,7 @@ formlist formtype game gamedata headpart ingredient input keyword leveledactor l
 magiceffect math modevent netimmerse objectreference outfit perk potion quest race scroll shout skse soulgem sound
 sounddescriptor spawnertask spell stringutil textureset treeobject ui uicallback utility weapon weather wornobject
 '@ -split '\s+'
-$officialLoaderHash = 'cde6ae26e7340a59c72fc113e7e5534087db5a86b7cb833876d2d1d84a39dd59'
 $officialRuntimeHash = '3ac21fe2b77ce6c769f6dbb6e966d3b861d0447600ae96a241f0df0ff642d27a'
-
-# Optional reuse of the project's already installed, independently validated
-# 25b72352 SKSE source build. Its Steam loader and compiled scripts differ.
-$localLoaderHash = '83fee9beec111113da04b30204911b1727f13a0020802eabb93233355be6e8f7'
-$localRuntimeHash = '0464a164170a188156cfe6f99fb809d99aa9a5d17e70f01c631aa42a4653d09c'
 
 function Get-Digest([string] $Path) {
     (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
@@ -45,17 +40,8 @@ function Get-Digest([string] $Path) {
 function Get-SkseRuntime([string] $Directory) {
     if (-not $Directory) { return }
     $loader = Join-Path $Directory 'skse64_loader.exe'
-    if (-not [IO.File]::Exists($loader)) { return }
-    $loaderHash = Get-Digest $loader
+    if (-not (Test-OfficialSkseLoader $loader)) { return }
     [string[]] $names = @('skse64_loader.exe','skse64_1_7_104.dll') + @($scriptNames | ForEach-Object { "data/scripts/$_.pex" })
-    if ($loaderHash -eq $officialLoaderHash) {
-        $expected = $officialRuntimeHash
-    } elseif ($loaderHash -eq $localLoaderHash) {
-        $names += 'skse64_steam_loader.dll'
-        $expected = $localRuntimeHash
-    } else {
-        return
-    }
     [Array]::Sort($names, [StringComparer]::Ordinal)
     $lines = New-Object Text.StringBuilder
     foreach ($relative in $names) {
@@ -67,7 +53,7 @@ function Get-SkseRuntime([string] $Directory) {
     try {
         $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($lines.ToString()))).Replace('-','')
     } finally { $sha.Dispose() }
-    if ($hash -eq $expected) { [pscustomobject]@{ Files = $names; Root = $Directory } }
+    if ($hash -eq $officialRuntimeHash) { [pscustomobject]@{ Files = $names; Root = $Directory } }
 }
 
 function Find-Archive([string] $Selected, [long] $Size, [string] $Hash, [string] $Name, [string] $Page) {
