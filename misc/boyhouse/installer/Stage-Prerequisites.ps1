@@ -1,7 +1,8 @@
 # Stage verified, player-supplied SKSE and Address Library files into a disposable setup payload.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][string] $PayloadDir,
+    [Parameter(Mandatory,ParameterSetName='Stage')][string] $PayloadDir,
+    [Parameter(Mandatory,ParameterSetName='Probe')][string] $ProbeFile,
     [string] $ToolsDir,
     [string] $GameDir,
     [string] $SkseArchive,
@@ -14,7 +15,7 @@ Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'Profile-Settings.ps1')
 
 # Hashes from the primary files' reportLink on api-router.nexusmods.com/graphql.
-$sksePage = 'https://www.nexusmods.com/skyrimspecialedition/mods/30379?show_file=795992&tab=files'
+$sksePage = 'https://www.nexusmods.com/skyrimspecialedition/mods/30379?tab=files&file_id=795992'
 $addressPage = 'https://www.nexusmods.com/skyrimspecialedition/mods/32444?show_file=795954&tab=files'
 $skseArchiveHash = '7bad616ed360823a027f8828801d91e3a4aa2eacd952023af7f3e31adb2ae250'
 $addressArchiveHash = 'be0c7c07fb63fd1c1403690d4797c7a8fdf8799118acceb605f285d7b0ee055f'
@@ -65,7 +66,9 @@ function Find-Archive([string] $Selected, [long] $Size, [string] $Hash, [string]
     }
     if (Test-Path -LiteralPath $DownloadsDir -PathType Container) {
         foreach ($file in (Get-ChildItem -LiteralPath $DownloadsDir -File | Where-Object Length -eq $Size)) {
-            if ((Get-Digest $file.FullName) -eq $Hash) { return $file.FullName }
+            try {
+                if ((Get-Digest $file.FullName) -eq $Hash) { return $file.FullName }
+            } catch [IO.IOException] { continue } # A browser can still be writing this candidate.
         }
     }
     throw "Download $Name from $Page to Downloads, or select the downloaded archive in setup."
@@ -88,6 +91,19 @@ if (-not $DownloadsDir) {
         [Environment]::ExpandEnvironmentVariables($saved.'{374DE290-123F-4565-9164-39C4925E467B}')
     } else { Join-Path $env:USERPROFILE 'Downloads' }
 }
+function Find-SkseArchive([string] $Selected) {
+    Find-Archive $Selected 952607 $skseArchiveHash 'Skyrim Script Extender (SKSE64) Steam 2.3.1' $sksePage
+}
+
+# The interactive wizard uses the same checks before opening Nexus. A probe
+# reads only the selected paths and never stages files or modifies the profile.
+if ($PSCmdlet.ParameterSetName -eq 'Probe') {
+    $paths = [IO.File]::ReadAllLines($ProbeFile)
+    if ($paths.Length -ne 2) { throw 'Incomplete SKSE download check.' }
+    if (!$paths[1] -and (Get-SkseRuntime $paths[0])) { return }
+    $null = Find-SkseArchive $paths[1]
+    return
+}
 $payload = [IO.Path]::GetFullPath($PayloadDir).TrimEnd('\')
 if ($GameDir) {
     $game = [IO.Path]::GetFullPath($GameDir).TrimEnd('\')
@@ -102,7 +118,7 @@ $temp = Join-Path $tempRoot ('Boyhouse-prereqs-' + [guid]::NewGuid().ToString('N
 try {
     $runtime = if (-not $SkseArchive) { Get-SkseRuntime $GameDir }
     if (-not $runtime) {
-        $archive = Find-Archive $SkseArchive 952607 $skseArchiveHash 'Skyrim Script Extender (SKSE64) Steam 2.3.1' $sksePage
+        $archive = Find-SkseArchive $SkseArchive
         $verified = Join-Path $temp 'skse.7z'
         [IO.File]::Copy($archive,$verified)
         if ((Get-Digest $verified) -ne $skseArchiveHash) { throw 'The SKSE archive changed during setup.' }

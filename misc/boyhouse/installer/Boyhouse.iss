@@ -32,6 +32,8 @@ CloseApplications=no
 [Files]
 Source: "{#BundleDir}\client.zip"; Flags: dontcopy nocompression
 Source: "Bootstrap.ps1"; Flags: dontcopy
+Source: "Stage-Prerequisites.ps1"; Flags: dontcopy
+Source: "Profile-Settings.ps1"; Flags: dontcopy
 
 [Messages]
 WelcomeLabel2=Set up a separate Boyhouse multiplayer profile from the English Steam edition of Skyrim Special Edition 1.7.104.%n%nAllow about 20 GB for the game folder. Setup downloads Mod Organizer 2 and installs the Microsoft Visual C++ and DirectX runtimes if needed.
@@ -43,6 +45,7 @@ var
   Downloads: TInputFileWizardPage;
   Server: TInputQueryWizardPage;
   Progress: TOutputProgressWizardPage;
+  OfferedDownload: Boolean;
 
 function GameInLibrary(LibraryPath: String): String;
 var Candidate: String;
@@ -91,7 +94,7 @@ end;
 procedure DownloadPageClick(Sender: TObject);
 var Url: String; Err: Integer;
 begin
-  Url := 'https://skse.silverlock.org/';
+  Url := 'https://www.nexusmods.com/skyrimspecialedition/mods/30379?tab=files&file_id=795992';
   if not ShellExec('open', Url, '', '', SW_SHOWNORMAL, ewNoWait, Err) then
     MsgBox('Open this download page in your browser:' + #13#10 + Url, mbInformation, MB_OK);
 end;
@@ -101,7 +104,7 @@ var Button: TNewButton;
 begin
   Button := TNewButton.Create(Downloads);
   Button.Parent := Downloads.Surface;
-  Button.Caption := 'Get SKSE';
+  Button.Caption := 'Open Nexus download';
   Button.Left := Downloads.Edits[0].Left;
   Button.Top := Downloads.Edits[0].Top + Downloads.Edits[0].Height + ScaleY(14);
   Button.Width := ScaleX(152);
@@ -122,9 +125,9 @@ begin
   if Dest = '' then Dest := ExpandConstant('{localappdata}\Boyhouse Skyrim Multiplayer\Profile');
   Paths.Values[0] := Game;
   Paths.Values[1] := Dest;
-  Downloads := CreateInputFilePage(Paths.ID, 'Skyrim Script Extender', 'Address Library v13 by meh321 is included.',
-    'Get the Steam SKSE 2.3.1 archive for game version 1.7.104. Leave the field blank to use a matching install or an archive in Downloads.');
-  Downloads.Add('SKSE 2.3.1 for Steam', 'Archives|*.7z;*.zip|All files|*.*', '.7z');
+  Downloads := CreateInputFilePage(Paths.ID, 'Download Skyrim Script Extender', 'Setup needs one download from Nexus Mods.',
+    'Sign in on the page that opens, choose Slow download and save the file to Downloads. When it finishes, return here and click Next. Setup will unpack and install it.');
+  Downloads.Add('Only if you saved the file somewhere else, select it here:', 'SKSE archive|*.7z|All files|*.*', '.7z');
   Downloads.Values[0] := ExpandConstant('{param:SKSE|}');
   AddSkseButton;
   Server := CreateInputQueryPage(Downloads.ID, 'Multiplayer server', 'Optional custom server',
@@ -136,6 +139,53 @@ begin
   Server.Values[1] := ExpandConstant('{param:PORT|17787}');
   Server.Values[2] := ExpandConstant('{param:HTTPURL|}');
   Progress := CreateOutputProgressPage('Installing Boyhouse', 'Setup is preparing your multiplayer profile.');
+end;
+
+function SkseReady: Boolean;
+var
+  Input: TArrayOfString;
+  Tmp, Params: String;
+  Code: Integer;
+begin
+  Tmp := ExpandConstant('{tmp}');
+  ExtractTemporaryFile('Stage-Prerequisites.ps1');
+  ExtractTemporaryFile('Profile-Settings.ps1');
+  SetArrayLength(Input, 2);
+  Input[0] := Paths.Values[0];
+  Input[1] := Downloads.Values[0];
+  if not SaveStringsToUTF8File(Tmp + '\skse-check.txt', Input, False) then
+    RaiseException('Setup could not prepare the SKSE check.');
+  Params := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+    Tmp + '\Stage-Prerequisites.ps1" -ProbeFile "' + Tmp + '\skse-check.txt"';
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, Tmp, SW_HIDE, ewWaitUntilTerminated, Code) then
+    RaiseException('Windows PowerShell could not start.');
+  Result := Code = 0;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if PageID = Downloads.ID then begin
+    if WizardSilent then Result := True else Result := SkseReady;
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = Downloads.ID) and not WizardSilent and not OfferedDownload then begin
+    OfferedDownload := True;
+    DownloadPageClick(nil);
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID = Downloads.ID) and not WizardSilent then begin
+    Result := SkseReady;
+    if not Result then
+      MsgBox('Setup is still looking for the official SKSE64 2.3.1 Steam download. Wait for it to finish, or select the downloaded .7z here if you saved it elsewhere.', mbInformation, MB_OK);
+  end;
 end;
 
 procedure SetupOutput(const S: String; const IsError, FirstLine: Boolean);
