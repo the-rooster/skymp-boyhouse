@@ -5,6 +5,7 @@ const assert=require("node:assert/strict");
 const {writeSync}=require("node:fs");
 module.exports=async function({server,packet,sleep}) {
   const users=[];
+  const overflow=process.env.BOYHOUSE_NATIVE_HELGEN==="overflow";
   const returned=process.env.BOYHOUSE_NATIVE_HELGEN==="return";
   const savedPath=require("node:path").join(process.cwd(),"native-helgen-restart-proof.json");
   async function until(name,check) {
@@ -29,15 +30,43 @@ module.exports=async function({server,packet,sleep}) {
   const lobby=(p,action,data)=>packet(p.bot,{customPacketType:"boyhouse.lobby",version:1,action,...data});
   const send=(p,op,fields)=>packet(p.bot,{customPacketType:"boyhouse.nativeHelgen",version:1,token:p.offer.token,run:p.offer.run,op,...fields});
   const saw=(p,op)=>p.messages.some(m=>m.op===op);
-  for(const profile of [87001,87002,87003]) {
+  for(const profile of Array.from({length:overflow?32:3},(_,i)=>87001+i)) {
     const bot=server.createBot(true);
     await sleep(75);
     const p={bot,user:bot.getUserId(),profile,messages:[],projection:[]};
     users.push(p);
-    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",nativeHelgenVersion:1,sessionId:"real-mq101-"+profile});
+    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",nativeHelgenVersion:1,...(overflow?{nativeHelgenOverflowVersion:1}:{}),sessionId:"real-mq101-"+profile});
     packet(bot,{customPacketType:"loginWithSkympIo",gameData:{profileId:profile}});
   }
   const [host,guest,outsider]=users;
+  if (overflow) {
+    await until("32-player lobby",()=>users.every(p=>p.lobby?.players.length===32));
+    for(const guest of users.slice(1)) {
+      lobby(host,"invite",{target:guest.lobby.self});
+      await until("large party invite",()=>guest.lobby.inviteFrom===host.lobby.self);
+      lobby(guest,"accept",{target:host.lobby.self});
+      await until("large party membership",()=>host.lobby.players.find(p=>p.id===guest.lobby.self).leader===host.lobby.self);
+      await sleep(160);
+    }
+    for(const p of users) lobby(p,"ready",{ready:true});
+    await until("large lobby agreement",()=>host.lobby.players.every(p=>p.ready));
+    lobby(host,"explore");
+    await until("32 private opt-in offers",()=>users.every(p=>p.offer?.overflow));
+    assert.equal(new Set(users.map(p=>p.offer.checkpointKey)).size,32);
+    for(const p of users) {
+      assert.equal(p.offer.run,host.offer.run);assert.equal(p.offer.party.length,32);
+      send(p,"ready");
+    }
+    await until("32 native starts",()=>users.every(p=>saw(p,"start")));
+    for (let seq=1;seq<=2;++seq) {
+      for(const p of users) send(p,"observe",{stage:12,cell:50,world:60,pos:[22400,-93900,13905],rot:[0,0,0],sit:3,branch:0,completed:false,seq});
+      await sleep(150);
+    }
+    await until("every rider observes 31 distinct authenticated peers",()=>users.every(p=>new Set(p.messages.filter(m=>m.op==="peer").map(m=>m.peer)).size===31));
+    assert.ok(users.every(p=>!server.getUserActor(p.user)&&server.getGameplayBlocked(p.user)&&!p.projection.length));
+    writeSync(1,"32 held native clients enrolled together and all 992 directed peer links were observed.\n");
+    return;
+  }
   if (returned) {
     const previous=JSON.parse(require("node:fs").readFileSync(savedPath,"utf8"));
     await until("returning survivor's normal lobby",()=>users.every(p=>p.lobby?.players?.length===3));

@@ -83,13 +83,17 @@ class NativeHelgen {
   }
   live(run) { return [...this.sockets.values()].filter(s=>s.run===run && this.current(s)); }
   begin(members,partyProfiles=members.map(m=>m.profile)) {
-    if (members.length>4) throw Error("The original Helgen wagons seat up to four players together. Start in separate groups and meet at the cave exit.");
+    if (members.length>32) throw Error("The community server supports up to 32 players.");
+    const overflow=members.length>4;
+    if (overflow && !this.api.overflow) throw Error("The original Helgen wagons seat up to four players together. Start in separate groups and meet at the cave exit.");
+    if (overflow && members.some(m=>!this.api.supportsOverflow(m.user)))
+      throw Error("Every rider in a group of five or more needs the original Helgen convoy client.");
     if (!members.length || new Set(members.map(m=>m.profile)).size!==members.length ||
         members.some(m=>this.enrolled(m.profile) || !this.api.supports(m.user) || this.api.actor(m.user) || !this.api.connected(m.user)))
       throw Error("Every new rider needs the current original Helgen client and a live lobby connection.");
     const run=token();
     const rows=members.map((m,i)=>({id:i+1,profile:m.profile,name:m.name,key:token(),witness:0}));
-    this.store.change(runs=>{runs[run]={started:false,members:rows,partyProfiles};});
+    this.store.change(runs=>{runs[run]={started:false,members:rows,partyProfiles,...(overflow?{overflow:true}:{})};});
     for(const m of members) this.byProfile.set(m.profile,run);
     for(const m of members) this.attach(m);
   }
@@ -108,17 +112,17 @@ class NativeHelgen {
     return true;
   }
   offer(s) {
-    if (s.offered || !this.api.supports(s.user)) return;
+    if (s.offered || !this.api.supports(s.user) || (this.store.data.runs[s.run].overflow && !this.api.supportsOverflow(s.user))) return;
     s.offered=true;
     const session=this.store.data.runs[s.run], row=this.record(s);
     this.send(s,"offer",{self:row.id,leader:session.members[0].id,party:session.members.map(({id,name})=>({id,name})),
-      checkpointKey:row.key,resume:session.started,checkpoint:row.witness});
+      ...(session.overflow ? {overflow:true} : {}),checkpointKey:row.key,resume:session.started,checkpoint:row.witness});
     return true;
   }
   hello(user) {
     const s=this.sockets.get(user);
     if (!s || !this.current(s)) return;
-    if (!this.api.supports(user)) {
+    if (!this.api.supports(user) || (this.store.data.runs[s.run].overflow && !this.api.supportsOverflow(user))) {
       this.api.reject(user,"Update the multiplayer client to resume the original Helgen campaign.");
       return;
     }

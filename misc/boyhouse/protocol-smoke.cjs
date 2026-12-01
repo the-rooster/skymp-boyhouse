@@ -5,7 +5,8 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const root = path.resolve(__dirname, "../..");
 const projection = process.argv.includes("--projection");
-const nativeHelgen = process.argv.includes("--native-helgen");
+const nativeOverflow=process.argv.includes("--native-helgen-overflow");
+const nativeHelgen = nativeOverflow || process.argv.includes("--native-helgen");
 if (nativeHelgen && (!projection || process.argv.slice(2).length!==2)) throw Error("--native-helgen requires a dedicated projection server");
 const rehearsal = process.argv.includes("--helgen-wagon-rehearsal");
 const onboarding = process.argv.includes("--first-join");
@@ -113,11 +114,11 @@ if (cartMotion) {
 }
 if (rehearsal || onboarding || nativeHelgen) {
   const position = [22400,-93900,13905];
-  settings.maxPlayers = Math.min(32,wagonCount+1);
+  settings.maxPlayers = nativeOverflow ? 32 : Math.min(32,wagonCount+1);
   if (rehearsal) settings.databaseName = path.join(state,"helgen-wagon-rehearsal.sqlite3");
   settings.startPoints = [{pos:position,worldOrCell:"0x3c",angleZ:0}];
   Object.assign(settings.boyhouseInstances,{campaignLobby:true,helgenWagonSeats:true,
-    ...(rehearsal ? {helgenWagonRehearsal:true} : {helgenWagonOnboarding:true,helgenWagonRoutePlaytest:!nativeHelgen}),
+    ...(rehearsal ? {helgenWagonRehearsal:true} : {helgenWagonOnboarding:true,helgenWagonRoutePlaytest:!nativeHelgen,...(nativeOverflow?{nativeHelgenOverflow:true}:{})}),
     areas:[{id:"helgen",worldOrCell:60,center:position,radius:24000,encounterLevel:1}]});
 }
 const wagonFile = path.join(state, "helgen-wagon.json");
@@ -146,7 +147,7 @@ function run(mode) {
   }
   fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify(settings));
   const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
-    cwd: state, stdio: "inherit", timeout: onboarding ? 270000 : redbellyWalk ? 900000 : redbelly || combatParties ? 240000 : timingFile || group || doors || changed || privateCombat || playerRoute || rehearsal ? 120000 : community ? 90000 : 25000,
+    cwd: state, stdio: "inherit", timeout: nativeOverflow ? 120000 : onboarding ? 270000 : redbellyWalk ? 900000 : redbelly || combatParties ? 240000 : timingFile || group || doors || changed || privateCombat || playerRoute || rehearsal ? 120000 : community ? 90000 : 25000,
     env: { ...process.env, BOYHOUSE_NATIVE_HELGEN:nativeHelgen?mode:"", BOYHOUSE_HELGEN_CART_MOTION: cartMotion ? wagonFile : "", BOYHOUSE_HELGEN_SEAT_STAGES: seatStages ? "1" : "", BOYHOUSE_HELGEN_WAGON: helgenWagon ? wagonFile : "", BOYHOUSE_CAMPAIGN_LOBBY: campaignLobby || onboarding ? "1" : "", BOYHOUSE_CHANGED_INTERIORS: changed ? mode : "", BOYHOUSE_AUTOMATIC_DOORS: doors ? "1" : "0", BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
       BOYHOUSE_FIRST_JOIN_TEST: onboarding ? mode : "",
       BOYHOUSE_BODY_PHASES: bodyPhases ? "1" : "0",
@@ -174,4 +175,4 @@ function run(mode) {
     if (restored.status !== 0) process.exit(1);
   }
 }
-for (const mode of nativeHelgen ? ["escape","return"] : changed ? ["seed", "doors", "restore"] : onboarding && wagonGroup ? ["convoy"] : onboarding ? ["cancel","interrupt","first","return","mixed"] : [""]) run(mode);
+for (const mode of nativeOverflow ? ["overflow"] : nativeHelgen ? ["escape","return"] : changed ? ["seed", "doors", "restore"] : onboarding && wagonGroup ? ["convoy"] : onboarding ? ["cancel","interrupt","first","return","mixed"] : [""]) run(mode);

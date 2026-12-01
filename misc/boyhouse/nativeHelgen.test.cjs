@@ -78,3 +78,20 @@ test("a rider dropped before New Game can return after the group's start",t=>{
   now+=30001;native.poll();assert.equal(messages.filter(p=>p.op==="start").length,1);
   native.attach(group[1]);assert.equal(messages.at(-1).resume,true);
 });
+
+test("an experimental large original intro needs every rider's capability and persists the decision",t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),"bh-native-large-"));
+  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  let legacy=30;
+  const sent=[], api={overflow:true,connected:()=>true,capture:()=>()=>true,actor:()=>0,supports:()=>true,
+    supportsOverflow:user=>user!==legacy,imported:()=>undefined,send:(user,p)=>sent.push({user,...p})};
+  const create=()=>new NativeHelgen(api,new NativeHelgenStore(directory));
+  const group=Array.from({length:32},(_,user)=>({user,profile:10000+user,name:"Prisoner "+user}));
+  let service=create();
+  assert.throws(()=>service.begin(group),/convoy client/);
+  assert.equal(sent.length,0);legacy=-1;service.begin(group);
+  assert.equal(sent.length,32);assert.equal(new Set(sent.map(p=>p.checkpointKey)).size,32);
+  assert.ok(sent.every(p=>p.overflow===true && p.party.length===32 && p.run===sent[0].run));
+  service=create();service.attach(group[30]);assert.equal(sent.at(-1).overflow,true);
+  assert.equal(sent.at(-1).checkpointKey,sent[30].checkpointKey);
+});
