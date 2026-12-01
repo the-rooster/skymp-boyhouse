@@ -20,7 +20,9 @@ export interface NativeActorFactionsApi {
 }
 
 export interface FactionProgress { ready: boolean; error?: string; }
+interface ActorSource {refrId?: number; baseId?: number;}
 interface Lease {
+    source?: ActorSource;
     id: number;
     owner: string;
     actorId: number;
@@ -88,7 +90,7 @@ export class ActorFactionLeases {
         return `factions:${++this.state.sequence}`;
     }
 
-    request(owner: string, actorId: number, value: unknown): void {
+    request(owner: string, actorId: number, value: unknown, source?: ActorSource): void {
         if (!this.current()) throw Error('Actor faction coordinator was replaced');
         if (!owner || !Number.isInteger(actorId) || (actorId !== 0x14 && (actorId < 0xff000000 || actorId > 0xffffffff)))
             throw Error('Campaign factions require the player or an owned temporary actor');
@@ -107,7 +109,7 @@ export class ActorFactionLeases {
         this.retire(owner);
         if (this.state.leases.size >= 4096) throw Error('Actor faction lease limit exceeded');
         const id = ++this.state.sequence;
-        this.state.leases.set(id, { id, owner, actorId, target, targetKey: key, revision: 1,
+        this.state.leases.set(id, { id, owner, actorId, source:source && {refrId:source.refrId,baseId:source.baseId}, target, targetKey: key, revision: 1,
             retiring: false, restoring: false, ready: false, deadline: this.now() + 30000 });
         this.state.active.set(owner, id);
     }
@@ -173,8 +175,12 @@ export class ActorFactionLeases {
             try { this.advance(lease); }
             catch (error) {
                 lease.ready = false;
-                if (lease.retiring) lease.cleanupError = String(error);
-                else lease.error = String(error);
+                const source = lease.source;
+                const detail = String(error)+' (local actor 0x'+lease.actorId.toString(16)+
+                    (source?.baseId ? ', base 0x'+source.baseId.toString(16) : '')+
+                    (source?.refrId ? ', server actor 0x'+source.refrId.toString(16) : '')+')';
+                if (lease.retiring) lease.cleanupError = detail;
+                else lease.error = detail;
             }
         }
     }

@@ -212,7 +212,11 @@ export class HelgenSeats {
                 }
                 continue;
             }
-            const idle = this.sp.Idle.from(this.sp.Game.getFormEx(ride.procession && r.slot === 0 ? 0x106ae5 : !ride.procession && r.cart >= 2 ? seat.stop : seat.idle));
+            // Stage 12 uses the stationary C idle for PlayerRef on the rear wagon
+            // and the swaying C idle for the prisoner on the front wagon.
+            const swayC = ride.procession && r.slot === 0 && r.cart !== 1;
+            const ridingIdle = swayC ? 0x106ae5 : seat.idle;
+            const idle = this.sp.Idle.from(this.sp.Game.getFormEx(!ride.procession && r.cart >= 2 ? seat.stop : ridingIdle));
             const vehicle = ride.cart[r.cart]();
             if (!idle || !vehicle) throw Error('Missing prisoner seat idle or private vehicle');
             if (ride.procession) { r.model.helgenProcession = true; seated = false; }

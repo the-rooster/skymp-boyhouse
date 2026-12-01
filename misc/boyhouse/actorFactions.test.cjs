@@ -236,6 +236,14 @@ test('a failed application may restore while normal pending restoration remains 
   n.restore(); leases.update(); assert.equal(leases.drained().ready, true);
 });
 
+test('a rejected private faction snapshot reports the native actor, server actor and NPC base', () => {
+  const n = native(), leases = new ActorFactionLeases(n.api);
+  leases.request('Ulfric',0xff001001,target(),{refrId:0xff000123,baseId:0x1414d}); leases.update();
+  n.hook(value => ({...value,status:'failed',error:'WindhelmPalace membership'}));
+  leases.update();
+  assert.match(leases.readiness().error,/WindhelmPalace membership.*local actor 0xff001001, base 0x1414d, server actor 0xff000123/);
+});
+
 test('unsupported API and invalid targets cannot silently acknowledge managed state', () => {
   const leases = new ActorFactionLeases({});
   assert.equal(leases.readiness().ready, true);

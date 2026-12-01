@@ -372,7 +372,7 @@ export class FormView {
       // and serializing every faction row again on each render/update frame.
       if (this.factionSnapshot !== model.campaignFactions || this.factionActorId !== this.refrId ||
           !this.factionLeases.hasOwner(this.factionOwner)) {
-        this.factionLeases.request(this.factionOwner, this.refrId, model.campaignFactions);
+        this.factionLeases.request(this.factionOwner, this.refrId, model.campaignFactions, model);
         this.factionSnapshot = model.campaignFactions; this.factionActorId = this.refrId;
       }
       return this.factionLeases.readiness(this.factionOwner);
