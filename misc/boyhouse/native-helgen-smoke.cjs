@@ -47,7 +47,7 @@ module.exports=async function({server,packet,sleep}) {
     await sleep(75);
     const p={bot,user:bot.getUserId(),profile,messages:[],projection:[]};
     users.push(p);
-    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",...(mixed&&profile===87004?{}:{nativeHelgenVersion:1,nativeHelgenRendezvousVersion:1}),...(overflow?{nativeHelgenOverflowVersion:1}:{}),sessionId:"real-mq101-"+profile});
+    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",...(mixed&&profile===87004?{}:{nativeHelgenVersion:1,nativeHelgenRendezvousVersion:1,nativeHelgenAliasEncountersVersion:1}),...(overflow?{nativeHelgenOverflowVersion:1}:{}),sessionId:"real-mq101-"+profile});
     packet(bot,{customPacketType:"loginWithSkympIo",gameData:{profileId:profile}});
   }
   const [host,guest,outsider]=users;
@@ -120,6 +120,7 @@ module.exports=async function({server,packet,sleep}) {
     assert.equal(server.get(actor,"inventory").entries[0].count,41);
     assert.ok(!server.get(actor,"private.boyhouse.nativeHelgenImport"));
   } else {
+  assert.equal(host.offer.aliasEncounters,true);assert.equal(guest.offer.aliasEncounters,true);
   assert.equal(host.offer.namingRendezvous,true);assert.equal(guest.offer.namingRendezvous,true);
   assert.equal(host.offer.run,guest.offer.run);
   assert.notEqual(host.offer.checkpointKey,guest.offer.checkpointKey);
@@ -129,7 +130,7 @@ module.exports=async function({server,packet,sleep}) {
   await until("native start",()=>riders.every(p=>saw(p,"start")));
   const route=[[12,60,1,[22400,-93900,13905]],[50,60,2,[15100,-81340,8212]],[210,0,0x5de24,[1900,3731,-126]],[900,60,3,[12772,-72186,6067]]];
   for(const [i,[stage,world,cell,pos]] of route.entries()) {
-    for(const p of riders) send(p,"observe",{seq:i+1,stage,world,cell,pos,rot:[0,0,72],sit:0,completed:i===3,branch:i>=2?1:0});
+    for(const p of riders) send(p,"observe",{seq:(i+1)*10,stage,world,cell,pos,rot:[0,0,72],sit:0,completed:i===3,branch:i>=2?1:0});
     await until("checkpoint "+i,()=>riders.every(p=>p.messages.some(m=>m.op==="checkpoint"&&m.checkpoint===i+1)));
     if (i===1 && !mixed) {
       send(host,"named");
@@ -143,6 +144,17 @@ module.exports=async function({server,packet,sleep}) {
     if (i===2 && !mixed) {
       send(host,"encounter",{kind:"death",ref:380653,branch:1});
       await until("two survivors share a Keep defeat",()=>[host,guest].every(p=>p.messages.some(m=>m.op==="encounterState"&&m.ref===380653&&m.branch===1)));
+      assert.equal(saw(outsider,"encounterState"),false);
+      await sleep(100);
+      const room={stage:270,cell:0x5de24,world:0,pos:[0,4736,390],rot:[0,0,72],seq:31,sit:0,branch:1,completed:false};
+      send(host,"observe",room);
+      await until("host enters the authored first fight",()=>guest.messages.some(m=>m.op==="peer" && m.stage===270));
+      send(host,"encounter",{kind:"death",alias:152,branch:1});
+      const aliasState=p=>p.messages.some(m=>m.op==="encounterState" && m.kind==="death" && m.alias===152 && m.ref===undefined);
+      await until("first fight death committed by alias",()=>aliasState(host));
+      assert.ok(!aliasState(guest),"partner has not yet reached the fight");
+      send(guest,"observe",room);
+      await until("partner reaches their own original first fight",()=>aliasState(guest));
       assert.equal(saw(outsider,"encounterState"),false);
     }
     await sleep(100);

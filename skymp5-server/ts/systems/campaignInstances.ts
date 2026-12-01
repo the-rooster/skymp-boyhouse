@@ -244,6 +244,7 @@ export class CampaignInstances implements System {
           this.nativeHelgen=new NativeHelgen({
             overflow:config.nativeHelgenOverflow===true,
             namingRendezvous:config.nativeHelgenNamingRendezvous===true,
+            supportsAliasEncounters:(user:number)=>projection.supportsNativeHelgenAliasEncounters(user),
             supportsNamingRendezvous:(user:number)=>projection.supportsNativeHelgenNamingRendezvous(user),
             supportsOverflow:(user:number)=>projection.supportsNativeHelgenOverflow(user),
             actor:(user:number)=>api.getUserActor(user), connected:(user:number)=>api.isConnected(user),

@@ -1,6 +1,7 @@
 "use strict";
 const rows = require("./nativeHelgenEncounterRefs.json");
 const catalog = new Map(rows.map(row => [row.ref,row]));
+const fightAliases = new Map(require("./nativeHelgenEncounterAliases.json").map(row => [row.alias,row]));
 const KEEP = 0x5de24;
 function compatible(sample, branch, row) {
   return sample && sample.world === 0 && sample.cell === KEEP && sample.stage >= 210 && sample.stage < 900 &&
@@ -12,10 +13,50 @@ function near(a,b,distance) {
 
 class NativeHelgenEncounters {
   constructor(session) { this.session=session; }
+  inFirstFight(socket,branch) {
+    const s=socket.sample;
+    return this.session.api?.supportsAliasEncounters?.(socket.user) && socket.barracksBranch===branch &&
+      s?.branch===branch && s.world===0 && s.cell===KEEP && s.stage>=250 && s.stage<300 &&
+      Number.isFinite(socket.sampleAt) && this.session.now()-socket.sampleAt<=1500 &&
+      Math.hypot(s.pos[0]-16,s.pos[1]-4736)<=2200 && Math.abs(s.pos[2]-395)<=280;
+  }
+  observeAliases(socket,member) {
+    const {session}=this, s=socket.sample;
+    if (!session.api?.supportsAliasEncounters?.(socket.user)) return;
+    // MQ101EnemyScript can report 280 on its own death event; acquiring the
+    // officer's key can publish 260 afterwards. Track the actual combat
+    // witness separately from the current numeric stage.
+    if (s.world!==0 || s.cell!==KEEP || s.branch!==member.branch || s.stage>=300) socket.barracksBranch=undefined;
+    else if ([270,272,275,280].includes(s.stage)) socket.barracksBranch=member.branch;
+    const deaths=session.store.data.runs[socket.run].barracksDeaths?.[member.branch];
+    if (!deaths || member.witness!==3 || !this.inFirstFight(socket,member.branch)) return;
+    socket.barracksSent ??= new Set();
+    for (const alias of deaths) {
+      if (fightAliases.get(alias)?.branch!==member.branch || socket.barracksSent.has(alias)) continue;
+      session.send(socket,"encounterState",{kind:"death",branch:member.branch,alias});
+      socket.barracksSent.add(alias);
+    }
+  }
+  aliasPacket(socket,packet) {
+    const {session}=this, row=fightAliases.get(packet.alias), member=session.record(socket);
+    if (!row || Object.hasOwn(packet,"ref") || packet.kind!=="death" || !socket.ready || !session.current(socket) ||
+        member?.witness!==3 || row.branch!==member.branch || packet.branch!==member.branch ||
+        !this.inFirstFight(socket,member.branch)) return;
+    const current=session.store.data.runs[socket.run];
+    if (!current.barracksDeaths?.[member.branch]?.includes(row.alias)) {
+      session.store.change(runs=>{
+        const run=runs[socket.run];
+        run.barracksDeaths ??= {};
+        (run.barracksDeaths[member.branch] ??= []).push(row.alias);
+      });
+    }
+    for (const peer of session.live(socket.run)) this.observe(peer);
+  }
   observe(socket) {
     const session=this.session;
     const sample=socket.sample, member=session.record(socket);
     if (!member || member.witness<3 || !sample || !socket.ready || !session.current(socket)) return;
+    this.observeAliases(socket,member);
     const states=session.store.data.runs[socket.run].encounters?.[member.branch];
     if (!states) return;
     socket.encountersSent ??= new Set();
@@ -29,6 +70,7 @@ class NativeHelgenEncounters {
     }
   }
   packet(socket,packet) {
+    if (Object.hasOwn(packet,"alias")) { this.aliasPacket(socket,packet); return; }
     const session=this.session;
     const row=catalog.get(packet.ref);
     if (!row || row.kind!==packet.kind || !socket.ready || !session.current(socket)) return;
