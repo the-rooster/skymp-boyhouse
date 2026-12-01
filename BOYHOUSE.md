@@ -8,6 +8,8 @@ The home LAN campaign uses UDP `192.168.1.94:17787` and an HTTP manifest on port
 
 ### Original Skyrim opening
 
+The corrected opening is available on the home LAN preview at UDP `192.168.1.94:17801` (HTTP `17802`). Choose **Custom server** in the launcher and leave the manifest field empty. This server has a separate campaign database, so a character who already played the reconstructed route on the main server can start the original opening here.
+
 The native opening in this branch asks each ready newcomer's game to run Skyrim's own **New Game** sequence. The original MQ101 scripts seat the player on the prisoner cart, start the voiced scenes, drive and tether the horses, and bring the prisoners into the square. Hadvar asks for the character's name there. The execution, Alduin's attack, the choice of Hadvar or Ralof and the Keep run on the player's own copy of Skyrim. The dedicated server coordinates entry and party presence. Each client simulates its own original horses and carts.
 
 During the ride, each player occupies the original player seat on their own screen. A party member's name appears above an original, non-speaking prisoner on the other screen. After character creation, peers with an accepted appearance appear as their characters. Keep encounter messages for selected enemies and doors apply to members on the same route. After a witnessed escape, the server adopts the character into the shared world. The local native save carries quest state on reconnect and belongs with the multiplayer profile's identity. Preserve both when moving a profile between computers.
