@@ -255,7 +255,7 @@ export class FormView {
             this.keyframedReference = keyframeApplied ? reference : undefined;
             this.ready = true;
             this.spawnMoment = Date.now();
-          }, model.movement.rot, desiredDead, this.noFavorAllowed);
+          }, model.movement.rot, desiredDead, this.noFavorAllowed, () => model.helgenProcessionNpc === true);
         } else {
           printConsole("Unable to triggerSpawnProcess for null refr");
         }
@@ -272,6 +272,10 @@ export class FormView {
       return;
     }
 
+    if (this.ownedReference && (model.helgenProcessionNpc === true || this.ownedReference.processionPeace)) {
+      const actor = Actor.from(Game.getFormEx(this.refrId));
+      if (actor) this.lifetime.setProcessionPeace(this.ownedReference,actor,model.helgenProcessionNpc === true);
+    }
     if (!this.reconcileFactions(model).ready) return;
 
     const refr = ObjectReference.from(Game.getFormEx(this.refrId));
@@ -452,11 +456,11 @@ export class FormView {
     }
     setDefaultAnimsDisabled(this.refrId, alreadyHosted ? false : true);
 
-    if (alreadyHosted && !model.helgenProcession) {
+    if (alreadyHosted && !model.helgenProcession && !model.helgenProcessionNpc) {
       Actor.from(refr)?.clearKeepOffsetFromActor();
     }
 
-    if (model.movement && !model.helgenSeat && !this.ownedReference?.cartMotion) {
+    if (model.movement && !model.helgenProcessionNpc && !model.helgenSeat && !this.ownedReference?.cartMotion) {
       let ac = Actor.from(refr);
       if (
         this.movState.lastApply &&
@@ -529,7 +533,7 @@ export class FormView {
     }
 
     if (refr.is3DLoaded()) {
-      if (model.animation && !model.helgenSeat) {
+      if (model.animation && !model.helgenProcessionNpc && !model.helgenSeat) {
         applyAnimation(refr, model.animation, this.animState);
       }
       // Use them only once, for spawning actors with correct animations

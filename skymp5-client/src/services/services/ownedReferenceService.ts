@@ -26,7 +26,11 @@ export class OwnedReferenceService extends ClientListener {
                 const reference = sp.ObjectReference.from(sp.Game.getFormEx(id));
                 if (!reference) throw Error('Owned reference disappeared before disposal');
                 const actor = sp.Actor.from(reference);
-                if (actor) sp.TESModPlatform.setWeaponDrawnMode(actor, -1);
+                if (actor) {
+                    const owned = this.references.state.references.get(id);
+                    if (owned?.processionPeace) this.references.setProcessionPeace(owned,actor,false);
+                    sp.TESModPlatform.setWeaponDrawnMode(actor, -1);
+                }
                 return reference.delete();
             },
             released: id => controller.lookupListener(WorldCleanerService).modWcProtection(id, -1),

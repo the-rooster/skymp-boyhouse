@@ -30,6 +30,9 @@ interface Rider {
     resolve: Resolve;
     current(): boolean;
     mounted: boolean;
+    attempts?:number;
+    nextAttempt?:number;
+    role?:string;
     stopped?: boolean;
     exited?: boolean;
 }
@@ -37,7 +40,7 @@ interface HiddenPrisoner {
     resolve: Resolve;
     scale: number;
 }
-export interface CastRider {slot:number; cart:number; id:number; model:FormModel; resolve:Resolve;}
+export interface CastRider {role?:string; slot:number; cart:number; id:number; model:FormModel; resolve:Resolve;}
 interface Prisoner {
     copy:number;
     land?(row:DisplacedRider):void;
@@ -51,6 +54,8 @@ interface Ride {
     cart: (() => ObjectReference | undefined)[];
     procession?: boolean;
     waitingFor?:string;
+    details?:string;
+    endPeace?:()=>void;
     halted?: boolean;
     arrived?: boolean;
     exitDeadline?: number;
@@ -79,7 +84,9 @@ export class HelgenSeats {
             plan[0]?.actor !== target.campaignOwner ||
             model.playerCharacterRefrId !== target.actor)
             throw Error('Invalid party seat roster');
-        const ride: Ride = {riders: [], prisoners: [], cart, procession:cast !== undefined};
+        const quiet = cast ? model.forms.filter(f => f?.helgenProcessionNpc === true) : [];
+        const ride: Ride = {riders: [], prisoners: [], cart, procession:cast !== undefined,
+            endPeace:() => quiet.forEach(f => { if (f) f.helgenProcessionNpc=false; })};
         for (const entry of plan) {
             const seat = seats[entry.slot];
             if (!seat || !this.sp.Idle.from(this.sp.Game.getFormEx(seat.idle)) ||
@@ -162,7 +169,7 @@ export class HelgenSeats {
             ride.riders.push({...member,current:() => !!member.resolve(),mounted:false});
         }
         this.ride = ride;
-        return {ready: () => this.board(ride), pendingSeat:() => ride.waitingFor, halt: () => { ride.halted = true; }, release: (arrived,displaced) => {
+        return {ready: () => this.board(ride), pendingSeat:() => ride.waitingFor, seatDetails:() => ride.details, halt: () => { ride.halted = true; }, release: (arrived,displaced) => {
             if (this.ride !== ride || ride.arrived !== undefined) return;
             ride.arrived = arrived;
             if (arrived && ride.procession) for (const row of displaced ?? []) {
@@ -196,15 +203,39 @@ export class HelgenSeats {
             const actor = r.resolve(), seat = seats[r.slot];
             if (!actor || !r.current() || actor.isDead() || actor.isDisabled() || !actor.is3DLoaded())
                 throw Error('Party rider or carriage changed');
-            if (r.mounted) {
-                if (ride.procession) {
-                    const sit = actor.getSitState();
-                    if (sit !== 3) {
-                        seated = false;
-                        ride.waitingFor = 'Wagon '+(r.cart+1)+' '+(r.slot === 4 ? 'driver' : 'passenger '+seat.letter)+
-                            ' 0x'+r.id.toString(16)+' has seat state '+sit+' (expected 3).';
+            if (ride.procession) {
+                const now = Date.now(), sit = actor.getSitState();
+                const fighting = actor.isInCombat(), drawn = actor.isWeaponDrawn();
+                if (r.mounted && sit === 3 && !fighting) {
+                    if (ride.halted && !r.stopped) {
+                        const idle = this.sp.Idle.from(this.sp.Game.getFormEx(seat.stop));
+                        if (!idle || !actor.playIdle(idle)) throw Error('Engine refused the stopped carriage idle');
+                        r.stopped = true;
                     }
+                    continue;
                 }
+                seated = false;
+                const who = r.role || (r.id === 0x14 ? 'Your character' : 'A party member');
+                ride.waitingFor = who+' '+(fighting ? 'was still fighting' : sit === 0 ? 'was still standing' :
+                    'did not finish taking a seat')+' in wagon '+(r.cart+1)+'.';
+                ride.details = 'actor=0x'+r.id.toString(16)+' seat='+seat.letter+' state='+sit+
+                    ' combat='+fighting+' drawn='+drawn+' attempts='+(r.attempts ?? 0);
+                if (fighting || drawn) {
+                    if (now >= (r.nextAttempt ?? 0)) {
+                        if (fighting && r.role) actor.stopCombat();
+                        if (drawn) actor.sheatheWeapon();
+                        r.nextAttempt=now+350;
+                    }
+                    continue;
+                }
+                // The engine can accept PlayIdle while a combat or sheathing
+                // transition still owns the actor. Retry a standing rider after
+                // the transition settles; leave entering/seated actors alone.
+                if (sit !== 0 || now < (r.nextAttempt ?? 0) || (r.attempts ?? 0) >= 4) continue;
+                r.attempts=(r.attempts ?? 0)+1;
+                r.nextAttempt=now+900;
+                r.model.helgenProcession=true;
+            } else if (r.mounted) {
                 if (ride.halted && !r.stopped) {
                     const idle = this.sp.Idle.from(this.sp.Game.getFormEx(seat.stop));
                     if (!idle || !actor.playIdle(idle)) throw Error('Engine refused the stopped carriage idle');
@@ -212,14 +243,11 @@ export class HelgenSeats {
                 }
                 continue;
             }
-            // Stage 12 uses the stationary C idle for PlayerRef on the rear wagon
-            // and the swaying C idle for the prisoner on the front wagon.
             const swayC = ride.procession && r.slot === 0 && r.cart !== 1;
             const ridingIdle = swayC ? 0x106ae5 : seat.idle;
-            const idle = this.sp.Idle.from(this.sp.Game.getFormEx(!ride.procession && r.cart >= 2 ? seat.stop : ridingIdle));
+            const idle = this.sp.Idle.from(this.sp.Game.getFormEx(ride.halted || (!ride.procession && r.cart >= 2) ? seat.stop : ridingIdle));
             const vehicle = ride.cart[r.cart]();
             if (!idle || !vehicle) throw Error('Missing prisoner seat idle or private vehicle');
-            if (ride.procession) { r.model.helgenProcession = true; seated = false; }
             r.mounted = true;
             r.model.helgenSeat = true;
             // A script reload can retire every remote reference while leaving PlayerRef alive.
@@ -228,7 +256,7 @@ export class HelgenSeats {
             actor.stopTranslation();
             actor.clearKeepOffsetFromActor();
             actor.setVehicle(vehicle);
-            if (!actor.playIdle(idle)) throw Error('Engine refused the prisoner seat idle');
+            if (!actor.playIdle(idle) && !ride.procession) throw Error('Engine refused the prisoner seat idle');
         }
         return seated;
     }
@@ -286,7 +314,7 @@ export class HelgenSeats {
             if (observed !== 0) { p.hidden = undefined; continue; }
             this.sp.NetImmerse.setNodeScale(npc,rootNode,p.hidden.scale,false);
         }
-        if (ride.prisoners.every(p => !p.hidden)) this.ride = undefined;
+        if (ride.prisoners.every(p => !p.hidden)) { ride.endPeace?.(); this.ride = undefined; }
     }
 
     private detach(actor: Actor, resetIdle: boolean): void {

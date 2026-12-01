@@ -27,6 +27,7 @@ export interface ProcessionControl {
 }
 export interface SeatControl {
     pendingSeat?(): string | undefined;
+    seatDetails?(): string | undefined;
     halt(): void;
     ready(): boolean;
     release(arrived: boolean, displaced?:DisplacedRider[]): void;
@@ -94,7 +95,7 @@ export class HelgenCartRenderer {
     constructor(private acquire: (owner: number, copies: number[], epoch: string, seats: CartSeat[], version: CartVersion, procession?: Procession) =>
         AcquiredCarts | 'pending' | undefined,
         private send: (packet: Record<string,unknown>) => void, private now = () => Date.now(),
-        private issue: (reason: string) => void = () => {}) {}
+        private issue: (reason: string, details?:string) => void = () => {}) {}
 
     reset(arrived = false, displaced?:DisplacedRider[]): void {
         const s = this.session;
@@ -235,6 +236,6 @@ export class HelgenCartRenderer {
                 s.next = undefined;
                 s.controls.forEach((control,i) => control.apply(poses[i]));
             }
-        } catch (error) { this.reset(); this.report(s,'failed'); this.issue(String(error)); }
+        } catch (error) { this.reset(); this.report(s,'failed'); this.issue(error instanceof Error ? error.message : String(error),s.seats.seatDetails?.()); }
     }
 }

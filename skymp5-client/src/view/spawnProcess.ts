@@ -23,6 +23,7 @@ export class SpawnProcess {
     rotation?: NiPoint3,
     private isDead = false,
     private noFavorAllowed = false,
+    private processionNpc?: () => boolean,
   ) {
     const position = [...pos] as NiPoint3;
     this.position = position;
@@ -39,7 +40,11 @@ export class SpawnProcess {
     if (this.aiCaptured) return;
     this.aiCaptured = true;
     const actor = Actor.from(this.resolve());
-    if (actor) { this.originalAI = actor.isAIEnabled(); actor.enableAI(false); }
+    if (actor) {
+      this.originalAI = actor.isAIEnabled();
+      actor.enableAI(false);
+      if (this.processionNpc?.()) this.lifetime.setProcessionPeace(this.reference,actor,true);
+    }
   }
 
   private resolve(): ObjectReference {
@@ -101,7 +106,12 @@ export class SpawnProcess {
     }, () => {
       if (this.stableSamples >= 2) this.lifetime.enqueue(this.reference, () => {
         const actor = Actor.from(this.resolve());
-        if (actor && this.originalAI !== undefined) actor.enableAI(this.originalAI);
+        if (actor && this.originalAI !== undefined) {
+          if (this.reference.processionPeace) this.reference.processionPeace.nextCheck=0;
+          if (this.reference.processionPeace || this.processionNpc?.())
+            this.lifetime.setProcessionPeace(this.reference,actor,this.processionNpc?.() === true);
+          actor.enableAI(this.originalAI);
+        }
       }, () => {
         const actor = Actor.from(this.resolve());
         if (actor && this.originalAI !== undefined && actor.isAIEnabled() !== this.originalAI)

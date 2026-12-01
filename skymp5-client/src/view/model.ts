@@ -11,6 +11,7 @@ export interface FormModel extends CreateActorMessageAdditionalProps, CreateActo
   // A server-assigned cart seat currently owns this actor's rendered movement and idle.
   helgenSeat?: true;
   helgenProcession?: true;
+  helgenProcessionNpc?: boolean;
   campaignFactions?: CampaignFactionRank[];
   idx?: number;
   movement?: Movement;

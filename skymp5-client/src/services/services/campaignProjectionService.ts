@@ -356,8 +356,8 @@ export class CampaignProjectionService extends ClientListener {
         catch (error) { logError(this,'Writing the campaign diagnostic failed',error); }
     }
 
-    private showTransitionIssue(message: string): void {
-        this.reportTransition(message);
+    private showTransitionIssue(message: string, details?:string): void {
+        this.reportTransition(details ? message+' '+details : message);
         // The main menu has CEF and tick events but no gameplay updates for Papyrus HUD calls.
         try {
             this.sp.browser.executeJavaScript(`(function(message) {
@@ -383,7 +383,7 @@ export class CampaignProjectionService extends ClientListener {
         const carts = new HelgenCartRenderer((...args) => engine.acquireHelgenCarts(...args),
             packet => controller.emitter.emit('sendMessage',{message:{
                 t:MsgType.CustomPacket,contentJsonDump:JSON.stringify(packet),
-            }, reliability:'reliable'}), () => Date.now(), reason => this.showTransitionIssue('Wagon boarding ended. '+reason));
+            }, reliability:'reliable'}), () => Date.now(), (reason,details) => this.showTransitionIssue('Wagon boarding ended. '+reason,details));
         this.coordinator = new WorldProjectionCoordinator(engine, {
             block: epoch => {
                 cartPackets.length = 0; carts.reset();

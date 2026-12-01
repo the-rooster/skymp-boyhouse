@@ -491,6 +491,8 @@ function engineFixture(options = {}) {
       getPositionX() { valid(); return state.x || 0; }, getPositionY() { valid(); return state.y || 0; },
       clearLookAt() { valid(); calls.push(['clear-look', id]); },
       getCombatTarget() { valid(); return null; },
+      isInCombat() { valid(); return !!state.combat; }, isWeaponDrawn() { valid(); return !!state.drawn; },
+      stopCombat() { valid(); state.combat=false; }, sheatheWeapon() { valid(); state.drawn=false; },
       tetherToHorse(horse) { valid(); state.horse = horse?.getFormID() ?? 0; },
       translateTo(x,y,z,pitch,roll,yaw,speed) { valid(); assert.ok(speed>0);
         if (!state.frozen) Object.assign(state,{x,y,z,pitch,roll,yaw}); },
@@ -658,12 +660,12 @@ async function helgenSeatFixture(isHost, production = false, partySize = 2) {
       cart:i===0?1:i<4?0:2+Math.floor((i-4)/4)})));
   }
   const {HelgenCartRenderer} = load('campaign/helgenCartRenderer.ts',{});
-  const clock = {now:1000};
+  const clock = {now:1000}, issues=[];
   const sent = [], renderer = new HelgenCartRenderer((...args) => f.engine.acquireHelgenCarts(...args),
-    p => sent.push(p),() => clock.now);
+    p => sent.push(p),() => clock.now,(...args)=>issues.push(args));
   const packet = (op,fields={}) => renderer.packet({customPacketType:'boyhouse.helgenCart',version:2,
     epoch,run:'b'.repeat(32),op,...fields},epoch);
-  return {f,owner,world,seats,copies,locals,prisoner,otherLocal,epoch,renderer,clock,packet,sent,peers};
+  return {f,owner,world,seats,copies,locals,prisoner,otherLocal,epoch,renderer,clock,packet,sent,peers,issues};
 }
 
 test('private cart host and guest leases scope native work to real handles and restore keyframed poses', async () => {
@@ -781,6 +783,25 @@ test('moving Helgen uses both draft horses, driver and passenger idles on every 
     assert.equal(f.forms.get(placed.get(0x654f6)).idle,0x7592f);
     assert.ok(world.forms.filter(Boolean).every(form=>!form.helgenProcession));
   }
+});
+
+test('a fighting carriage passenger must put their weapon away and visibly sit before the party departs',async()=>{
+  const h=await movingHelgenFixture(true), ulfric=h.f.forms.get(h.placed.get(0x1b131));
+  Object.assign(ulfric,{combat:true,drawn:true,standing:true});
+  await h.begin();
+  assert.equal(ulfric.combat,false); assert.equal(ulfric.drawn,false);
+  assert.equal(h.sent.some(p=>p.op==='ready'),false);
+  // The first boarding update cleared combat; subject is still standing after native PlayIdle.
+  const ride=h.f.engine.seats.ride, rider=ride.riders.find(r=>r.role==='Ulfric');
+  rider.nextAttempt=0; h.tick();
+  assert.equal(ulfric.idle,0x106ae3); assert.equal(h.sent.some(p=>p.op==='ready'),false);
+  ulfric.vehicle=0; ulfric.standing=false; rider.nextAttempt=0;
+  h.tick(); h.tick();
+  assert.equal(ulfric.vehicle,h.locals[1]); assert.equal(h.sent.at(-1).op,'ready');
+  ulfric.standing=true; h.tick(); h.clock.now+=9000; h.tick();
+  assert.equal(h.sent.at(-1).op,'failed');
+  assert.match(h.issues.at(-1)[0],/Ulfric was still standing in wagon 2/);
+  assert.doesNotMatch(h.issues.at(-1)[0],/0x/); assert.match(h.issues.at(-1)[1],/actor=0x.*state=0/);
 });
 
 test('all moving party sizes fill the two original carriages and unique overflow teams with no phantom passengers',()=>{

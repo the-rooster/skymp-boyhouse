@@ -107,6 +107,7 @@ export class SendInputsService extends ClientListener {
 
         targets.forEach((target) => {
             const targetFormModel = target ? this.getForm(target, world) : this.getForm(undefined, world);
+            if (targetFormModel?.helgenProcessionNpc) return;
             if (!targetFormModel?.helgenProcession) this.sendMovement(target, targetFormModel);
             if (!targetFormModel?.helgenSeat) this.sendAnimation(target);
             this.sendEquipment(target);

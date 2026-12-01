@@ -55,10 +55,11 @@ export function prepareProcession(sp:Sp, data:Procession, target:WorldProjection
         return {id:local,model:form,resolve};
     };
     const horses = data.teams.map((t,i) => bind(t.horse,[0xb9df2,0xbb971][i],0xb9e1d));
-    const cast:CastRider[] = data.teams.map((t,i) => ({...bind(t.driver,[0x654f5,0x654f6][i],0x47cba),cart:i,slot:4}));
+    const cast:CastRider[] = data.teams.map((t,i) => ({...bind(t.driver,[0x654f5,0x654f6][i],0x47cba),cart:i,slot:4,role:'The Imperial driver'}));
     for (const rider of data.cast) {
         const [original,base] = passengers[rider.cart!][rider.slot];
-        cast.push({...bind(rider.actor,original,base),cart:rider.cart!,slot:rider.slot});
+        const role = rider.cart === 1 ? ['','Lokir','Ralof','Ulfric'][rider.slot] : 'The Stormcloak prisoner';
+        cast.push({...bind(rider.actor,original,base),cart:rider.cart!,slot:rider.slot,role});
     }
     const active = new Set<number>();
     const walking = new Set<number>();

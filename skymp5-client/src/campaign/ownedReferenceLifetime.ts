@@ -47,6 +47,7 @@ export interface OwnedReference {
     readonly generation: number;
     retired: boolean;
     sceneLook?: boolean;
+    processionPeace?: {aggression:number; assistance:number; nextCheck:number;};
     cartMotion?: boolean;
     sceneFacing?: SceneFacing;
     // Most recent ordinary movement intent for this specific native lifetime.
@@ -107,6 +108,40 @@ export class OwnedReferenceLifetime {
 
     isCurrent(reference: OwnedReference): boolean {
         return this.contains(reference) && !reference.retired;
+    }
+
+    // These are additive, reference-local actor value modifiers. Undo our exact
+    // contribution so spell/quest changes during the ride survive cleanup.
+    setProcessionPeace(ref:OwnedReference, actor:import('skyrimPlatform').Actor, enabled:boolean):void {
+        if (!this.contains(ref) || this.adapter.identity(ref.id) !== ref.handle ||
+            actor.getFormID() !== ref.id || (enabled && ref.retired)) return;
+        let held = ref.processionPeace;
+        if (!enabled) {
+            if (!held) return;
+            if (held.aggression) { actor.modActorValue('Aggression',-held.aggression); held.aggression=0; }
+            if (held.assistance) { actor.modActorValue('Assistance',-held.assistance); held.assistance=0; }
+            delete ref.processionPeace;
+            return;
+        }
+        const initial = !held;
+        if (!held) held = ref.processionPeace = {aggression:0,assistance:0,nextCheck:0};
+        if (Date.now() < held.nextCheck) return;
+        held.nextCheck=Date.now()+200;
+        const aggression = actor.getActorValue('Aggression'), assistance = actor.getActorValue('Assistance');
+        if (![aggression,assistance].every(Number.isFinite)) throw Error('Invalid carriage actor disposition');
+        // Some actor values are clamped to zero on read. Recheck positive
+        // values as the disabled spawn acquires its real AI data and effects.
+        if (aggression > 0 || (initial && aggression === 0)) {
+            const delta = -1-aggression;
+            actor.modActorValue('Aggression',delta);
+            held.aggression+=delta;
+        }
+        if (assistance > 0) {
+            actor.modActorValue('Assistance',-assistance);
+            held.assistance-=assistance;
+        }
+        if (actor.isInCombat() || actor.getCombatTarget()) actor.stopCombat();
+        if (actor.isWeaponDrawn()) actor.sheatheWeapon();
     }
 
     enqueue(reference: OwnedReference, run: ReferenceWork['run'], complete?: ReferenceWork['complete']): boolean {

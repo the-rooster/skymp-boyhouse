@@ -55,6 +55,11 @@ function fixture(count = 1) {
       isDead() { valid(); return !!forms.get(formId).dead; },
       is3DLoaded() { valid(); return forms.get(formId).loaded !== false; },
       isAIEnabled() { valid(); return forms.get(formId).ai !== false; },
+      getActorValue(name) { valid(); return forms.get(formId)[name] || 0; },
+      modActorValue(name,delta) { valid(); const f=forms.get(formId); f[name]=(f[name]||0)+delta; calls.push([name,delta,f.ai]); },
+      isInCombat() { valid(); return !!forms.get(formId).combat; }, getCombatTarget() { valid(); return null; },
+      stopCombat() { valid(); forms.get(formId).combat=false; }, isWeaponDrawn() { valid(); return !!forms.get(formId).drawn; },
+      sheatheWeapon() { valid(); forms.get(formId).drawn=false; },
       enableAI(enabled) { valid(); forms.get(formId).ai = enabled; },
       getPositionX() { valid(); return forms.get(formId).position?.[0] || 0; },
       getPositionY() { valid(); return forms.get(formId).position?.[1] || 0; },
@@ -85,8 +90,8 @@ function fixture(count = 1) {
   }, { Date: { now: () => now } });
   return { lifetime, adapter, forms, calls, jobs, errors, released, work, sp,
     tick() { ++frame; lifetime.update(); },
-    spawn(reference, complete, appearance = null, rotation, dead = false, noFavor = false) {
-      new SpawnProcess(appearance, [1, 2, 3], reference, lifetime, complete, rotation, dead, noFavor);
+    spawn(reference, complete, appearance = null, rotation, dead = false, noFavor = false, processionNpc) {
+      new SpawnProcess(appearance, [1, 2, 3], reference, lifetime, complete, rotation, dead, noFavor, processionNpc);
     },
     advance(ms) { now += ms; },
     async drain(limit = 20) {
@@ -104,6 +109,33 @@ function fixture(count = 1) {
     },
   };
 }
+
+test('temporary procession NPCs become calm before enable and AI resume, and restore only owned modifiers',async()=>{
+  const f=fixture(2), actor=f.forms.get(id), outsider=f.forms.get(id+1);
+  Object.assign(actor,{Aggression:2,Assistance:1,combat:true,drawn:true,dead:false});
+  Object.assign(outsider,{Aggression:2,Assistance:1,combat:true,drawn:true,dead:false});
+  const lease=f.lifetime.claim(id), normal=f.lifetime.claim(id+1);
+  let marked=true,complete=false;
+  f.spawn(lease,()=>{complete=true;},null,[0,0,90],false,false,()=>marked);
+  f.spawn(normal,()=>{},null,[0,0,90],false,false,()=>false);
+  f.tick();
+  assert.equal(actor.disabled,true); assert.equal(actor.ai,false); assert.equal(actor.Aggression,-1);
+  assert.equal(actor.Assistance,0); assert.equal(actor.combat,false); assert.equal(actor.drawn,false);
+  assert.equal(outsider.Aggression,2); assert.equal(outsider.combat,true);
+  actor.Aggression+=3; actor.combat=true; actor.drawn=true;
+  await f.drain(55);
+  assert.equal(complete,true); assert.equal(actor.ai,true); assert.equal(actor.Aggression,-1);
+  assert.equal(actor.combat,false); assert.equal(actor.drawn,false);
+  marked=false;
+  f.lifetime.setProcessionPeace(lease,f.sp.Game.getFormEx(id),marked);
+  assert.equal(actor.Aggression,5); assert.equal(actor.Assistance,1);
+  assert.equal(lease.processionPeace,undefined);
+  assert.equal(outsider.combat,true);
+  f.lifetime.setProcessionPeace(lease,f.sp.Game.getFormEx(id),true);
+  actor.handle+=500; actor.Aggression=55;
+  f.lifetime.setProcessionPeace(lease,f.sp.Game.getFormEx(id),false);
+  assert.equal(actor.Aggression,55,'reused FormID must not receive the previous modifier');
+});
 
 test('a projected favor restriction is installed before enabling its temporary copy', async () => {
   const f = fixture(2);
