@@ -12,6 +12,8 @@ In the native verification container, run `node misc/boyhouse/protocol-smoke.cjs
 
 ### Shared Helgen development
 
+A Windows Skyrim SE client joined the persistent server through **Start at Helgen**, named its character, occupied a wagon seat, dismounted and reached the shared road. After closing Skyrim and reconnecting on the same profile, **Continue campaign** resumed the character at the recorded road position without reopening character creation or boarding it again. The party and interrupted-boarding checks above use native network clients.
+
 The original stage 10 fragment enables the lead horse. Both carts and three other horses follow it. Stage 12 tethers each cart to its horse and assigns ten riders. Each horse follows five authored patrol packages. The final package callbacks advance MQ101 to stages 41 and 39 respectively.
 
 The following isolated checks exercise different parts of the opening using the installed masters.
