@@ -68,7 +68,8 @@ test('native launch requires a bound offer, title readiness and authenticated al
   assert.equal(f.validOffer({...offer,party:[...offer.party,offer.party[0]]}),false);
   assert.equal(f.validOffer({...offer,party:Array.from({length:5},(_,i)=>({id:i+1,name:'P'}))}),false);
   const convoy=Array.from({length:32},(_,i)=>({id:i+1,name:'P'}));
-  assert.equal(f.validOffer({...offer,overflow:true,party:convoy}),true);
+  assert.equal(f.validOffer({...offer,overflow:true,party:convoy}),false);
+  assert.equal(f.validOffer({...offer,overflow:true,visualOverflow:true,party:convoy}),true);
   assert.equal(f.validOffer({...offer,overflow:true}),false);
   assert.equal(f.validOffer({...offer,overflow:true,party:[...convoy,{id:33,name:'X'}]}),false);
   f.ready();assert.deepEqual(f.sent.map(s=>s.op),['ready']);

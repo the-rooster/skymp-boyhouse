@@ -3,7 +3,7 @@ import type { Sp } from '../services/services/clientListener';
 import type { HelgenSample } from './nativeHelgenPeers';
 
 interface Enemy { alias:number; base:number; branch:number; }
-interface Fight { id:number; handle:number; engaged:boolean; reported:boolean; next:number; }
+interface Fight { id:number; handle:number; engaged:boolean; reported:boolean; requested:boolean; confirmed:boolean; next:number; }
 
 const enemies:Enemy[] = require('../../../skymp5-server/ts/campaign/nativeHelgenEncounterAliases.json');
 const keep=0x5de24, mq101=0x3372b, gate=[16,4736,395];
@@ -43,7 +43,7 @@ export class NativeHelgenAliasEncounter {
             if (!inRoom(pos) || Math.hypot(pos[0]-s.pos[0],pos[1]-s.pos[1],pos[2]-s.pos[2])>1800) continue;
             let fight=this.fights.get(row.alias);
             if (!fight || fight.id!==id || fight.handle!==handle) {
-                fight={id,handle,engaged:false,reported:false,next:0}; this.fights.set(row.alias,fight);
+                fight={id,handle,engaged:false,reported:false,requested:false,confirmed:false,next:0}; this.fights.set(row.alias,fight);
             }
             const dead=actor.isDead();
             if (!dead && actor.isInCombat()) {
@@ -53,7 +53,13 @@ export class NativeHelgenAliasEncounter {
             }
             if (!fight.engaged || now<fight.next) continue;
             if (this.accepted.has(row.alias)) {
-                if (!dead) { fight.next=now+1000; actor.kill(null); }
+                if (!dead) {
+                    if (!fight.requested) this.sp.writeLogs('BoyhouseProjection',String(now),'Applying shared Helgen defeat on original alias '+row.alias+' ('+id.toString(16)+').');
+                    fight.requested=true; fight.next=now+1000; actor.kill(null);
+                } else if (fight.requested && !fight.confirmed) {
+                    fight.confirmed=true;
+                    this.sp.writeLogs('BoyhouseProjection',String(now),'Observed the native death after party replay on alias '+row.alias+'.');
+                }
             } else if (dead) {
                 if (!fight.reported) this.sp.writeLogs('BoyhouseProjection',String(now),'Observed the original Helgen fight death on alias '+row.alias+'.');
                 fight.reported=true; fight.next=now+1000; this.send(row.alias,s.branch);

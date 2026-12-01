@@ -13,7 +13,7 @@ import { ClientListener, CombinedController, Sp } from './clientListener';
 const channel = 'boyhouse.nativeHelgen';
 const key = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
 type Offer = {run:string; token:string; checkpointKey:string; self:number; leader:number; party:PartyMember[];
-    resume:boolean; checkpoint:number; overflow?:boolean; adoptionAck?:boolean; aliasEncounters?:boolean; namingHeartbeat?:boolean; namingRendezvous?:boolean; namingReleased?:boolean; named?:boolean};
+    resume:boolean; checkpoint:number; overflow?:boolean; visualOverflow?:boolean; adoptionAck?:boolean; aliasEncounters?:boolean; namingHeartbeat?:boolean; namingRendezvous?:boolean; namingReleased?:boolean; named?:boolean};
 export function validOffer(p: Offer): boolean {
     if (!key(p.run) || !key(p.token) || !key(p.checkpointKey) || typeof p.resume !== 'boolean' ||
         (p.namingRendezvous !== undefined && (p.namingRendezvous !== true || !Array.isArray(p.party) || p.party.length<2 ||
@@ -23,7 +23,8 @@ export function validOffer(p: Offer): boolean {
         (p.adoptionAck !== undefined && typeof p.adoptionAck !== 'boolean') ||
         !Number.isInteger(p.checkpoint) || p.checkpoint < 0 || p.checkpoint > 4 ||
         !Array.isArray(p.party) || p.party.length < 1 || p.party.length > (p.overflow === true ? 32 : 4) ||
-        (p.overflow !== undefined && (p.overflow !== true || p.party.length <= 4))) return false;
+        (p.overflow !== undefined && (p.overflow !== true || p.party.length <= 4 || p.visualOverflow !== true)) ||
+        (p.visualOverflow !== undefined && (p.visualOverflow!==true || p.overflow!==true))) return false;
     const ids = new Set<number>();
     for (const m of p.party) {
         if (!m || !Number.isSafeInteger(m.id) || m.id < 1 || m.id > 32 || ids.has(m.id) ||
