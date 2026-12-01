@@ -208,3 +208,29 @@ test("campaign journal HUD uses local objective text and drops a stale party upd
   deliver(4, {20:{...visible,failed:true}}); emitter.emit('campaignProjectionPending'); frame.emit('update');
   assert.equal(notices.length, 3);
 });
+
+test('resuming Helgen directly cancels the login watchdog before the first shared actor', () => {
+  const { AuthService } = load('authService.ts', {
+    crypto: require('node:crypto'), fs: {}, '../../features/authModel': {},
+    '../../lib/functionInfo': {}, './clientListener': { ClientListener: class {} },
+    skyrimPlatform: {}, './timersService': {}, '../../logging': { logTrace() {} },
+    './networkingService': {}, '../../messages': {}, './settingsService': {},
+  });
+  const emitter = new EventEmitter(), frames = new EventEmitter();
+  let reconnects = 0;
+  const auth = new AuthService({ browser: {} }, {
+    emitter, on: frames.on.bind(frames), once: frames.once.bind(frames),
+    lookupListener: () => ({ reconnect() { ++reconnects; } }),
+  });
+  frames.emit('update');
+  auth.loggingStartMoment = Date.now() - 16000;
+  emitter.emit('nativeHelgenChanged', true);
+  frames.emit('tick');
+  assert.equal(reconnects, 0);
+  assert.equal(auth.loggingStartMoment, 0);
+
+  auth.loggingStartMoment = Date.now() - 16000;
+  emitter.emit('nativeHelgenChanged', false);
+  frames.emit('tick');
+  assert.equal(reconnects, 1);
+});

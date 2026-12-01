@@ -118,14 +118,17 @@ export class AuthService extends ClientListener {
     this.controller.emitter.on("browserWindowLoaded", (e) => this.onBrowserWindowLoaded(e));
     this.controller.emitter.on("createActorMessage", (e) => this.onCreateActorMessage(e));
     this.controller.emitter.on("connectionAccepted", () => this.handleConnectionAccepted());
-    this.controller.emitter.on("campaignLobbyChanged", open => {
-      if (open) {
-        // Admission is complete. Waiting for the rest of the party can take minutes.
-        this.clearAuthWidgets();
-        this.loggingStartMoment = 0;
-        this.authAttemptProgressIndicator = false;
-      }
-    });
+    // A player resuming the original opening is admitted directly into the
+    // quest with no lobby or replicated player actor. The validated offer
+    // completes login just as opening the ordinary campaign lobby does.
+    const onCampaignAdmission = (active: boolean) => {
+      if (!active) return;
+      this.clearAuthWidgets();
+      this.loggingStartMoment = 0;
+      this.authAttemptProgressIndicator = false;
+    };
+    this.controller.emitter.on("campaignLobbyChanged", onCampaignAdmission);
+    this.controller.emitter.on("nativeHelgenChanged", onCampaignAdmission);
     this.controller.emitter.on("connectionDenied", (e) => this.handleConnectionDenied(e));
     this.controller.emitter.on("customPacketMessage", (e) => this.onCustomPacketMessage(e));
     this.controller.on("browserMessage", (e) => this.onBrowserMessage(e));
