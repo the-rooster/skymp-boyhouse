@@ -129,7 +129,7 @@ test("a released procession advances only from server time and waits for each ri
   const group=boarding.groups.get(first), rig=group.rig;
   group.phase="boarding";
   const copies=rig.bindings;
-  const views=members.map((actor,i)=>({release:{token:"token"+i,helgenCartVersion:2,helgenProcessionVersion:1},
+  const views=members.map((actor,i)=>({release:{token:"token"+i,helgenCartVersion:2,helgenProcessionVersion:2},
     manifest:{actor,campaignOwner:first,instance:phase,identity:"b".repeat(32),
       references:refs.map((r,j)=>({...r,copy:copies[j]}))}}));
   let now=500, enabled=true;
@@ -141,6 +141,10 @@ test("a released procession advances only from server time and waits for each ri
     enabledPrivateReference:()=>enabled,send:(user,msg)=>events.push({user,...msg}),
     move:(owner,rows)=>{assert.equal(owner,first);writes.push(rows);}
   },()=>now);
+  views[1].release.helgenProcessionVersion=1;
+  assert.throws(()=>motion.begin(first),/seat-compatible/);
+  assert.deepEqual(events,[]);
+  views[1].release.helgenProcessionVersion=2;
   const lease=motion.begin(first);
   const {run,teams,cast,seats}=events[0];
   assert.equal(events[0].version,4);

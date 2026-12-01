@@ -51,6 +51,23 @@ function fixture(count = 1) {
     advance: ms => now += ms, reads: () => reads };
 }
 
+test("moving wagon capability is tied to the connection and does not prevent older world projections", () => {
+  for (const [seats,procession,admitted] of [[2,1,false],[2,2,true],[2,"2",false],[2,3,false],[1,2,false]]) {
+    const f = fixture(0);
+    const hello = {action:"hello",protocolVersion:2,sessionId:"session",helgenCartVersion:seats,helgenProcessionVersion:procession};
+    f.feed.packet(0,hello);
+    f.feed.packet(0,{...hello,helgenCartVersion:2,helgenProcessionVersion:2});
+    assert.equal(f.feed.supportsHelgenProcession(0),admitted);
+    f.deliver();
+    f.feed.packet(0,f.replica.applied(f.replica.version));
+    f.deliver();
+    assert.equal(f.replica.ready,true);
+    assert.equal(f.feed.releasedProjection(0).release.helgenProcessionVersion,admitted ? 2 : 0);
+    f.feed.disconnect(0);
+    assert.equal(f.feed.supportsHelgenProcession(0),false);
+  }
+});
+
 test("only a true optional favor prohibition extends a projected reference", () => {
   const valid = fixture(2);
   valid.data.get(0).references[0].noFavorAllowed = true;

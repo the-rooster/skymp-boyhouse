@@ -3,6 +3,8 @@
 const TYPE = "boyhouse.projection";
 const CHUNK_SIZE = 128;
 const BASELINE_CHUNK_SIZE = 16384;
+// Version 2 supports native crew pacification and verifies draft horse alignment.
+const HELGEN_PROCESSION_VERSION = 2;
 
 // The connection owns the acknowledgement. Neither a supplied actor ID nor an
 // old connection's nonce can release another character's gameplay gate.
@@ -24,7 +26,7 @@ class ProjectionFeed {
   disconnect(user) { this.users.delete(user); }
 
   supportsHelgenConvoy(user) { return this.users.get(user)?.helgenConvoyVersion === 1; }
-  supportsHelgenProcession(user) { return this.users.get(user)?.helgenProcessionVersion === 1; }
+  supportsHelgenProcession(user) { return this.users.get(user)?.helgenProcessionVersion === HELGEN_PROCESSION_VERSION; }
   supportsHelgenSeats(user) { return this.users.get(user)?.helgenCartVersion === 2; }
 
   holdLobby(user, waiting) {
@@ -307,7 +309,8 @@ class ProjectionFeed {
         state.scenePhaseVersion = packet.scenePhaseVersion === 2 ? 2 : 0;
         state.sceneFacingVersion = state.scenePhaseVersion === 2 && packet.sceneFacingVersion === 1 ? 1 : 0;
         state.helgenCartVersion = packet.helgenCartVersion === 2 ? 2 : 0;
-        state.helgenProcessionVersion = state.helgenCartVersion === 2 && packet.helgenProcessionVersion === 1 ? 1 : 0;
+        state.helgenProcessionVersion = state.helgenCartVersion === 2 && packet.helgenProcessionVersion === HELGEN_PROCESSION_VERSION
+          ? HELGEN_PROCESSION_VERSION : 0;
         state.helgenConvoyVersion = state.helgenCartVersion === 2 && packet.helgenConvoyVersion === 1 ? 1 : 0;
         state.playerDialogueVersion = packet.playerDialogueVersion === 2 ? 2 : 0;
         state.sharedDialogueVersion = packet.sharedDialogueVersion === 1 ? 1 : 0;
@@ -386,4 +389,4 @@ class ProjectionFeed {
   }
 }
 
-module.exports = { ProjectionFeed };
+module.exports = { ProjectionFeed, HELGEN_PROCESSION_VERSION };

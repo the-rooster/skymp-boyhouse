@@ -8,7 +8,7 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
   const onboarding = process.env.BOYHOUSE_FIRST_JOIN_TEST;
   const size = rehearsal || onboarding === "convoy" ? Number(process.env.BOYHOUSE_WAGON_PARTY || 2) : ["return","interrupt","cancel"].includes(onboarding) ? 1 : 2;
   const players = [];
-  async function join(profile) {
+  async function join(profile, processionVersion = 2) {
     const bot = server.createBot(true);
     await sleep(50);
     const session = "lobby-smoke-" + profile;
@@ -17,7 +17,7 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
     players.push(p);
     packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session,
       ...(rehearsal || onboarding ? {helgenCartVersion:2, ...(size > 4 ? {helgenConvoyVersion:1} : {})} : {}),
-      ...(onboarding ? {helgenProcessionVersion:1} : {}) });
+      ...(onboarding ? {helgenProcessionVersion:processionVersion} : {}) });
     packet(bot, { customPacketType: "loginWithSkympIo", gameData: { profileId: profile } });
     return p;
   }
@@ -57,12 +57,25 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
   }
   const party = [];
   const firstProfile = onboarding === "cancel" ? 52040 : 52001;
-  for (let i=0; i<size; i++) party.push(await join(onboarding === "mixed" && i === 1 ? 52003 : firstProfile+i));
+  for (let i=0; i<size; i++) {
+    const veteran = i === 0 && ["return","mixed"].includes(onboarding);
+    party.push(await join(onboarding === "mixed" && i === 1 ? 52003 : firstProfile+i, veteran ? 1 : 2));
+  }
   const leader = party[0], guest = party[1];
-  const bystander = size < 32 ? await join(52999) : undefined;
+  const bystander = size < 32 ? await join(52999,1) : undefined;
   await until("complete lobby rosters", () => players.every(p => p.state?.players.length === players.length));
   const held = p => !server.getUserActor(p.user) && server.getGameplayBlocked(p.user);
   assert.ok(players.every(held));
+  if (onboarding === "first" && bystander) {
+    act(bystander,"ready",{ready:true});
+    await until("previous client ready in lobby",() => bystander.state.players.some(p => p.id===bystander.state.self && p.ready));
+    act(bystander,"explore");
+    await until("previous client told to update before first ride",() => bystander.errors.includes("Each new rider needs the current Boyhouse wagon client."));
+    assert.ok(held(bystander));
+    assert.equal(bystander.departed,undefined);
+    act(bystander,"ready",{ready:false});
+    await until("previous rider stays in the lobby",() => bystander.state.players.every(p => !p.ready));
+  }
   if (!onboarding) assert.equal(leader.state.openingAvailable, false);
   assert.equal(leader.state.wagonRehearsal === true, rehearsal);
   const newLeader = ["first","interrupt","convoy","cancel"].includes(onboarding);

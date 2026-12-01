@@ -1,5 +1,6 @@
 "use strict";
 
+const { HELGEN_PROCESSION_VERSION } = require("./projectionFeed");
 const { randomBytes } = require("node:crypto");
 const {frameRows,landingAt} = require("./helgenProcession");
 const carts = [
@@ -117,7 +118,7 @@ class HelgenCartMotion {
       const m = view?.manifest;
       if (!m || m.actor !== actor || m.campaignOwner !== owner || m.instance !== instance ||
           !/^[a-f0-9]{32}$/.test(m.identity) || view.release.helgenCartVersion !== 2 ||
-          (rig ? view.release.helgenProcessionVersion !== 1 : convoy && view.release.helgenConvoyVersion !== 1))
+          (rig ? view.release.helgenProcessionVersion !== HELGEN_PROCESSION_VERSION : convoy && view.release.helgenConvoyVersion !== 1))
         throw Error("Each rider needs a released, seat-compatible private projection");
       const bindings = privateBindings(m, required);
       if (rig && bindings.some((id,i) => id !== rig.bindings[i])) throw Error("Procession projection differs from its staged cast");

@@ -50,7 +50,11 @@ export class WorldProjectionCoordinator {
         try {
             this.transport.block(); this.engine.cancel();
             this.transport.send({ customPacketType: 'boyhouse.projection', protocolVersion: 2,
-                action: 'hello', ...(this.engine.supportsHelgenCart ? {helgenCartVersion: 2, helgenConvoyVersion: 1, ...(this.engine.supportsHelgenProcession ? {helgenProcessionVersion:1} : {})} : {}), scenePhaseVersion: 2, playerDialogueVersion: 2, linkedDialogueVersion: 1, ...(this.engine.supportsSharedDialogue ? {sharedDialogueVersion: 1} : {}), ...(this.engine.supportsSceneFacing ? {sceneFacingVersion: 1} : {}), sessionId: session });
+                action: 'hello', sessionId: session, scenePhaseVersion: 2, playerDialogueVersion: 2, linkedDialogueVersion: 1,
+                ...(this.engine.supportsHelgenCart ? {helgenCartVersion: 2, helgenConvoyVersion: 1} : {}),
+                ...(this.engine.supportsHelgenCart && this.engine.supportsHelgenProcession ? {helgenProcessionVersion: 2} : {}),
+                ...(this.engine.supportsSharedDialogue ? {sharedDialogueVersion: 1} : {}),
+                ...(this.engine.supportsSceneFacing ? {sceneFacingVersion: 1} : {}) });
         } catch (error) { this.fail(error); }
     }
 

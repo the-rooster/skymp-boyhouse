@@ -91,6 +91,21 @@ function bindingFixture(enabled = true, initiallyConnected = false) {
   };
 }
 
+test('only a client with private seats and native carriage pacification advertises moving wagons', () => {
+  for (const [seats,procession] of [[true,true],[true,false],[false,true]]) {
+    const f = bindingFixture();
+    f.engine.supportsHelgenCart = seats;
+    f.engine.supportsHelgenProcession = procession;
+    f.events.emit('tick');
+    f.connect();
+    const hello = f.sent.find(packet => packet.action === 'hello');
+    assert.equal(hello.helgenProcessionVersion, seats && procession ? 2 : undefined);
+    assert.equal(f.feed.supportsHelgenProcession(0), seats && procession);
+    assert.equal(hello.helgenCartVersion, seats ? 2 : undefined);
+    assert.equal(hello.helgenConvoyVersion, seats ? 1 : undefined);
+  }
+});
+
 test('service bindings subscribe the journal only after real coordinator release and replace its subscription per phase', () => {
   const f = bindingFixture(); f.events.emit('tick'); f.connect();
   assert.equal(f.sent.filter(p => p.customPacketType === 'boyhouse.questJournal').length, 0);
