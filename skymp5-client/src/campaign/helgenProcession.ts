@@ -11,7 +11,7 @@ const passengers = [
     [[0x654ed,0xf778f],[0x654f0,0xcd6bd],[0x654ef,0x1098a1],[0x654ee,0xcd6bc]],
     [[],[0x654fb,0x4679a],[0x2bf9e,0x2bf9d],[0x1b131,0x1414d]],
 ];
-interface NativeActor { id:number; model:FormModel; resolve():Actor|null; }
+interface NativeActor { id:number; handle:number; model:FormModel; resolve():Actor|null; }
 
 function distance(ref:ObjectReference, pose:CartPose):number {
     return Math.hypot(ref.getPositionX()-pose[0][0],ref.getPositionY()-pose[0][1],ref.getPositionZ()-pose[0][2]);
@@ -40,6 +40,7 @@ export function prepareProcession(sp:Sp, data:Procession, target:WorldProjection
         const local = view.getLocalRefrId(copy);
         const form = model.forms.find(f => f?.refrId === copy);
         const lease = owned.state.references.get(local);
+        if (form?.helgenProcessionNpc !== true) throw Error('The server did not identify a private carriage actor before boarding.');
         if (!form || form.baseId !== base || !lease || local < 0xff000000 || form.helgenSeat)
             throw Error('Missing private carriage actor '+copy.toString(16));
         const resolve = () => {
@@ -52,7 +53,7 @@ export function prepareProcession(sp:Sp, data:Procession, target:WorldProjection
                 !actor.isDeleted() && actor.is3DLoaded() && actor.getWorldSpace()?.getFormID() === 0x3c ? actor : null;
         };
         if (!resolve()) throw Error('Carriage actor unavailable '+copy.toString(16));
-        return {id:local,model:form,resolve};
+        return {id:local,handle:lease.handle,model:form,resolve};
     };
     const horses = data.teams.map((t,i) => bind(t.horse,[0xb9df2,0xbb971][i],0xb9e1d));
     const cast:CastRider[] = data.teams.map((t,i) => ({...bind(t.driver,[0x654f5,0x654f6][i],0x47cba),cart:i,slot:4,role:'The Imperial driver'}));
@@ -77,6 +78,12 @@ export function prepareProcession(sp:Sp, data:Procession, target:WorldProjection
             sp.Debug.sendAnimationEvent(horse,'moveStop');
         }
     };
+    const retryAt:number[] = [];
+    const face = (h:NativeActor, horse:Actor, goal:CartPose) => {
+        const yaw = (goal[1][2]%360+360)%360;
+        if (Math.abs((horse.getAngleZ()-yaw+540)%360-180)>3 && !sp.setSceneActorYaw(h.id,h.handle,yaw))
+            throw Error('The draft horse could not face the road.');
+    };
     const control:ProcessionControl = {
         positioned() { return control.observed(data.poses,data.horsePoses); },
         positionIssue(poses = data.poses, horsePoses = data.horsePoses) {
@@ -97,15 +104,27 @@ export function prepareProcession(sp:Sp, data:Procession, target:WorldProjection
                 if (!horse || !wagon) throw Error('A carriage or horse disappeared on the route');
                 translate(wagon,poses[i]);
                 const travel = translate(horse,horsePoses[i]);
+                face(h,horse,horsePoses[i]);
+                retryAt[i]=Date.now()+350;
                 gait(horse,i,travel*4);
             });
         },
         observed(poses,horsePoses) {
-            return horses.every((h,i) => {
+            let allReached=true;
+            horses.forEach((h,i) => {
                 const horse=h.resolve(), wagon=carts[i]();
                 if (!horse || !wagon) throw Error('A carriage or horse lost its private reference');
-                return reached(wagon,poses[i]) && reached(horse,horsePoses[i]);
+                face(h,horse,horsePoses[i]);
+                const wagonReady = reached(wagon,poses[i]), horseReady = reached(horse,horsePoses[i]);
+                if (wagonReady && horseReady) return;
+                allReached=false;
+                if (Date.now() >= (retryAt[i] ?? 0)) {
+                    retryAt[i]=Date.now()+350;
+                    if (!wagonReady) translate(wagon,poses[i]);
+                    if (!horseReady) translate(horse,horsePoses[i]);
+                }
             });
+            return allReached;
         },
         halt() {
             halted = true;
@@ -133,6 +152,8 @@ export function prepareProcession(sp:Sp, data:Procession, target:WorldProjection
             wagon.tetherToHorse(horse);
             if (!reached(wagon,data.poses[i])) translate(wagon,data.poses[i]);
             if (!reached(horse,data.horsePoses[i])) translate(horse,data.horsePoses[i]);
+            face(h,horse,data.horsePoses[i]);
+            retryAt[i]=Date.now()+350;
         });
     }};
 }

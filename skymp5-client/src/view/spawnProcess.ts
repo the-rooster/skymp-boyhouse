@@ -108,9 +108,15 @@ export class SpawnProcess {
         const actor = Actor.from(this.resolve());
         if (actor && this.originalAI !== undefined) {
           if (this.reference.processionPeace) this.reference.processionPeace.nextCheck=0;
-          if (this.reference.processionPeace || this.processionNpc?.())
-            this.lifetime.setProcessionPeace(this.reference,actor,this.processionNpc?.() === true);
+          const marked = this.processionNpc?.() === true;
+          if (this.reference.processionPeace || marked) this.lifetime.setProcessionPeace(this.reference,actor,marked);
           actor.enableAI(this.originalAI);
+          // Resuming AI can materialize or replace the native AIProcess.
+          // Reapply in the same game update, before the actor can select a target.
+          if (marked && this.originalAI && !this.lifetime.setProcessionPeace(this.reference,actor,true)) {
+            actor.enableAI(false);
+            throw Error('The private carriage actor has no combat guard after AI resume.');
+          }
         }
       }, () => {
         const actor = Actor.from(this.resolve());

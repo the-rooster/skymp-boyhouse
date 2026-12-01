@@ -34,6 +34,8 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         return settings['campaign-helgen-cart-test'] === true || settings['campaign-helgen-wagon-seats'] === true;
     }
 
+    get supportsHelgenProcession():boolean { return typeof this.sp.setCarriageIgnoreCombat === 'function'; }
+
     get supportsSharedDialogue(): boolean {
         return typeof this.sp.getSharedPlayerDialogueResponse === 'function';
     }

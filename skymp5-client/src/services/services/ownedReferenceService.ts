@@ -18,6 +18,10 @@ export class OwnedReferenceService extends ClientListener {
         sp.storage[key] = state;
         this.references = new OwnedReferenceLifetime({
             identity: id => sp.getReferenceHandle(id),
+            ignoreCombat: typeof sp.setCarriageIgnoreCombat === 'function' ?
+                (id,handle,active) => sp.setCarriageIgnoreCombat(id,handle,active) : undefined,
+            reportPeace: (id,previous) => sp.writeLogs('BoyhouseProjection',String(Date.now()),
+                'Private carriage actor 0x'+id.toString(16)+' ignores combat; previous='+previous),
             canStart: id => !controller.lookupListener(NativeReferenceOperationService).operations.isBusy(id) &&
                 (!this.references.state.references.get(id)?.retired ||
                     controller.lookupListener(ActorFactionsService).prepareDisposal(id)),

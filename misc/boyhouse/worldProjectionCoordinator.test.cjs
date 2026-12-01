@@ -719,6 +719,10 @@ test('private cart host and guest leases scope native work to real handles and r
 async function movingHelgenFixture(host) {
   const h=await helgenSeatFixture(host,true);
   const {f,world,copies,locals,peers}=h;
+  f.sp.setSceneActorYaw=(id,handle,yaw)=>{
+    if (f.sp.getReferenceHandle(id)!==handle) return false;
+    f.forms.get(id).yaw=yaw; return true;
+  };
   for (const id of [0x106ae5,0x106ae9,0xb8c4e,0x7592f]) f.forms.set(id,{handle:id,kind:'IDLE'});
   const placed=new Map(), projected=f.view.getProjectedLocalRefrId;
   f.view.getProjectedLocalRefrId=original=>placed.get(original) ?? projected(original);
@@ -727,7 +731,7 @@ async function movingHelgenFixture(host) {
     f.projection.references.push({original,baseId:base,kind:'actor',copy,disabled:false,deleted:false});
     f.forms.set(local,{handle:700+i,base,actor:true,loaded:true,world:60,x:cart,y:40,z:30});
     peers.set(copy,local); placed.set(original,local); f.owned.references.claim(local);
-    world.forms.push({refrId:copy,baseId:base,movement:{worldOrCell:60}});
+    world.forms.push({refrId:copy,baseId:base,movement:{worldOrCell:60},helgenProcessionNpc:true});
     return copy;
   }
   const teams=[{horse:add(0xb9df2,0xb9e1d,0),driver:add(0x654f5,0x47cba,0)},
@@ -802,6 +806,19 @@ test('a fighting carriage passenger must put their weapon away and visibly sit b
   assert.equal(h.sent.at(-1).op,'failed');
   assert.match(h.issues.at(-1)[0],/Ulfric was still standing in wagon 2/);
   assert.doesNotMatch(h.issues.at(-1)[0],/0x/); assert.match(h.issues.at(-1)[1],/actor=0x.*state=0/);
+});
+
+test('a turned or drifting draft horse is realigned while party members continue boarding',async()=>{
+  const h=await movingHelgenFixture(true), horse=h.f.forms.get(h.placed.get(0xb9df2));
+  h.packet('begin',h.data); await h.f.drain();
+  horse.yaw=90; horse.x=400; horse.frozen=true;
+  h.tick(); h.tick(); h.tick();
+  assert.equal(horse.yaw,0); assert.equal(h.f.forms.get(h.placed.get(0x1b131)).vehicle,h.locals[1]);
+  assert.equal(h.sent.some(p=>p.op==='ready'),false);
+  horse.x=0; h.tick(); assert.equal(h.sent.at(-1).op,'ready');
+  h.drive(); h.packet('pose',{version:4,sequence:1,poses:h.data.poses,horsePoses:h.data.horsePoses});
+  h.tick(); horse.yaw=90; h.tick();
+  assert.equal(horse.yaw,0); assert.equal(h.sent.at(-1).op,'seen');
 });
 
 test('all moving party sizes fill the two original carriages and unique overflow teams with no phantom passengers',()=>{

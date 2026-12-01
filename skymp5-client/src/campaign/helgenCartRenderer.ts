@@ -203,8 +203,8 @@ export class HelgenCartRenderer {
                 throw Error(s.version === 4 ? (s.seats.pendingSeat?.() || s.procession?.positionIssue(s.waiting?.poses,s.waiting?.horsePoses) ||
                     'The carriage did not receive the next server position in time') : 'Carriage authority expired');
             if (!s.controls.every(c => c.ready())) return;
-            if (!s.drive && s.procession && !s.procession.positioned()) return;
-            if (!s.seats.ready()) {
+            const positioned = s.drive || !s.procession || s.procession.positioned();
+            if (!s.seats.ready() || !positioned) {
                 if (s.drive && s.version === 4 && this.now() - s.observedAt! > 5000)
                     throw Error(s.seats.pendingSeat?.() || 'A wagon rider lost their native seat');
                 return;

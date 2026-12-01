@@ -37,6 +37,36 @@ Napi::Value ObjectReferenceApi::GetReferenceHandle(
   return Napi::Number::New(info.Env(), handle);
 }
 
+// Papyrus ModActorValue does not change combat selection for several MQ101
+// actors. Set the process flag used by Ignore Combat packages on the *copy*.
+// The caller retains the previous bit for this verified actor lifetime.
+Napi::Value ObjectReferenceApi::SetCarriageIgnoreCombat(const Napi::CallbackInfo& info)
+{
+  const auto id = NapiHelper::ExtractUInt32(info[0], "refrFormId");
+  const auto handle = NapiHelper::ExtractUInt32(info[1], "handle");
+  const bool ignore = NapiHelper::ExtractBoolean(info[2], "ignore");
+  auto actor = id >= 0xff000000 ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr;
+  if (!REL::Module::IsAE() || REL::Module::get().version() != REL::Version(1, 7, 104, 0) ||
+      !actor || actor->IsDeleted() || !handle || actor->GetHandle().native_handle() != handle ||
+      actor->IsPlayerRef() || !actor->GetActorBase())
+    return info.Env().Undefined();
+  switch (actor->GetActorBase()->GetFormID()) {
+    case 0xB9E1D: case 0x47CBA: case 0xF778F: case 0xCD6BD: case 0x1098A1:
+    case 0xCD6BC: case 0x4679A: case 0x2BF9D: case 0x1414D:
+      break;
+    default:
+      return info.Env().Undefined();
+  }
+  auto process = actor->GetActorRuntimeData().currentProcess;
+  if (!process)
+    return info.Env().Undefined();
+  const bool previous = process->ignoringCombat;
+  process->ignoringCombat = ignore;
+  if (ignore && actor->IsInCombat())
+    actor->StopCombat();
+  return Napi::Boolean::New(info.Env(), previous);
+}
+
 Napi::Value ObjectReferenceApi::SetSceneActorYaw(const Napi::CallbackInfo& info)
 {
   const auto id = NapiHelper::ExtractUInt32(info[0], "refrFormId");

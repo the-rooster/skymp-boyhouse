@@ -32,6 +32,7 @@ interface Rider {
     mounted: boolean;
     attempts?:number;
     nextAttempt?:number;
+    nextDisarm?:number;
     role?:string;
     stopped?: boolean;
     exited?: boolean;
@@ -55,7 +56,6 @@ interface Ride {
     procession?: boolean;
     waitingFor?:string;
     details?:string;
-    endPeace?:()=>void;
     halted?: boolean;
     arrived?: boolean;
     exitDeadline?: number;
@@ -84,9 +84,7 @@ export class HelgenSeats {
             plan[0]?.actor !== target.campaignOwner ||
             model.playerCharacterRefrId !== target.actor)
             throw Error('Invalid party seat roster');
-        const quiet = cast ? model.forms.filter(f => f?.helgenProcessionNpc === true) : [];
-        const ride: Ride = {riders: [], prisoners: [], cart, procession:cast !== undefined,
-            endPeace:() => quiet.forEach(f => { if (f) f.helgenProcessionNpc=false; })};
+        const ride: Ride = {riders: [], prisoners: [], cart, procession:cast !== undefined};
         for (const entry of plan) {
             const seat = seats[entry.slot];
             if (!seat || !this.sp.Idle.from(this.sp.Game.getFormEx(seat.idle)) ||
@@ -221,10 +219,10 @@ export class HelgenSeats {
                 ride.details = 'actor=0x'+r.id.toString(16)+' seat='+seat.letter+' state='+sit+
                     ' combat='+fighting+' drawn='+drawn+' attempts='+(r.attempts ?? 0);
                 if (fighting || drawn) {
-                    if (now >= (r.nextAttempt ?? 0)) {
+                    if (now >= (r.nextDisarm ?? 0)) {
                         if (fighting && r.role) actor.stopCombat();
                         if (drawn) actor.sheatheWeapon();
-                        r.nextAttempt=now+350;
+                        r.nextDisarm=now+350;
                     }
                     continue;
                 }
@@ -314,7 +312,7 @@ export class HelgenSeats {
             if (observed !== 0) { p.hidden = undefined; continue; }
             this.sp.NetImmerse.setNodeScale(npc,rootNode,p.hidden.scale,false);
         }
-        if (ride.prisoners.every(p => !p.hidden)) { ride.endPeace?.(); this.ride = undefined; }
+        if (ride.prisoners.every(p => !p.hidden)) this.ride = undefined;
     }
 
     private detach(actor: Actor, resetIdle: boolean): void {

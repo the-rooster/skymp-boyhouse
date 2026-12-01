@@ -30,6 +30,13 @@ function fixture(count = 1) {
   };
   const adapter = {
     identity: formId => forms.get(formId)?.deleted ? 0 : forms.get(formId)?.handle || 0,
+    ignoreCombat: (formId,handle,active)=>{
+      const f=forms.get(formId); assert.equal(f.handle,handle);
+      if(f.noProcess) return;
+      const previous=!!f.ignoring; f.ignoring=active;
+      if(active) f.combat=false;
+      calls.push(['ignoreCombat',formId,active,f.ai]); return previous;
+    },
     dispose: (formId, handle) => {
       const form = forms.get(formId); assert.equal(form.handle, handle);
       return work('delete', formId, () => { form.deleted = true; });
@@ -110,7 +117,7 @@ function fixture(count = 1) {
   };
 }
 
-test('temporary procession NPCs become calm before enable and AI resume, and restore only owned modifiers',async()=>{
+test('temporary procession NPCs ignore combat before enable and AI resume, restoring only the private process flag',async()=>{
   const f=fixture(2), actor=f.forms.get(id), outsider=f.forms.get(id+1);
   Object.assign(actor,{Aggression:2,Assistance:1,combat:true,drawn:true,dead:false});
   Object.assign(outsider,{Aggression:2,Assistance:1,combat:true,drawn:true,dead:false});
@@ -119,22 +126,22 @@ test('temporary procession NPCs become calm before enable and AI resume, and res
   f.spawn(lease,()=>{complete=true;},null,[0,0,90],false,false,()=>marked);
   f.spawn(normal,()=>{},null,[0,0,90],false,false,()=>false);
   f.tick();
-  assert.equal(actor.disabled,true); assert.equal(actor.ai,false); assert.equal(actor.Aggression,-1);
-  assert.equal(actor.Assistance,0); assert.equal(actor.combat,false); assert.equal(actor.drawn,false);
+  assert.equal(actor.disabled,true); assert.equal(actor.ai,false); assert.equal(actor.ignoring,true); assert.equal(actor.Aggression,2);
+  assert.equal(actor.Assistance,1); assert.equal(actor.combat,false); assert.equal(actor.drawn,false);
   assert.equal(outsider.Aggression,2); assert.equal(outsider.combat,true);
-  actor.Aggression+=3; actor.combat=true; actor.drawn=true;
+  actor.Aggression+=3; actor.ignoring=false; actor.combat=true; actor.drawn=true;
   await f.drain(55);
-  assert.equal(complete,true); assert.equal(actor.ai,true); assert.equal(actor.Aggression,-1);
+  assert.equal(complete,true); assert.equal(actor.ai,true); assert.equal(actor.ignoring,true);
   assert.equal(actor.combat,false); assert.equal(actor.drawn,false);
   marked=false;
   f.lifetime.setProcessionPeace(lease,f.sp.Game.getFormEx(id),marked);
   assert.equal(actor.Aggression,5); assert.equal(actor.Assistance,1);
-  assert.equal(lease.processionPeace,undefined);
+  assert.equal(lease.processionPeace,undefined); assert.equal(actor.ignoring,false);
   assert.equal(outsider.combat,true);
   f.lifetime.setProcessionPeace(lease,f.sp.Game.getFormEx(id),true);
-  actor.handle+=500; actor.Aggression=55;
+  actor.handle+=500; actor.ignoring=true;
   f.lifetime.setProcessionPeace(lease,f.sp.Game.getFormEx(id),false);
-  assert.equal(actor.Aggression,55,'reused FormID must not receive the previous modifier');
+  assert.equal(actor.ignoring,true,'reused FormID must not receive the previous flag');
 });
 
 test('a projected favor restriction is installed before enabling its temporary copy', async () => {
