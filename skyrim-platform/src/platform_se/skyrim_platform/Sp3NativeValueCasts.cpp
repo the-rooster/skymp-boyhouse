@@ -86,6 +86,10 @@ Napi::Value SP3NativeValueCasts::NativeObjectToJsObject(
   const uint64_t resultIndex =
     pImpl->objectPool.GetActiveWindowStart() + relativeIndex;
   auto result = Napi::Object::New(env);
+  // Array results have no scalar return type. Preserve the VM type on each
+  // live element so SP3 can expose its Papyrus methods without re-resolving.
+  if (const char* type = obj->GetType(); type && *type)
+    result.Set("_sp3ObjectType", type);
   result.Set(SP3NativeValueCasts::kSkyrimPlatformIndexInPoolProperty,
              Napi::Number::New(env, resultIndex));
   return result;

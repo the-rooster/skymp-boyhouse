@@ -328,7 +328,8 @@ Napi::Value Sp3Api::SP3GetFunctionImplementation(
         vmProvider.GetFunctionInfo(className, functionName);
       if (functionInfo) {
         const char* returnType = functionInfo->GetReturnType().className;
-        jsRes.As<Napi::Object>().Set("_sp3ObjectType", returnType);
+        if (returnType && *returnType)
+          jsRes.As<Napi::Object>().Set("_sp3ObjectType", returnType);
       } else {
         spdlog::warn("Sp3Api::SP3GetFunctionImplementation - FunctionInfo "
                      "not found for {}.{}",

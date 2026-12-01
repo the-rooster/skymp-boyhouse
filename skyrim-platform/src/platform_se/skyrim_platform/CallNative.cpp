@@ -279,8 +279,9 @@ CallNative::ObjectPtr GetSingleObjectPtr(
     if (!objectTypeInfo) {
       throw NullPointerException("objectTypeInfo");
     }
+    const char* name = className.value_or(nullptr);
     return std::make_shared<Object>(
-      className.has_value() ? *className : objectTypeInfo->GetName(), objPtr);
+      name && *name ? name : objectTypeInfo->GetName(), objPtr);
   } else {
     return ObjectPtr();
   }

@@ -108,12 +108,21 @@
       sp = {};
     }
 
-    // Helper: Wraps a raw object with its class prototype
-    const wrapObject = (obj) => {
+    // VM type names are case-insensitive. Keep the public constructor spelling.
+    const constructors = new Map();
+    const wrapObject = (obj, declaredType) => {
       if (obj === null || typeof obj !== "object") {
         return obj;
       }
-      const ctor = sp[obj._sp3ObjectType];
+      const type = obj._sp3ObjectType || declaredType;
+      if (Array.isArray(obj)) {
+        // Client pool handles carry their own element type. Server-side
+        // Papyrus arrays may only declare the element type on the array.
+        const elementType = type?.endsWith("[]") ? type.slice(0, -2) : undefined;
+        return obj.map(item => wrapObject(item, elementType));
+      }
+      const ctor = typeof type === "string" ? constructors.get(type.toLowerCase()) : undefined;
+      if (!ctor) throw new TypeError("Unknown Papyrus return object type: " + String(type));
       const resWithClass = Object.create(ctor.prototype);
       assign(resWithClass, obj);
       return resWithClass;
@@ -210,6 +219,7 @@
       }
 
       sp[className] = f;
+      constructors.set(className.toLowerCase(), f);
       sp[getClassAliasName(className) || className] = f;
     });
 
