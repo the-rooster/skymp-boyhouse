@@ -35,6 +35,18 @@ test("the intro validates stock races, acquired items, matching equipment and kn
   for(const invalid of [{spells:[123]}, {appearance:{...appearance,extra:"arbitrary"}}])
     assert.throws(()=>validateCharacter({...character(),...invalid},recordType,limits));
 });
+test("original player perks and DLC startup passives survive import and cannot be equipped",()=>{
+  const spells=[0x1711d,0x1711f,0x2012ccc,0x4027332,0x403b563];
+  assert.deepEqual(limits.startupAbilities,spells);
+  const survivor=character(), lookup=id=>spells.includes(id) || id===0x17120 ? "SPEL" : recordType(id);
+  survivor.spells.push(...spells);
+  assert.deepEqual(validateCharacter(survivor,lookup,limits).spells,survivor.spells);
+  survivor.equipment.leftSpell=spells[0];
+  assert.throws(()=>validateCharacter(survivor,lookup,limits),/unsupported equipped spell/);
+  delete survivor.equipment.leftSpell;
+  survivor.spells.push(0x17120);
+  assert.throws(()=>validateCharacter(survivor,lookup,limits),/unsupported spell/);
+});
 test("a Ralof survivor retains the original captain's armor, Gunjar's gear and the Keep key",()=>{
   const survivor=character(), inventory=survivor.inventory;
   const items=[

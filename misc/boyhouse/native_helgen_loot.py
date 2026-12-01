@@ -21,14 +21,14 @@ def u32(data, offset=0):
     return struct.unpack_from("<I", data, offset)[0]
 
 
-def scripted_grants(data, bindings):
-    """Upper bound of concrete AddItem and EquipItem calls targeting Game.GetPlayer()."""
+def scripted_grants(data, bindings, methods=("additem", "equipitem")):
+    """Read concrete grants in the selected original scripts targeting Game.GetPlayer()."""
     grants = Counter()
     for _, filename, body in bsa_members(data / "Skyrim - Misc.bsa",
             lambda folder, name: folder == "scripts" and name[:-4] in bindings and name.endswith(".pex")):
         name = filename[:-4]
-        methods = [f["name"] for f in pex(body)[name]["functions"]]
-        script = pex(body, stage_sources=True, instruction_functions=methods)[name]
+        functions = [f["name"] for f in pex(body)[name]["functions"]]
+        script = pex(body, stage_sources=True, instruction_functions=functions)[name]
         variables = {value["backing"]: bindings[name][prop] for prop, value in script["properties"].items()
                      if "backing" in value and prop in bindings[name]}
         for func in script["functions"]:
@@ -38,7 +38,7 @@ def scripted_grants(data, bindings):
                     values[args[0][1]] = values.get(args[1][1])
                 elif op in (23, 25):
                     actor, method = (args[1][1], args[0][1]) if op == 23 else (args[0][1], args[1][1])
-                    if op == 23 and method in ("additem", "equipitem") and values.get(actor) == "player":
+                    if op == 23 and method in methods and values.get(actor) == "player":
                         item = values.get(params[0][1])
                         if not isinstance(item, int):
                             raise ValueError(f"Unresolved player inventory grant in {name}.{func['name']}")
@@ -55,7 +55,8 @@ def read_sources(data):
     player_outfit = None
     bindings = {}
     created_aliases = []
-    detailed = [t.encode() for t in ITEMS | SOURCES | {"GMST"}]
+    default_perks, startup_scripts, alias_spells, perk_spells, ability_records = set(), {}, set(), {}, set()
+    detailed = [t.encode() for t in ITEMS | SOURCES | {"GMST", "PERK", "SPEL"}]
     for name in MASTERS:
         path = data / name
         with path.open("rb") as stream:
@@ -72,9 +73,42 @@ def read_sources(data):
                 if typ == "GMST" and row.get(b"EDID") == b"iAVDhmsLevelUp\0":
                     level_up_points, = struct.unpack("<i", row[b"DATA"])
                     continue
+                if typ == "SPEL":
+                    key = resolve(raw)
+                    ability_records.discard(key)
+                    if not flags & 0x20 and u32(row[b"SPIT"], 8) == 4:
+                        ability_records.add(key)
+                    continue
+                if typ == "PERK":
+                    # PRKE type 1 has a single SPEL FormID in its DATA field.
+                    effects, effect_type = [], None
+                    for tag, data_field in fields:
+                        if tag == b"PRKE":
+                            effect_type = data_field[0]
+                        if tag == b"PRKF":
+                            effect_type = None
+                        if tag == b"DATA" and effect_type == 1:
+                            effects.append(resolve(u32(data_field)))
+                    perk_spells[resolve(raw)] = effects
+                    continue
                 if typ not in SOURCES and typ not in ITEMS and typ != "QUST":
                     continue
                 key = resolve(raw)
+                if typ == "QUST" and key in (0x02002c09, 0x04016e02):
+                    if flags & 0x20 or not u32(row[b"DNAM"]) & 1:
+                        raise ValueError("Missing start-game-enabled DLC initialization quest")
+                    if key == 0x04016e02:
+                        alias_spells = {resolve(u32(value)) for slot in aliases(fields).values()
+                                        if dict(slot).get(b"ALFR") == struct.pack("<I", 0x14)
+                                        for tag, value in slot if tag == b"ALSP"}
+                    else:
+                        # Only the DLC1Init original fragment can supply this
+                        # property; its PEX must grant it directly to the player.
+                        startup_scripts = {script["name"]: {
+                            prop["name"].lower(): resolve(ref["form"]) for prop in script["properties"]
+                            for ref in prop["references"] if ref["alias"] == 0xffff and ref["form"]
+                        } for script in vmad(row[b"VMAD"])["scripts"]}
+                    continue
                 if typ == "QUST" and key == QUEST:
                     # Original quest fragments refer to the player's cuffs, outfit
                     # and scripted gifts through VMAD properties. Only concrete
@@ -141,6 +175,7 @@ def read_sources(data):
                 if typ in {"RACE", "NPC_"} and (key == PLAYER_BASE or typ == "RACE" and u32(row[b"DATA"], 32) & 1):
                     races[key] = {resolve(u32(v)) for t, v in fields if t == b"SPLO"}
                     if typ == "NPC_":
+                        default_perks = {resolve(u32(v)) for t, v in fields if t == b"PRKR"}
                         player_outfit = resolve(u32(row[b"DOFT"]))
                         attrs = row[b"ACBS"]
                         player_offsets = (struct.unpack_from("<h", attrs, 20)[0], *struct.unpack_from("<hh", attrs, 4))
@@ -177,11 +212,16 @@ def read_sources(data):
             values[race][key + "Mult"] = 100.0  # Unmodified percentage multiplier.
     if not level_up_points or level_up_points < 0:
         raise ValueError("Missing iAVDhmsLevelUp allocation")
-    return bases, roots, races, values, level_up_points, player_outfit
+    startup_abilities = alias_spells | set(scripted_grants(data, startup_scripts, ("addspell",)))
+    for perk in default_perks:
+        startup_abilities.update(perk_spells[perk])
+    if not startup_abilities <= ability_records:
+        raise ValueError("Startup grant is not a passive spell ability")
+    return bases, roots, races, values, level_up_points, player_outfit, sorted(startup_abilities)
 
 
 def export(data):
-    bases, roots, races, values, level_up_points, player_outfit = read_sources(data)
+    bases, roots, races, values, level_up_points, player_outfit, startup_abilities = read_sources(data)
     resolving = set()
 
     @lru_cache(maxsize=None)
@@ -225,6 +265,7 @@ def export(data):
         "items": dict(sorted(items.items())),
         "races": {k: sorted(default_spells | v) for k, v in sorted(races.items())},
         "spells": sorted({bases[k][2] for k in items if bases[k][2]}),
+        "startupAbilities": startup_abilities,
         "actorValues": values,
         "levelUpPoints": level_up_points,
         "legacyStarter": dict(sorted(yields(PLAYER_BASE).items())),

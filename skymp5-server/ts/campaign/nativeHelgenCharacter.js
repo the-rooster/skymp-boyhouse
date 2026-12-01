@@ -90,8 +90,13 @@ function validateCharacter(c,records,limits) {
   const slots=["leftSpell","rightSpell","voiceSpell","instantSpell"];
   const known=c.spells??[];
   if (!Array.isArray(known)||known.length>128) fail("invalid learned spells");
-  const spells=[...new Set([...known,...slots.map(k=>c.equipment[k]).filter(Boolean)])];
-  if (spells.some(id=>!validSpells.has(id)||records(id)!=="SPEL")) fail("unsupported spell");
+  const equipped=slots.map(k=>c.equipment[k]).filter(Boolean);
+  if (equipped.some(id=>!validSpells.has(id))) fail("unsupported equipped spell");
+  const spells=[...new Set([...known,...equipped])];
+  for (const id of spells) {
+    if (records(id)!=="SPEL" || !(validSpells.has(id) || limits.startupAbilities?.includes(id)))
+      fail("unsupported spell "+numberOrType(id));
+  }
   const equipment={inv:{entries},numChanges:0};
   for(const key of slots) if (c.equipment[key]) equipment[key]=c.equipment[key];
   return {appearance,inventory:{entries},equipment,spells,actorValues:validateActorValues(c.actorValues,appearance.raceId,limits)};
