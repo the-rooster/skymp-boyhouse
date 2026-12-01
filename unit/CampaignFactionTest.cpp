@@ -129,6 +129,7 @@ struct FactionWorld
   {
     auto saved = actor.GetChangeForm();
     saved.factions = std::vector<Faction>{};
+    CampaignFactionApi::MarkPlayerStartupFactions(actor, saved);
     actor.ApplyChangeForm(saved);
   }
   void StageReward()

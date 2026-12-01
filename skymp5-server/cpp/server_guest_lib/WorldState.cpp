@@ -1,4 +1,5 @@
 #include "WorldState.h"
+#include "CampaignFactionApi.h"
 #include "CampaignMovement.h"
 #include "CampaignReferenceBinding.h"
 #include "CampaignReferenceFactory.h"
@@ -905,6 +906,7 @@ std::shared_ptr<const SaveReceipt> WorldState::CommitCampaignInventory(
     auto& entry = prepare(*change.actor);
     entry.factionsChanged = true;
     entry.live.factions = change.factions;
+    CampaignFactionApi::MarkPlayerStartupFactions(*change.actor, entry.live);
   }
   if (dying) {
     if (!durable || movement || dying == &owner || dying->IsDead() ||

@@ -12,6 +12,11 @@
 #include <set>
 
 namespace {
+// DLC2TameDragon (0179E2) grants DLC2TameDragonFaction on its forced Player
+// alias. DLC2Init (016E02), stage 10, calls Player.AddToFaction(DLC2WyrmFaction).
+constexpr uint32_t playerStartupFactions[] = { 0x17ebd, 0x31846 };
+constexpr auto startupMarker = "private.boyhouse.dragonbornPlayerFactionsInitialized";
+
 std::vector<Faction> BaseFactions(WorldState& world, uint32_t baseId,
                                   const std::vector<FormDesc>& templateChain)
 {
@@ -91,6 +96,8 @@ void SetRank(MpActor& actor, MpObjectReference& target, uint32_t factionId,
       });
     const auto& current = QuestJournal::ReadFactions(actor, target);
     if (unique &&
+        !(target.AsActor() && CampaignFactionApi::IsPlayerStartupFaction(
+                                *target.AsActor(), descriptor)) &&
         std::any_of(current.begin(), current.end(), [&](const auto& faction) {
           return faction.formDesc == descriptor;
         }))
@@ -242,25 +249,57 @@ std::vector<Faction> CampaignFactionApi::InitialFactions(const MpActor& target,
   return InitialFactions(target, target.GetChangeForm(), isPlayer);
 }
 
+bool CampaignFactionApi::IsPlayerStartupFaction(const MpActor& target,
+                                                const FormDesc& faction)
+{
+  return target.IsCreatedAsPlayer() && faction.file == "Dragonborn.esm" &&
+    std::find(std::begin(playerStartupFactions), std::end(playerStartupFactions),
+              faction.shortFormId) != std::end(playerStartupFactions);
+}
+
+bool CampaignFactionApi::NeedsPlayerStartupFactions(const MpActor& target,
+                                                    const MpChangeFormREFR& snapshot)
+{
+  auto* world = target.GetParent();
+  if (!target.IsCreatedAsPlayer() || !world || !world->HasEspm() ||
+      snapshot.dynamicFields.GetValueDump(startupMarker) == "true")
+    return false;
+  const auto& files = world->espmFiles;
+  return std::find(files.begin(), files.end(), "Dragonborn.esm") != files.end();
+}
+
+void CampaignFactionApi::MarkPlayerStartupFactions(const MpActor& target,
+                                                   MpChangeFormREFR& snapshot)
+{
+  if (NeedsPlayerStartupFactions(target, snapshot))
+    snapshot.dynamicFields.SetValueDump(startupMarker, "true");
+}
+
 std::vector<Faction> CampaignFactionApi::InitialFactions(
   const MpActor& target, const MpChangeFormREFR& snapshot, bool isPlayer)
 {
   auto* world = target.GetParent();
   if (!world)
     throw std::runtime_error("Unregistered campaign faction context");
-  if (snapshot.factions) {
-    world->ValidateCampaignFactions(*snapshot.factions);
-    return *snapshot.factions;
-  }
-  auto result =
-    BaseFactions(*world, target.GetBaseId(), snapshot.templateChain);
-  if (isPlayer)
+  auto result = snapshot.factions ? *snapshot.factions
+    : BaseFactions(*world, target.GetBaseId(), snapshot.templateChain);
+  if (isPlayer && !snapshot.factions)
     for (auto& faction : result)
       if (PlayerExpelled(*world, faction.formDesc.ToFormId(world->espmFiles)))
         // Core rank skips expelled base entries for PlayerCharacter, whereas
         // membership still consults the active base. Keep this -2 entry so
         // persisting a different faction does not erase that distinction.
         faction.rank = -2;
+  if (isPlayer && NeedsPlayerStartupFactions(target, snapshot)) {
+    for (auto local : playerStartupFactions) {
+      const FormDesc faction{ local, "Dragonborn.esm" };
+      if (std::none_of(result.begin(), result.end(), [&](const auto& row) {
+            return row.formDesc == faction;
+          }))
+        result.push_back({ faction, 0 });
+    }
+  }
+  world->ValidateCampaignFactions(result);
   return result;
 }
 

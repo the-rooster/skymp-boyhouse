@@ -55,6 +55,44 @@ std::optional<nlohmann::json> Baseline(MpActor& actor)
 }
 }
 
+TEST_CASE("Dragonborn player startup factions survive projection and migration",
+          "[espm][campaign-factions-replication][dragonborn-player-factions]")
+{
+  FactionReplicationWorld world;
+  world.server.AttachEspm(&GetEspmLoader());
+  auto& actor = world.Add(0xff007000, "", true, 7);
+  const FormDesc tame{ 0x17ebd, "Dragonborn.esm" };
+  const FormDesc wyrm{ 0x31846, "Dragonborn.esm" };
+  const auto row = [&](const FormDesc& desc, int rank, bool member) {
+    return nlohmann::json{ { "factionId", desc.ToFormId(world.server.worldState.espmFiles) },
+                           { "rank", rank }, { "isMember", member } };
+  };
+  auto contains = [&](const FormDesc& desc, int rank, bool member) {
+    const auto data = Baseline(actor).value();
+    return std::count(data.begin(), data.end(), row(desc, rank, member)) == 1;
+  };
+  REQUIRE(contains(tame, 0, true));
+  REQUIRE(contains(wyrm, 0, true));
+  REQUIRE_FALSE(actor.GetChangeForm().factions);
+
+  // A legacy full snapshot can already contain a quest edit or a tombstone.
+  world.Set(actor, std::vector<Faction>{ { tame, -1 } });
+  REQUIRE(contains(tame, -1, false));
+  REQUIRE(contains(wyrm, 0, true));
+  actor.RemoveFromFaction(wyrm);
+  REQUIRE(contains(wyrm, -1, false));
+  REQUIRE_FALSE(actor.IsInFaction(wyrm));
+  actor.AddToFaction({ wyrm, 3 });
+  REQUIRE(contains(wyrm, 3, true));
+  REQUIRE(contains(tame, -1, false));
+
+  auto saved = actor.GetChangeForm();
+  REQUIRE_FALSE(CampaignFactionApi::NeedsPlayerStartupFactions(actor, saved));
+  saved.factions->clear(); // A subsequent complete empty state is authoritative.
+  actor.ApplyChangeForm(saved);
+  REQUIRE(Baseline(actor)->empty());
+}
+
 TEST_CASE("Faction baselines preserve authoritative empty versus missing and "
           "signed ranks",
           "[campaign-factions-replication]")

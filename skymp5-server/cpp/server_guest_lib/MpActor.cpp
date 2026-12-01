@@ -285,11 +285,15 @@ void MpActor::AddToFaction(Faction faction, bool lazyLoad)
     LoadFactions();
 
   auto proposed = GetChangeForm().factions.value_or(std::vector<Faction>{});
-  if (std::any_of(proposed.begin(), proposed.end(), [&](const auto& existing) {
+  const auto previous = std::find_if(proposed.begin(), proposed.end(), [&](const auto& existing) {
         return existing.formDesc == faction.formDesc;
-      }))
+      });
+  if (previous == proposed.end())
+    proposed.push_back(faction);
+  else if (previous->rank == -1 && CampaignFactionApi::IsPlayerStartupFaction(*this, faction.formDesc))
+    previous->rank = faction.rank;
+  else
     return;
-  proposed.push_back(faction);
   QuestJournal::RequireAliasFactionRanks(*this, proposed);
   EditChangeForm([&](MpChangeFormREFR& changeForm) {
     changeForm.factions = std::move(proposed);
@@ -308,7 +312,7 @@ bool MpActor::IsInFaction(FormDesc factionForm, bool lazyLoad)
   }
 
   for (const auto& faction : QuestJournal::WithPlayerAliasFactions(*this, *factions)) {
-    if (faction.formDesc == factionForm) {
+    if (faction.formDesc == factionForm && faction.rank != -1) {
       return true;
     }
   }
@@ -354,11 +358,15 @@ void MpActor::RemoveFromFaction(FormDesc factionForm, bool lazyLoad)
   if (!current)
     return;
   auto proposed = *current;
-  const auto removed = std::erase_if(proposed, [&](const Faction& faction) {
+  const auto found = std::find_if(proposed.begin(), proposed.end(), [&](const Faction& faction) {
     return faction.formDesc == factionForm;
   });
-  if (!removed)
+  if (found == proposed.end())
     return;
+  if (CampaignFactionApi::IsPlayerStartupFaction(*this, factionForm))
+    found->rank = -1;
+  else
+    proposed.erase(found);
   QuestJournal::RequireAliasFactionRanks(*this, proposed);
   EditChangeForm([&](MpChangeFormREFR& changeForm) {
     changeForm.factions = std::move(proposed);
@@ -422,12 +430,13 @@ void MpActor::VisitProperties(CreateActorMessage& message,
 
 std::string MpActor::GetCampaignFactionsJson() const
 {
-  auto saved = GetChangeForm().factions;
+  const auto snapshot = GetChangeForm();
   const auto world = GetParent();
   if (!world)
     throw std::runtime_error("Campaign factions have no registered actor");
-  if (!saved)
-    saved = CampaignFactionApi::InitialFactions(*this, IsCreatedAsPlayer());
+  auto saved = snapshot.factions;
+  if (!saved || CampaignFactionApi::NeedsPlayerStartupFactions(*this, snapshot))
+    saved = CampaignFactionApi::InitialFactions(*this, snapshot, IsCreatedAsPlayer());
   saved = QuestJournal::WithPlayerAliasFactions(*this, std::move(*saved));
   if (saved->size() > Faction::kMaxEntries)
     throw std::runtime_error("Campaign faction snapshot exceeds bridge limit");
@@ -1370,7 +1379,8 @@ void MpActor::LoadFactions()
 {
   // Persisted full snapshots, including empty and negative-rank entries,
   // override the NPC/template defaults. Reloading must not re-add removals.
-  if (GetChangeForm().factions) {
+  if (GetChangeForm().factions &&
+      !CampaignFactionApi::NeedsPlayerStartupFactions(*this, GetChangeForm())) {
     factionsLoaded = true;
     return;
   }
@@ -1378,6 +1388,7 @@ void MpActor::LoadFactions()
     CampaignFactionApi::InitialFactions(*this, IsCreatedAsPlayer());
   EditChangeForm([&](MpChangeForm& changeForm) {
     changeForm.factions = std::move(factions);
+    CampaignFactionApi::MarkPlayerStartupFactions(*this, changeForm);
   });
   factionsLoaded = true;
 }

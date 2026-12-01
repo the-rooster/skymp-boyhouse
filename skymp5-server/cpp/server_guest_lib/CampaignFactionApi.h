@@ -44,8 +44,14 @@ public:
                                                MpObjectReference& target);
   static std::vector<Faction> ReadBaseFactions(const MpActor& target);
   static bool IsPlayerExpelled(MpActor& actor, uint32_t factionId);
+  static bool NeedsPlayerStartupFactions(const MpActor& target,
+                                         const MpChangeFormREFR& snapshot);
+  static void MarkPlayerStartupFactions(const MpActor& target,
+                                        MpChangeFormREFR& snapshot);
+  static bool IsPlayerStartupFaction(const MpActor& target,
+                                     const FormDesc& faction);
   // Build a complete effective snapshot from immutable metadata without
-  // initializing the live actor or requesting a save. Explicit saved [] wins.
+  // initializing the live actor or requesting a save.
   static std::vector<Faction> InitialFactions(const MpActor& target,
                                               bool isPlayer);
   static std::vector<Faction> InitialFactions(const MpActor& target,
