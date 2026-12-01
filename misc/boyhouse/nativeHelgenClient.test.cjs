@@ -166,3 +166,19 @@ test('a rejected cosmetic appearance never interrupts the original quest, regula
   f.stage(220,0x5de24,0);f.packet('checkpoint',{checkpoint:3});f.update(2500);
   assert.equal(f.sent.findLast(p=>p.op==='observe').stage,220);assert.equal(f.calls.filter(c=>c[0]==='save').length,2);
 });
+test('confirmed handoff retains completed native save through a retry and releases only on authenticated entered',()=>{
+  const f=fixture();f.sp.Debug={notification:s=>f.calls.push(['notification',s])};
+  f.bus.emit('connectionAccepted');f.packet('offer',{adoptionAck:true});f.tick();f.start();
+  f.stage(900,600,60);f.packet('checkpoint',{checkpoint:4});f.escaped(true);f.update();f.update(2000);
+  f.packet('adopt',{self:1});f.update();f.packet('adopt',{self:1});f.update(2000);
+  assert.equal(f.sent.filter(p=>p.op==='adopted').length,1);
+  f.packet('entered',{self:2});f.packet('entered',{token:'0'.repeat(32)});
+  assert.equal(f.sp.storage.boyhouseNativeHelgenActive,true);assert.equal(f.sp.storage.boyhouseAdoptNativeHelgen,undefined);
+  f.packet('adoptFailed',{self:1,message:'retry'});f.packet('entered',{self:1});f.update(999);
+  assert.equal(f.sent.filter(p=>p.op==='adopted').length,1);assert.equal(f.calls.filter(c=>c[0]==='notification').length,1);
+  f.update(1);assert.equal(f.sent.filter(p=>p.op==='adopted').length,2);
+  f.packet('entered',{self:1});assert.equal(f.sp.storage.boyhouseAdoptNativeHelgen,true);
+  assert.equal(f.sp.storage.boyhouseNativeHelgenActive,false);f.packet('adopt',{self:1});f.update();
+  assert.equal(f.sent.filter(p=>p.op==='adopted').length,2);assert.equal(f.calls.filter(c=>c[0]==='saveEscape').length,1);
+});
+

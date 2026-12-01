@@ -9,9 +9,10 @@ import { ClientListener, CombinedController, Sp } from './clientListener';
 const channel = 'boyhouse.nativeHelgen';
 const key = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
 type Offer = {run:string; token:string; checkpointKey:string; self:number; leader:number; party:PartyMember[];
-    resume:boolean; checkpoint:number; overflow?:boolean};
+    resume:boolean; checkpoint:number; overflow?:boolean; adoptionAck?:boolean};
 export function validOffer(p: Offer): boolean {
     if (!key(p.run) || !key(p.token) || !key(p.checkpointKey) || typeof p.resume !== 'boolean' ||
+        (p.adoptionAck !== undefined && typeof p.adoptionAck !== 'boolean') ||
         !Number.isInteger(p.checkpoint) || p.checkpoint < 0 || p.checkpoint > 4 ||
         !Array.isArray(p.party) || p.party.length < 1 || p.party.length > (p.overflow === true ? 32 : 4) ||
         (p.overflow !== undefined && (p.overflow !== true || p.party.length <= 4))) return false;
@@ -30,7 +31,7 @@ export class NativeHelgenService extends ClientListener {
     private peers?: NativeHelgenPeers;
     private encounter?: NativeHelgenEncounter;
     private connected = false;
-    private state: 'waiting'|'ready'|'loading'|'playing'|'adopting'|'error' = 'waiting';
+    private state: 'waiting'|'ready'|'loading'|'playing'|'adopting'|'awaitingEntry'|'error' = 'waiting';
     private liveRun?: string;
     private sequence = 0;
     private nextSample = 0;
@@ -41,6 +42,8 @@ export class NativeHelgenService extends ClientListener {
     private nextAppearance = 0;
     private named = false;
     private sentCharacter = false;
+    private adoptAttempts = 0;
+    private nextAdopt = 0;
     private waitForSave = 0;
     private creatorOpen = false;
     private namedHere = false;
@@ -136,6 +139,7 @@ export class NativeHelgenService extends ClientListener {
             this.offer = p; this.sequence = 0; this.state = 'waiting';
             this.checkpoint = p.checkpoint; this.appearanceSent = false; this.sentCharacter = false;
             this.appearanceAttempts = this.nextAppearance = 0;
+            this.adoptAttempts = this.nextAdopt = 0;
             this.save = new NativeHelgenCheckpoints(this.sp,p.checkpointKey);
             if (!this.liveRun) {
                 this.peers = new NativeHelgenPeers(this.sp,p.party,p.self,p.overflow===true);
@@ -164,7 +168,20 @@ export class NativeHelgenService extends ClientListener {
         else if (p.op === 'peerLeft') this.peers?.left(p.peer);
         else if (p.op === 'checkpoint' && Number.isInteger(p.checkpoint) && p.checkpoint >= this.checkpoint && p.checkpoint <= 4)
             this.checkpoint = p.checkpoint;
-        else if (p.op === 'adopt' && p.self === this.offer.self && this.sentCharacter) this.state = 'adopting';
+        else if (p.op === 'adopt' && p.self === this.offer.self && this.sentCharacter && this.state === 'playing') {
+            this.state = 'adopting';
+        } else if (this.state === 'awaitingEntry' && p.self === this.offer.self && this.offer.adoptionAck) {
+            if (p.op === 'entered') this.finishAdoption();
+            else if (p.op === 'adoptFailed') {
+                const delay = Math.min(15000, 1000 * Math.pow(2, Math.min(this.adoptAttempts-1,4)));
+                const reason = String(p.message || 'The server could not finish importing this character.').slice(0,250);
+                this.log('Helgen character import will retry. '+reason);
+                if (this.adoptAttempts === 1)
+                    this.controller.once('update', () => this.sp.Debug.notification('Your Helgen save is ready. Retrying shared world entry.'));
+                this.nextAdopt = Date.now()+delay;
+                this.state = 'adopting';
+            } else if (p.op === 'error') this.fail(p.message || 'The server rejected the Helgen handoff.');
+        }
         else if (p.op === 'appearanceRejected') {
             this.appearanceSent = false;
             this.nextAppearance = Date.now()+2000;
@@ -177,11 +194,23 @@ export class NativeHelgenService extends ClientListener {
         if (!this.liveRun && !this.sp.nativeHelgenMainMenu(false)) return;
         this.state = 'ready'; this.send('ready');
     }
+    private finishAdoption(): void {
+        // Before the first normal self baseline is handled on this network tick.
+        this.sp.storage.boyhouseAdoptNativeHelgen = true;
+        this.active(false); this.reset();
+    }
     private update(): void {
         if (this.state === 'adopting') {
-            this.peers?.clear(); this.peers = undefined;
-            this.sp.storage.boyhouseAdoptNativeHelgen = true;
-            this.active(false); this.send('adopted'); this.reset();
+            if (!this.connected || !this.offer || Date.now()<this.nextAdopt || this.peers?.clear() === false) return;
+            this.peers = undefined;
+            ++this.adoptAttempts;
+            if (this.offer.adoptionAck) {
+                this.state = 'awaitingEntry';
+                this.send('adopted');
+            } else {
+                this.send('adopted');
+                this.finishAdoption();
+            }
             return;
         }
         if (!this.offer || !this.connected || this.state !== 'playing') {
