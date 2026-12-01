@@ -525,5 +525,118 @@
   },
   "spells": [
     187690
-  ]
+  ],
+  "actorValues": {
+    "79680": {
+      "health": 100.0,
+      "magicka": 100.0,
+      "stamina": 100.0,
+      "healRate": 0.699999988079071,
+      "healRateMult": 100.0,
+      "magickaRate": 3.0,
+      "magickaRateMult": 100.0,
+      "staminaRate": 5.0,
+      "staminaRateMult": 100.0
+    },
+    "79681": {
+      "health": 100.0,
+      "magicka": 100.0,
+      "stamina": 100.0,
+      "healRate": 0.699999988079071,
+      "healRateMult": 100.0,
+      "magickaRate": 3.0,
+      "magickaRateMult": 100.0,
+      "staminaRate": 5.0,
+      "staminaRateMult": 100.0
+    },
+    "79682": {
+      "health": 100.0,
+      "magicka": 100.0,
+      "stamina": 100.0,
+      "healRate": 0.699999988079071,
+      "healRateMult": 100.0,
+      "magickaRate": 3.0,
+      "magickaRateMult": 100.0,
+      "staminaRate": 5.0,
+      "staminaRateMult": 100.0
+    },
+    "79683": {
+      "health": 100.0,
+      "magicka": 100.0,
+      "stamina": 100.0,
+      "healRate": 0.699999988079071,
+      "healRateMult": 100.0,
+      "magickaRate": 3.0,
+      "magickaRateMult": 100.0,
+      "staminaRate": 5.0,
+      "staminaRateMult": 100.0
+    },
+    "79684": {
+      "health": 100.0,
+      "magicka": 100.0,
+      "stamina": 100.0,
+      "healRate": 0.699999988079071,
+      "healRateMult": 100.0,
+      "magickaRate": 3.0,
+      "magickaRateMult": 100.0,
+      "staminaRate": 5.0,
+      "staminaRateMult": 100.0
+    },
+    "79685": {
+      "health": 100.0,
+      "magicka": 100.0,
+      "stamina": 100.0,
+      "healRate": 0.699999988079071,
+      "healRateMult": 100.0,
+      "magickaRate": 3.0,
+      "magickaRateMult": 100.0,
+      "staminaRate": 5.0,
+      "staminaRateMult": 100.0
+    },
+    "79686": {
+      "health": 100.0,
+      "magicka": 100.0,
+      "stamina": 100.0,
+      "healRate": 0.699999988079071,
+      "healRateMult": 100.0,
+      "magickaRate": 3.0,
+      "magickaRateMult": 100.0,
+      "staminaRate": 5.0,
+      "staminaRateMult": 100.0
+    },
+    "79687": {
+      "health": 100.0,
+      "magicka": 100.0,
+      "stamina": 100.0,
+      "healRate": 0.699999988079071,
+      "healRateMult": 100.0,
+      "magickaRate": 3.0,
+      "magickaRateMult": 100.0,
+      "staminaRate": 5.0,
+      "staminaRateMult": 100.0
+    },
+    "79688": {
+      "health": 100.0,
+      "magicka": 100.0,
+      "stamina": 100.0,
+      "healRate": 0.699999988079071,
+      "healRateMult": 100.0,
+      "magickaRate": 3.0,
+      "magickaRateMult": 100.0,
+      "staminaRate": 5.0,
+      "staminaRateMult": 100.0
+    },
+    "79689": {
+      "health": 100.0,
+      "magicka": 100.0,
+      "stamina": 100.0,
+      "healRate": 0.699999988079071,
+      "healRateMult": 100.0,
+      "magickaRate": 3.0,
+      "magickaRateMult": 100.0,
+      "staminaRate": 5.0,
+      "staminaRateMult": 100.0
+    }
+  },
+  "levelUpPoints": 10
 }

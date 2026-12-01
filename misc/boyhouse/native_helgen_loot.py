@@ -48,9 +48,11 @@ def scripted_grants(data, bindings):
 
 
 def read_sources(data):
-    bases, placed, races = {}, {}, {}
+    bases, placed, races, race_stats = {}, {}, {}, {}
+    player_offsets = None
+    level_up_points = None
     bindings = {}
-    detailed = [t.encode() for t in ITEMS | SOURCES]
+    detailed = [t.encode() for t in ITEMS | SOURCES | {"GMST"}]
     for name in MASTERS:
         path = data / name
         with path.open("rb") as stream:
@@ -63,6 +65,9 @@ def read_sources(data):
 
                     def resolve(value):
                         return (indices[value >> 24] << 24) | (value & 0xffffff) if value else 0
+                    continue
+                if typ == "GMST" and row.get(b"EDID") == b"iAVDhmsLevelUp\0":
+                    level_up_points, = struct.unpack("<i", row[b"DATA"])
                     continue
                 if typ not in SOURCES and typ not in ITEMS and typ != "QUST":
                     continue
@@ -118,6 +123,12 @@ def read_sources(data):
                     spell = resolve(u32(row[b"DATA"], 4))
                 if typ in {"RACE", "NPC_"} and (key == PLAYER_BASE or typ == "RACE" and u32(row[b"DATA"], 32) & 1):
                     races[key] = {resolve(u32(v)) for t, v in fields if t == b"SPLO"}
+                    if typ == "NPC_":
+                        attrs = row[b"ACBS"]
+                        player_offsets = (struct.unpack_from("<h", attrs, 20)[0], *struct.unpack_from("<hh", attrs, 4))
+                    else:
+                        race_stats[key] = (struct.unpack_from("<fff", row[b"DATA"], 36),
+                                           struct.unpack_from("<fff", row[b"DATA"], 84))
                 # A light can only be taken if its Can Carry flag is set.
                 if typ == "LIGH" and not (u32(row[b"DATA"], 12) & 2):
                     continue
@@ -127,11 +138,22 @@ def read_sources(data):
     for base, qty in placed.values():
         roots[base] += qty
     roots.update(scripted_grants(data, bindings))
-    return bases, roots, races
+    if player_offsets is None:
+        raise ValueError("No PlayerBase offsets in stock masters")
+    values = {}
+    for race, (pools, rates) in sorted(race_stats.items()):
+        values[race] = dict(zip(("health", "magicka", "stamina"),
+                                (pool + offset for pool, offset in zip(pools, player_offsets))))
+        for key, rate in zip(("healRate", "magickaRate", "staminaRate"), rates):
+            values[race][key] = rate
+            values[race][key + "Mult"] = 100.0  # Unmodified percentage multiplier.
+    if not level_up_points or level_up_points < 0:
+        raise ValueError("Missing iAVDhmsLevelUp allocation")
+    return bases, roots, races, values, level_up_points
 
 
 def export(data):
-    bases, roots, races = read_sources(data)
+    bases, roots, races, values, level_up_points = read_sources(data)
     resolving = set()
 
     @lru_cache(maxsize=None)
@@ -163,6 +185,8 @@ def export(data):
         "items": dict(sorted(items.items())),
         "races": {k: sorted(default_spells | v) for k, v in sorted(races.items())},
         "spells": sorted({bases[k][2] for k in items if bases[k][2]}),
+        "actorValues": values,
+        "levelUpPoints": level_up_points,
     }
 
 

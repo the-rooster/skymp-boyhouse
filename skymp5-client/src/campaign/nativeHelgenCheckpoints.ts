@@ -34,6 +34,15 @@ export function captureHelgenCharacter(player: Actor) {
             if (spell && player.hasSpell(spell)) known.add(spell.getFormID());
         }
     }
-    return { appearance: getAppearance(player), inventory: equipment.inv, equipment,
+    const actorValues: Record<string, number> = {level: player.getLevel()};
+    for (const pool of ['health', 'magicka', 'stamina']) {
+        actorValues[pool] = player.getBaseActorValue(pool);
+        actorValues[pool + 'Percentage'] = player.getActorValuePercentage(pool);
+    }
+    for (const rate of ['healRate', 'magickaRate', 'staminaRate']) {
+        actorValues[rate] = player.getBaseActorValue(rate);
+        actorValues[rate+'Mult'] = player.getBaseActorValue(rate+'Mult');
+    }
+    return { appearance: getAppearance(player), inventory: equipment.inv, equipment, actorValues,
         spells: Array.from(known).sort((a, b) => a - b) };
 }
