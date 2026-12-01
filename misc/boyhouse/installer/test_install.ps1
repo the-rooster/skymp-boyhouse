@@ -7,7 +7,8 @@ param(
     [string]$AddressArchive,
     [string]$SkseArchive,
     [string]$OrganizerArchive,
-    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedClientSha
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedClientSha,
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedImplementationSha
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -40,6 +41,10 @@ function Test-WagonPayload($State) {
     Check ($settings.'campaign-helgen-wagon-seats' -is [bool] -and $settings.'campaign-helgen-wagon-seats') 'Missing shared wagon seat support in the multiplayer profile'
     if ($ExpectedClientSha) {
         Check ((Get-FileHash -LiteralPath (Join-Path $plugins 'skymp5-client.js')).Hash -eq $ExpectedClientSha) 'Installed client differs from the verified build'
+    }
+    if ($ExpectedImplementationSha) {
+        $native = Join-Path $game 'Data/Platform/Distribution/RuntimeDependencies/SkyrimPlatformImpl.dll'
+        Check ((Get-FileHash -LiteralPath $native).Hash -eq $ExpectedImplementationSha) 'Installed Skyrim Platform implementation differs from the verified build'
     }
 }
 function Test-Launcher($Root, $State) {
