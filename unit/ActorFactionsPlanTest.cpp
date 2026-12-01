@@ -36,6 +36,20 @@ TEST_CASE(
   REQUIRE(Plan({}, { { 1, -1 } }, false, {}).empty());
 }
 
+TEST_CASE("Unrepresentable factions identify the first conflicting row",
+          "[ActorFactionsPlan]")
+{
+  const Base base{ { 0xff, 1, false }, { 0x12, 0, true } };
+  REQUIRE_THROWS_WITH(Plan(base, {}, true, {}),
+                      "Faction rank/membership pair requires an isolated base layer"
+                      " (faction=0x12, wanted rank=-2 member=false, representable"
+                      " rank=-2 member=true, base rank=0 expelled=true)");
+  REQUIRE_THROWS_WITH(Plan({}, {}, false, { { 0x412, -1, true } }),
+                      "Faction rank/membership pair requires an isolated base layer"
+                      " (faction=0x412, wanted rank=-1 member=true, representable"
+                      " rank=-1 member=false, base absent)");
+}
+
 TEST_CASE("Faction plans preserve matching raw rows and reject impossible "
           "complete targets",
           "[ActorFactionsPlan]")

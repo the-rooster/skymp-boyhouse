@@ -2,7 +2,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <vector>
 
@@ -114,19 +116,31 @@ inline Entry Desired(const Target& target, uint32_t id)
                  [&](const auto& row) { return row.factionId == id; });
   return found == target.end() ? Entry{ id, -2, false } : *found;
 }
-inline bool Matches(const Base& base, const Rows& rows, bool player,
-                    const Target& target)
+struct Mismatch
+{
+  Entry wanted, actual;
+};
+inline std::optional<Mismatch> FirstMismatch(const Base& base, const Rows& rows,
+                                             bool player, const Target& target)
 {
   const Layer layer(base, rows, player);
   std::map<uint32_t, Entry> desired;
   Validate(target);
   for (const auto& row : target)
     desired.emplace(row.factionId, row);
-  for (auto id : Candidates(base, rows, target))
-    if (layer.Get(id) !=
-        (desired.contains(id) ? desired.at(id) : Entry{ id, -2, false }))
-      return false;
-  return true;
+  for (auto id : Candidates(base, rows, target)) {
+    const auto wanted =
+      desired.contains(id) ? desired.at(id) : Entry{ id, -2, false };
+    const auto actual = layer.Get(id);
+    if (actual != wanted)
+      return Mismatch{ wanted, actual };
+  }
+  return std::nullopt;
+}
+inline bool Matches(const Base& base, const Rows& rows, bool player,
+                    const Target& target)
+{
+  return !FirstMismatch(base, rows, player, target);
 }
 inline Rows Plan(const Base& base, const Rows& current, bool player,
                  const Target& target)
@@ -152,9 +166,24 @@ inline Rows Plan(const Base& base, const Rows& current, bool player,
     return a.factionId < b.factionId;
   });
   Validate(result);
-  if (!Matches(base, result, player, target))
-    throw std::runtime_error(
-      "Faction rank/membership pair requires an isolated base layer");
+  if (const auto mismatch = FirstMismatch(base, result, player, target)) {
+    const auto& [wanted, actual] = *mismatch;
+    const auto original = std::find_if(base.begin(), base.end(), [&](const auto& row) {
+      return row.factionId == wanted.factionId;
+    });
+    std::ostringstream detail;
+    detail << "Faction rank/membership pair requires an isolated base layer"
+           << " (faction=0x" << std::hex << wanted.factionId << std::dec
+           << std::boolalpha << ", wanted rank=" << wanted.rank
+           << " member=" << wanted.isMember << ", representable rank="
+           << actual.rank << " member=" << actual.isMember;
+    if (original == base.end())
+      detail << ", base absent";
+    else
+      detail << ", base rank=" << original->rank
+             << " expelled=" << original->playerExpelled;
+    throw std::runtime_error(detail.str() + ")");
+  }
   return result;
 }
 class Observations
