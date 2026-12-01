@@ -34,6 +34,7 @@ interface Rider {
     nextAttempt?:number;
     nextDisarm?:number;
     role?:string;
+    holdStill?(active:boolean):boolean;
     stopped?: boolean;
     exited?: boolean;
 }
@@ -41,7 +42,7 @@ interface HiddenPrisoner {
     resolve: Resolve;
     scale: number;
 }
-export interface CastRider {role?:string; slot:number; cart:number; id:number; model:FormModel; resolve:Resolve;}
+export interface CastRider {role?:string; holdStill?(active:boolean):boolean; slot:number; cart:number; id:number; model:FormModel; resolve:Resolve;}
 interface Prisoner {
     copy:number;
     land?(row:DisplacedRider):void;
@@ -204,6 +205,12 @@ export class HelgenSeats {
             if (ride.procession) {
                 const now = Date.now(), sit = actor.getSitState();
                 const fighting = actor.isInCombat(), drawn = actor.isWeaponDrawn();
+                if (r.holdStill && !fighting && !drawn && !r.holdStill(true)) {
+                    seated = false;
+                    ride.waitingFor = r.role+' could not settle into wagon '+(r.cart+1)+'.';
+                    ride.details = 'actor=0x'+r.id.toString(16)+' could not verify native restraint';
+                    continue;
+                }
                 if (r.mounted && sit === 3 && !fighting) {
                     if (ride.halted && !r.stopped) {
                         const idle = this.sp.Idle.from(this.sp.Game.getFormEx(seat.stop));
@@ -293,6 +300,7 @@ export class HelgenSeats {
             }
         }
         if (ride.arrived && Date.now() < ride.exitDeadline! && ride.riders.some(r => r.mounted && r.exited === undefined)) return;
+        let restored = true;
         for (const r of ride.riders) {
             if (r.mounted) {
                 const actor = r.resolve();
@@ -300,6 +308,8 @@ export class HelgenSeats {
                 if (r.id === 0x14 && actor) delete this.sp.storage.boyhouseMountedPlayer;
                 r.mounted = false;
             }
+            // Release after ExitCartEnd or cancellation, and observe the change before forgetting the ride.
+            if (r.holdStill && !r.holdStill(false)) restored=false;
             this.allowIdle(r.id);
             delete r.model.helgenSeat; delete r.model.helgenProcession;
         }
@@ -312,7 +322,7 @@ export class HelgenSeats {
             if (observed !== 0) { p.hidden = undefined; continue; }
             this.sp.NetImmerse.setNodeScale(npc,rootNode,p.hidden.scale,false);
         }
-        if (ride.prisoners.every(p => !p.hidden)) this.ride = undefined;
+        if (restored && ride.prisoners.every(p => !p.hidden)) this.ride = undefined;
     }
 
     private detach(actor: Actor, resetIdle: boolean): void {

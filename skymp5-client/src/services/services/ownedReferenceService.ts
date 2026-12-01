@@ -18,6 +18,7 @@ export class OwnedReferenceService extends ClientListener {
         sp.storage[key] = state;
         this.references = new OwnedReferenceLifetime({
             identity: id => sp.getReferenceHandle(id),
+            getCarriageRestrained: (id,handle) => sp.getCarriageRestrained?.(id,handle),
             ignoreCombat: typeof sp.setCarriageIgnoreCombat === 'function' ?
                 (id,handle,active) => sp.setCarriageIgnoreCombat(id,handle,active) : undefined,
             reportPeace: (id,previous) => sp.writeLogs('BoyhouseProjection',String(Date.now()),
@@ -32,6 +33,7 @@ export class OwnedReferenceService extends ClientListener {
                 const actor = sp.Actor.from(reference);
                 if (actor) {
                     const owned = this.references.state.references.get(id);
+                    if (owned?.carriageRestraint) this.references.setCarriageRestraint(owned,actor,false);
                     if (owned?.processionPeace) this.references.setProcessionPeace(owned,actor,false);
                     sp.TESModPlatform.setWeaponDrawnMode(actor, -1);
                 }

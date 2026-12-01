@@ -48,6 +48,7 @@ export interface OwnedReference {
     retired: boolean;
     sceneLook?: boolean;
     processionPeace?: {previous?:boolean; nextCheck:number; aggression?:number; assistance?:number;};
+    carriageRestraint?: {previous:boolean; nextWrite:number};
     cartMotion?: boolean;
     sceneFacing?: SceneFacing;
     // Most recent ordinary movement intent for this specific native lifetime.
@@ -69,6 +70,7 @@ export interface OwnedReferenceState {
 
 export interface OwnedReferenceAdapter {
     identity(id: number): number;
+    getCarriageRestrained?(id:number,handle:number):boolean | undefined;
     ignoreCombat?(id:number,handle:number,ignore:boolean):boolean|undefined;
     reportPeace?(id:number,previous:boolean):void;
     dispose(id: number, handle: number): Promise<void>;
@@ -110,6 +112,31 @@ export class OwnedReferenceLifetime {
 
     isCurrent(reference: OwnedReference): boolean {
         return this.contains(reference) && !reference.retired;
+    }
+
+    setCarriageRestraint(ref:OwnedReference, actor:import('skyrimPlatform').Actor, active:boolean):boolean {
+        if (!this.contains(ref) || this.adapter.identity(ref.id) !== ref.handle ||
+            actor.getFormID() !== ref.id || (active && ref.retired)) return false;
+        let held=ref.carriageRestraint;
+        if (!active && !held) return true;
+        const read = () => this.adapter.getCarriageRestrained?.(ref.id,ref.handle);
+        const current=read();
+        if (!active) {
+            // A different life state (e.g. dead or unconscious) must not be overwritten.
+            if (!held!.previous && current === true) {
+                actor.setRestrained(false);
+                if (read() === true) return false;
+            }
+            delete ref.carriageRestraint;
+            return true;
+        }
+        if (current === undefined) return false;
+        if (!held) held=ref.carriageRestraint={previous:current,nextWrite:0};
+        if (current) return true;
+        if (Date.now() < held.nextWrite) return false;
+        held.nextWrite=Date.now()+200;
+        actor.setRestrained(true);
+        return read() === true;
     }
 
     // The engine's Ignore Combat package bit is independent of ordinary

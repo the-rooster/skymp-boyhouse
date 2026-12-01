@@ -512,9 +512,13 @@ function engineFixture(options = {}) {
       translateTo(x,y,z,pitch,roll,yaw,speed) { valid(); assert.ok(speed>0);
         if (!state.frozen) Object.assign(state,{x,y,z,pitch,roll,yaw}); },
       setAnimationVariableFloat(name,value) { valid(); state[name]=value; },
-      getSitState() { valid(); return state.vehicle && !state.standing ? 3 : 0; }, isOnMount() { valid(); return false; },
+      getSitState() {
+      valid();
+      return state.vehicle && !state.standing && (!state.needsAliasPackage || state.restrained) ? 3 : 0;
+    }, isOnMount() { valid(); return false; },
       getFurnitureReference() { valid(); return null; }, clearKeepOffsetFromActor() { valid(); },
-      setVehicle(vehicle) { valid(); state.vehicle = vehicle?.getFormID() ?? 0; },
+      setRestrained(active) { valid(); calls.push(['restraint',id,active]); if (!state.refuseRestraint) state.restrained=active; },
+    setVehicle(vehicle) { valid(); state.vehicle = vehicle?.getFormID() ?? 0; },
       playIdle(idle) { valid(); if (state.refuseIdle) return false; state.idle=idle.getFormID(); return true; },
       waitForAnimationEvent(name) { valid(); assert.equal(name,'ExitCartEnd'); return Promise.resolve(true); },
       setHeadTracking(on) { valid(); calls.push(['track', id, on]); },
@@ -734,6 +738,12 @@ test('private cart host and guest leases scope native work to real handles and r
 async function movingHelgenFixture(host) {
   const h=await helgenSeatFixture(host,true);
   const {f,world,copies,locals,peers}=h;
+  f.sp.getCarriageRestrained=(id,handle)=>{
+    if (handle !== f.sp.getReferenceHandle(id)) return undefined;
+    const form=f.forms.get(id);
+    assert.ok([0x2bf9d,0x1414d].includes(form.base));
+    return form.dead ? undefined : !!form.restrained;
+  };
   f.sp.setSceneActorYaw=(id,handle,yaw)=>{
     if (f.sp.getReferenceHandle(id)!==handle) return false;
     f.forms.get(id).yaw=yaw; return true;
@@ -744,7 +754,8 @@ async function movingHelgenFixture(host) {
   function add(original,base,cart) {
     const i=placed.size, copy=0xff010100+i, local=0xff020100+i;
     f.projection.references.push({original,baseId:base,kind:'actor',copy,disabled:false,deleted:false});
-    f.forms.set(local,{handle:700+i,base,actor:true,loaded:true,world:60,x:cart,y:40,z:30});
+    f.forms.set(local,{handle:700+i,base,actor:true,loaded:true,world:60,x:cart,y:40,z:30,
+      needsAliasPackage:base===0x2bf9d || base===0x1414d});
     peers.set(copy,local); placed.set(original,local); f.owned.references.claim(local);
     world.forms.push({refrId:copy,baseId:base,movement:{worldOrCell:60},helgenProcessionNpc:true});
     return copy;
@@ -801,7 +812,38 @@ test('moving Helgen uses both draft horses, driver and passenger idles on every 
     assert.equal(f.forms.get(placed.get(0x654f6)).vehicle,0);
     assert.equal(f.forms.get(placed.get(0x654f6)).idle,0x7592f);
     assert.ok(world.forms.filter(Boolean).every(form=>!form.helgenProcession));
+    for(const original of [0x2bf9e,0x1b131]) assert.equal(f.forms.get(placed.get(original)).restrained,false);
   }
+});
+
+test('private named passengers wait for restrained readback and restore only their own handles',async()=>{
+  const h=await movingHelgenFixture(true), ralof=h.placed.get(0x2bf9e), ulfric=h.placed.get(0x1b131);
+  const u=h.f.forms.get(ulfric);
+  u.refuseRestraint=true;
+  await h.begin();
+  assert.equal(h.sent.some(p=>p.op==='ready'),false);
+  assert.equal(u.vehicle,undefined);
+  assert.equal(h.f.forms.get(ralof).restrained,true);
+  u.refuseRestraint=false;
+  h.f.owned.references.state.references.get(ulfric).carriageRestraint.nextWrite=0;
+  h.tick(); h.tick();
+  assert.equal(h.sent.at(-1).op,'ready');
+  ++h.f.forms.get(ralof).handle;
+  h.packet('stop',{version:4,reason:'cancelled'});
+  await h.f.drain();
+  assert.equal(u.restrained,false);
+  assert.deepEqual(h.f.calls.filter(c=>Array.isArray(c)&&c[0]==='restraint'),
+    [['restraint',ralof,true],['restraint',ulfric,true],['restraint',ulfric,true],['restraint',ulfric,false]]);
+});
+
+test('a private passenger already restrained before boarding keeps that state after dismount',async()=>{
+  const h=await movingHelgenFixture(true), ralof=h.placed.get(0x2bf9e);
+  h.f.forms.get(ralof).restrained=true;
+  await h.begin();
+  h.packet('stop',{version:4,reason:'cancelled'});
+  await h.f.drain();
+  assert.equal(h.f.forms.get(ralof).restrained,true);
+  assert.equal(h.f.calls.some(c=>Array.isArray(c)&&c[0]==='restraint'&&c[1]===ralof),false);
 });
 
 test('a fighting carriage passenger must put their weapon away and visibly sit before the party departs',async()=>{

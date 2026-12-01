@@ -3,7 +3,7 @@ import type { FormModel, WorldModel } from '../view/model';
 import type { Sp } from '../services/services/clientListener';
 import type { CartPose, Procession, ProcessionControl } from './helgenCartRenderer';
 import type { CastRider, SeatView } from './helgenSeats';
-import type { OwnedReferenceLifetime } from './ownedReferenceLifetime';
+import type { OwnedReference, OwnedReferenceLifetime } from './ownedReferenceLifetime';
 import type { WorldProjection } from './worldProjection';
 
 // MQ101 stage 12's wagon, passenger slot and placed actor / NPC_ base.
@@ -11,7 +11,7 @@ const passengers = [
     [[0x654ed,0xf778f],[0x654f0,0xcd6bd],[0x654ef,0x1098a1],[0x654ee,0xcd6bc]],
     [[],[0x654fb,0x4679a],[0x2bf9e,0x2bf9d],[0x1b131,0x1414d]],
 ];
-interface NativeActor { id:number; handle:number; model:FormModel; resolve():Actor|null; }
+interface NativeActor { lease:OwnedReference; id:number; handle:number; model:FormModel; resolve():Actor|null; }
 
 function distance(ref:ObjectReference, pose:CartPose):number {
     return Math.hypot(ref.getPositionX()-pose[0][0],ref.getPositionY()-pose[0][1],ref.getPositionZ()-pose[0][2]);
@@ -53,14 +53,23 @@ export function prepareProcession(sp:Sp, data:Procession, target:WorldProjection
                 !actor.isDeleted() && actor.is3DLoaded() && actor.getWorldSpace()?.getFormID() === 0x3c ? actor : null;
         };
         if (!resolve()) throw Error('Carriage actor unavailable '+copy.toString(16));
-        return {id:local,handle:lease.handle,model:form,resolve};
+        return {id:local,handle:lease.handle,model:form,lease,resolve};
     };
     const horses = data.teams.map((t,i) => bind(t.horse,[0xb9df2,0xbb971][i],0xb9e1d));
     const cast:CastRider[] = data.teams.map((t,i) => ({...bind(t.driver,[0x654f5,0x654f6][i],0x47cba),cart:i,slot:4,role:'The Imperial driver'}));
     for (const rider of data.cast) {
         const [original,base] = passengers[rider.cart!][rider.slot];
         const role = rider.cart === 1 ? ['','Lokir','Ralof','Ulfric'][rider.slot] : 'The Stormcloak prisoner';
-        cast.push({...bind(rider.actor,original,base),cart:rider.cart!,slot:rider.slot,role});
+        const performer=bind(rider.actor,original,base);
+        // MQ101 gives Ralof and Ulfric StayInCart through quest aliases. Their
+        // private displays keep their original bases, which only have home packages.
+        const holdStill = original === 0x2bf9e || original === 0x1b131
+            ? (active:boolean) => {
+                const actor=performer.resolve();
+                // An expired projection's original owned copy is cleaned up by disposal.
+                return actor ? owned.setCarriageRestraint(performer.lease,actor,active) : !active;
+            } : undefined;
+        cast.push({...performer,cart:rider.cart!,slot:rider.slot,role,holdStill});
     }
     const active = new Set<number>();
     const walking = new Set<number>();
