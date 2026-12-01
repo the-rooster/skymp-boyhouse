@@ -151,6 +151,25 @@ std::unique_ptr<std::vector<std::string>> CreateLoadOrder(
 
 }
 
+Napi::Value LoadGameApi::NativeHelgenMainMenu(const Napi::CallbackInfo& info)
+{
+  const bool start = NapiHelper::ExtractBoolean(info[0], "start");
+  auto* ui = RE::UI::GetSingleton();
+  auto menu = ui ? ui->GetMenu(RE::MainMenu::MENU_NAME) : nullptr;
+  constexpr auto method = "_root.MenuHolder.Menu_mc.FadeOutAndCall";
+  if (!menu || !ui->IsMenuOpen(RE::MainMenu::MENU_NAME) ||
+      !menu->uiMovie || !menu->uiMovie->IsAvailable(method))
+    return Napi::Boolean::New(info.Env(), false);
+  // The vanilla confirmation drives its own fade and calls the delegate
+  // from Scaleform's movie dispatch, with its normal callback context.
+  if (start) {
+    RE::GFxValue action("StartNewGame");
+    return Napi::Boolean::New(info.Env(),
+      menu->uiMovie->Invoke(method, nullptr, &action, 1));
+  }
+  return Napi::Boolean::New(info.Env(), true);
+}
+
 Napi::Value LoadGameApi::LoadGame(const Napi::CallbackInfo& info)
 {
   NiPoint3 niPos = NapiHelper::ExtractNiPoint3(info[0], "pos");

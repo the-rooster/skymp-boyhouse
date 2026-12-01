@@ -14,6 +14,7 @@ export class SinglePlayerService extends ClientListener {
 
     private onGameLoad(event: GameLoadEvent) {
         const generation = ++this.worldGeneration;
+        if (event.isNativeHelgen) { this._isSinglePlayer = false; return; }
         if (event.isNewGame) {
             // Invalidate every session, including a reconnect after an earlier
             // personal world. The native notification runs in tick context.

@@ -82,7 +82,7 @@ export function applyMovementLook(ac: Actor, point: NiPoint3 | undefined, owned?
   }
 }
 
-const keepOffsetFromActor = (ac: Actor, m: Movement, facing: boolean) => {
+export const keepOffsetFromActor = (ac: Actor, m: Pick<Movement, 'rot' | 'runMode' | 'direction'>, facing: boolean) => {
   const ordinaryOffset = m.rot[2] - ac.getAngleZ();
   // The server supplies relative movement direction in the ordinary heading's
   // frame. Preserve its world-space direction while the scene turns the actor.

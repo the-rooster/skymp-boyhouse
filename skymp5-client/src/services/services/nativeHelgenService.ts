@@ -1,0 +1,216 @@
+import { NativeHelgenCheckpoints, captureHelgenCharacter } from '../../campaign/nativeHelgenCheckpoints';
+import { HelgenSample, NativeHelgenPeers, PartyMember, validSample } from '../../campaign/nativeHelgenPeers';
+import { getEquipment } from '../../sync/equipment';
+import { getAppearance } from '../../sync/appearance';
+import { MsgType } from '../../messages';
+import { ClientListener, CombinedController, Sp } from './clientListener';
+
+const channel = 'boyhouse.nativeHelgen';
+const key = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
+type Offer = {run:string; token:string; checkpointKey:string; self:number; leader:number; party:PartyMember[];
+    resume:boolean; checkpoint:number};
+export function validOffer(p: Offer): boolean {
+    if (!key(p.run) || !key(p.token) || !key(p.checkpointKey) || typeof p.resume !== 'boolean' ||
+        !Number.isInteger(p.checkpoint) || p.checkpoint < 0 || p.checkpoint > 4 ||
+        !Array.isArray(p.party) || p.party.length < 1 || p.party.length > 4) return false;
+    const ids = new Set<number>();
+    for (const m of p.party) {
+        if (!m || !Number.isSafeInteger(m.id) || m.id < 1 || m.id > 32 || ids.has(m.id) ||
+            typeof m.name !== 'string' || m.name.length > 64) return false;
+        ids.add(m.id);
+    }
+    return ids.has(p.self) && ids.has(p.leader);
+}
+
+export class NativeHelgenService extends ClientListener {
+    private offer?: Offer;
+    private save?: NativeHelgenCheckpoints;
+    private peers?: NativeHelgenPeers;
+    private connected = false;
+    private state: 'waiting'|'ready'|'loading'|'playing'|'adopting'|'error' = 'waiting';
+    private liveRun?: string;
+    private sequence = 0;
+    private nextSample = 0;
+    private checkpoint = 0;
+    private saved = 0;
+    private appearanceSent = false;
+    private named = false;
+    private sentCharacter = false;
+    private waitForSave = 0;
+    private preparingSave = 0;
+    private resuming = false;
+    private loadingEscape = false;
+    private respawn = false;
+
+    constructor(private sp:Sp, private controller:CombinedController) {
+        super();
+        controller.emitter.on('connectionAccepted', () => {
+            this.connected = true; this.offer = undefined; this.sequence = 0; this.peers?.resetSequences();
+        });
+        for (const e of ['connectionFailed','connectionDisconnect','connectionDenied'] as const)
+            controller.emitter.on(e, () => { this.connected = false; this.offer = undefined; });
+        controller.emitter.on('customPacketMessage', ({message}) => {
+            if (!this.connected) return;
+            let p;
+            try { p = JSON.parse(message.contentJsonDump); } catch { return; }
+            if (p?.customPacketType !== channel || p.version !== 1) return;
+            try { this.packet(p); } catch (error) { this.fail(error); }
+        });
+        controller.on('tick', () => {
+            try { this.tick(); } catch (error) { this.fail(error); }
+        });
+        controller.on('preLoadGame', () => this.peers?.forgetWorld());
+        controller.on('deathStart', e => {
+            if (this.liveRun && this.state === 'playing' && e.actorDying?.getFormID() === 0x14) this.respawn = true;
+        });
+        controller.emitter.on('gameLoad', e => {
+            if (!e.isNativeHelgen) {
+                if (this.offer || this.liveRun) { this.reset(); this.active(false); }
+                return;
+            }
+            if (this.state !== 'loading' || !this.offer) return;
+            this.liveRun = this.offer.run; this.state = 'playing';
+            if (this.resuming) this.named = true;
+            if (this.loadingEscape) this.saved = 4;
+            this.loadingEscape = false;
+            this.respawn = false;
+            this.log('Skyrim loaded the original Helgen campaign.');
+        });
+        controller.on('menuClose', e => {
+            if (this.liveRun && e.name === 'RaceSex Menu') this.named = true;
+        });
+        controller.on('update', () => {
+            try { this.update(); } catch (error) { this.fail(error); }
+        });
+    }
+
+    private log(message:string): void {
+        this.sp.writeLogs('BoyhouseProjection',String(Date.now()),message);
+    }
+    private active(value:boolean): void {
+        this.sp.storage.boyhouseNativeHelgenActive = value;
+        this.controller.emitter.emit('nativeHelgenChanged',value);
+    }
+    private send(op:string,fields:Record<string,unknown> = {}): void {
+        const s = this.offer;
+        if (!s || !this.connected) return;
+        this.controller.emitter.emit('sendMessage',{message:{t:MsgType.CustomPacket,
+            contentJsonDump:JSON.stringify({customPacketType:channel,version:1,run:s.run,token:s.token,op,...fields})},
+            reliability:op === 'observe' ? 'unreliable' : 'reliable'});
+    }
+    private fail(error:unknown): void {
+        if (this.state === 'error') return;
+        this.state = 'error';
+        const reason = 'Helgen could not continue. '+String(error);
+        this.log(reason); this.sp.printConsole(reason);
+        this.controller.once('update', () => this.sp.Debug.notification(reason));
+    }
+    private reset(): void {
+        this.offer = this.liveRun = undefined; this.save = undefined;
+        this.state = 'waiting'; this.checkpoint = this.saved = this.waitForSave = this.preparingSave = 0;
+        this.sentCharacter = this.named = this.appearanceSent = false;
+        this.loadingEscape = this.respawn = false;
+        delete this.sp.storage.boyhouseNativeHelgenExpected;
+    }
+    private packet(p:any): void {
+        if (p.op === 'offer') {
+            if (!validOffer(p) || (this.offer && this.offer.run !== p.run) ||
+                (this.liveRun && this.liveRun !== p.run)) return;
+            if (this.offer?.token === p.token) return;
+            this.offer = p; this.sequence = 0; this.state = 'waiting';
+            this.checkpoint = p.checkpoint; this.appearanceSent = false; this.sentCharacter = false;
+            this.save = new NativeHelgenCheckpoints(this.sp,p.checkpointKey);
+            if (!this.liveRun) this.peers = new NativeHelgenPeers(this.sp,p.party,p.self);
+            this.active(true);
+            return;
+        }
+        if (!this.offer || p.run !== this.offer.run || p.token !== this.offer.token) return;
+        if (p.op === 'start' && this.state === 'ready') {
+            if (this.liveRun === p.run) { this.state = 'playing'; return; }
+            this.loadingEscape = this.offer.resume && this.offer.checkpoint === 4 && this.save!.escapeAvailable();
+            this.resuming = this.loadingEscape || (this.offer.resume && this.save!.available());
+            this.sp.storage.boyhouseNativeHelgenExpected = this.resuming ? 'checkpoint' : 'new';
+            this.state = 'loading';
+            this.sp.browser.setFocused(false); this.sp.browser.setVisible(false);
+            (this.sp as Sp & {blockPapyrusEvents(block:boolean):void}).blockPapyrusEvents(false);
+            const started = this.loadingEscape ? this.sp.nativeHelgenCheckpoint(this.offer.checkpointKey,'loadEscape') :
+                this.resuming ? this.save!.resume() : this.sp.nativeHelgenMainMenu(true);
+            if (!started)
+                throw Error('Skyrim could not start its New Game menu or load the Helgen checkpoint.');
+            this.log(this.resuming ? 'Loading local Helgen checkpoint.' : 'Starting Skyrim New Game from the title menu.');
+        } else if (p.op === 'peer') this.peers?.receive(p.peer,p.seq,p);
+        else if (p.op === 'peerAppearance') this.peers?.appearance(p.peer,p.appearance,p.armor);
+        else if (p.op === 'peerLeft') this.peers?.left(p.peer);
+        else if (p.op === 'checkpoint' && Number.isInteger(p.checkpoint) && p.checkpoint >= this.checkpoint && p.checkpoint <= 4)
+            this.checkpoint = p.checkpoint;
+        else if (p.op === 'adopt' && p.self === this.offer.self && this.sentCharacter) this.state = 'adopting';
+        else if (p.op === 'error') this.fail(typeof p.message === 'string' ? p.message : 'The server rejected the Helgen handoff.');
+    }
+    private tick(): void {
+        if (!this.offer || this.state !== 'waiting') return;
+        if (!this.liveRun && !this.sp.nativeHelgenMainMenu(false)) return;
+        this.state = 'ready'; this.send('ready');
+    }
+    private update(): void {
+        if (this.state === 'adopting') {
+            this.peers?.clear(); this.peers = undefined;
+            this.sp.storage.boyhouseAdoptNativeHelgen = true;
+            this.active(false); this.send('adopted'); this.reset();
+            return;
+        }
+        if (!this.offer || !this.connected || this.state !== 'playing') {
+            if (!this.connected) this.peers?.clear();
+            return;
+        }
+        if (this.respawn) {
+            this.respawn = false;
+            if (this.save!.available()) {
+                this.sp.storage.boyhouseNativeHelgenExpected = 'checkpoint';
+                this.state = 'loading'; this.resuming = true;
+                if (!this.save!.resume()) throw Error('Skyrim could not restore the Helgen checkpoint after death.');
+                return;
+            }
+        }
+        const now = Date.now();
+        if (now < this.nextSample || this.sp.Ui.isMenuOpen('Loading Menu') || this.sp.Ui.isMenuOpen('Main Menu')) return;
+        this.nextSample = now+250;
+        const player = this.sp.Game.getPlayer();
+        const quest = this.sp.Quest.from(this.sp.Game.getFormEx(0x3372b));
+        if (!player || !quest || !player.is3DLoaded()) return;
+        const sample:HelgenSample = {stage:quest.getCurrentStageID(),completed:quest.isCompleted(),
+            branch:quest.isStageDone(210) ? 1 : quest.isStageDone(220) ? 2 : 0,
+            cell:player.getParentCell()?.getFormID() || 0,world:player.getWorldSpace()?.getFormID() || 0,
+            pos:[player.getPositionX(),player.getPositionY(),player.getPositionZ()],
+            rot:[player.getAngleX(),player.getAngleY(),player.getAngleZ()],sit:player.getSitState()};
+        if (!validSample(sample)) return;
+        this.send('observe',{seq:++this.sequence,...sample});
+        if (this.named && !this.appearanceSent && !this.sp.Ui.isMenuOpen('RaceSex Menu')) {
+            const armor = getEquipment(player,0).inv.entries.filter(e => (e.worn || e.wornLeft) &&
+                !!this.sp.Armor.from(this.sp.Game.getFormEx(e.baseId))).map(e => e.baseId);
+            this.send('appearance',{appearance:getAppearance(player),armor:Array.from(new Set(armor)).slice(0,16)}); this.appearanceSent = true;
+        }
+        // A local .ess contains actual quest aliases, inventory and Havok.
+        // Never serialize a moving wagon, or ephemeral peer references.
+        const stable = this.checkpoint === 2 && this.named && sample.sit === 0 && sample.stage >= 150 &&
+            sample.stage < 200 && sample.world === 0x3c || this.checkpoint === 3 && sample.cell === 0x5de24 ||
+            this.checkpoint === 4 && sample.completed && sample.world === 0x3c;
+        if (stable && this.saved < this.checkpoint && this.sp.Game.isMovementControlsEnabled()) {
+            this.peers?.clear();
+            if (this.preparingSave !== this.checkpoint) {
+                this.preparingSave = this.checkpoint; this.waitForSave = now+1000; return;
+            }
+            if (now < this.waitForSave) return;
+            if (this.checkpoint === 4) this.save!.saveEscape();
+            else this.save!.save();
+            this.saved = this.checkpoint; this.waitForSave = now+1500;
+            return;
+        }
+        if (now < this.waitForSave) return;
+        this.waitForSave = 0;
+        if (this.checkpoint === 4 && this.saved === 4 && sample.completed && !this.sentCharacter) {
+            if (!this.save!.escapeAvailable()) return;
+            this.send('escape',{character:captureHelgenCharacter(player)}); this.sentCharacter = true; return;
+        }
+        if (!this.sentCharacter) this.peers?.update(player,sample);
+    }
+}

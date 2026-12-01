@@ -388,7 +388,10 @@ export class CampaignProjectionService extends ClientListener {
             block: epoch => {
                 cartPackets.length = 0; carts.reset();
                 this.clearDialogue();
-                if (epoch) network().selectPacketEpoch(epoch); else network().requirePacketEpoch();
+                if (epoch) {
+                    controller.emitter.emit('multiplayerWorldSelected');
+                    network().selectPacketEpoch(epoch);
+                } else network().requirePacketEpoch();
                 controller.emitter.emit('campaignProjectionPending');
             },
             send: content => controller.emitter.emit('sendMessage', { message: {
@@ -412,7 +415,8 @@ export class CampaignProjectionService extends ClientListener {
         // transition progress without bypassing the coordinator.
         sp.storage['boyhouseProjectionCoordinator'] = this.coordinator;
         if (!this.enabled) return;
-        controller.emitter.on('campaignLobbyChanged', open => this.coordinator.setLobbyOpen(open));
+        controller.emitter.on('campaignLobbyChanged', open => this.coordinator.setLobbyOpen(open || sp.storage.boyhouseNativeHelgenActive === true));
+        controller.emitter.on('nativeHelgenChanged', active => this.coordinator.setLobbyOpen(active));
         controller.emitter.on('connectionAccepted', () => this.coordinator.connect(
             `${Date.now()}_${Math.random().toString(36).slice(2)}`));
         const disconnect = (reason?: string) => {
@@ -506,7 +510,7 @@ export class CampaignProjectionService extends ClientListener {
             this.coordinator.receive(packet);
         });
         controller.emitter.on('gameLoad', event => {
-            if (!event.isCausedBySkyrimPlatform && network().isConnected()) network().close('Skyrim loaded a world outside the campaign.');
+            if (!event.isNativeHelgen && !event.isCausedBySkyrimPlatform && network().isConnected()) network().close('Skyrim loaded a world outside the campaign.');
         });
         let lastProgress = '';
         controller.on('tick', () => {

@@ -30,6 +30,10 @@ interface ControlLease { version: 1; enabled?: boolean[]; }
 // Engine adapter for experimental projection connections. Network callbacks
 // only retire/reset models or dispatch baselines; native work runs on update.
 export class NativeWorldProjectionService extends ClientListener implements ProjectionEngine {
+    get supportsNativeHelgen(): boolean {
+        return typeof this.sp.nativeHelgenMainMenu === 'function' && typeof this.sp.nativeHelgenCheckpoint === 'function';
+    }
+
     get supportsHelgenCart(): boolean {
         const settings = this.sp.settings['skymp5-client'];
         return settings['campaign-helgen-cart-test'] === true || settings['campaign-helgen-wagon-seats'] === true;
@@ -578,6 +582,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     }
 
     private update(): void {
+        if (this.sp.storage.boyhouseNativeHelgenActive === true) return;
         // The engine adapter's update runs before faction restore and reference disposal.
         // Freeze the outgoing actors here, before either side of a hostile pair changes factions.
         if (!this.loading && this.retiringCast.size) {

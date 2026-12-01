@@ -1,0 +1,104 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const {EventEmitter} = require('node:events');
+const root = path.resolve(__dirname,'../../skymp5-client');
+const ts = require(require.resolve('typescript',{paths:[root]}));
+function load(file, deps, clock) {
+  const module={exports:{}};
+  const source=ts.transpileModule(fs.readFileSync(path.join(root,'src',file),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
+  vm.runInNewContext(source,{module,exports:module.exports,Date:{now:clock},require:name=>{
+    assert.ok(Object.hasOwn(deps,name),'unexpected dependency '+name); return deps[name];
+  }});
+  return module.exports;
+}
+const offer={op:'offer',version:1,customPacketType:'boyhouse.nativeHelgen',run:'1'.repeat(32),token:'2'.repeat(32),
+  checkpointKey:'3'.repeat(32),self:1,leader:1,party:[{id:1,name:'Host'},{id:2,name:'Guest'}],checkpoint:0,resume:false};
+function fixture(){
+  const calls=[],sent=[],events=new EventEmitter(),bus=new EventEmitter();
+  let now=1000,slot=false,escaped=false,menu=true,stage=12,cell=500,world=60,seq=0;
+  const form=id=>({getFormID:()=>id});
+  const player={is3DLoaded:()=>true,getParentCell:()=>form(cell),getWorldSpace:()=>world?form(world):null,
+    getPositionX:()=>12772,getPositionY:()=>-72186,getPositionZ:()=>6067,
+    getAngleX:()=>0,getAngleY:()=>0,getAngleZ:()=>75,getSitState:()=>stage<50?3:0};
+  const sp={storage:{},browser:{setVisible(){},setFocused(){}},printConsole(){},writeLogs(){},
+    blockPapyrusEvents:b=>calls.push(['papyrus',b]),nativeHelgenMainMenu:start=>{calls.push(['menu',start]);return menu;},
+    Ui:{isMenuOpen:()=>false},Game:{getPlayer:()=>player,getFormEx:form,isMovementControlsEnabled:()=>true},
+    Quest:{from:()=>({getCurrentStageID:()=>stage,isCompleted:()=>stage>=900,isStageDone:n=>n===210&&stage>=210})},
+    Armor:{from:x=>x}};
+  const controller={on:events.on.bind(events),once:events.once.bind(events),emitter:bus};
+  const peerModule=load('campaign/nativeHelgenPeers.ts',{'../sync/appearance':{},'../sync/movementApply':{}},()=>now);
+  class MockPeers {
+    update(){calls.push(['peers']);} clear(){calls.push(['clear']);}
+    receive(...args){calls.push(['peer',...args]);} forgetWorld(){} resetSequences(){}
+  }
+  class Save {
+    available(){return slot;} resume(){calls.push(['resume']);return slot;}
+    save(){calls.push(['save']);} saveEscape(){calls.push(['saveEscape']);}
+    escapeAvailable(){return escaped;}
+  }
+  const {NativeHelgenService,validOffer}=load('services/services/nativeHelgenService.ts',{
+    '../../campaign/nativeHelgenCheckpoints':{NativeHelgenCheckpoints:Save,captureHelgenCharacter:()=>({actual:true})},
+    '../../campaign/nativeHelgenPeers':{...peerModule,NativeHelgenPeers:MockPeers},
+    '../../sync/appearance':{getAppearance:()=>({name:'Prisoner'})},'../../sync/equipment':{getEquipment:()=>({inv:{entries:[]}})},
+    '../../messages':{MsgType:{CustomPacket:1}},'./clientListener':{ClientListener:class {}}
+  },()=>now);
+  new NativeHelgenService(sp,controller);
+  bus.on('sendMessage',e=>sent.push(JSON.parse(e.message.contentJsonDump)));
+  const packet=(op,fields={})=>bus.emit('customPacketMessage',{message:{contentJsonDump:JSON.stringify({...offer,op,...fields})}});
+  const tick=()=>events.emit('tick'), update=(ms=300)=>{now+=ms;events.emit('update');};
+  return {calls,sent,sp,events,bus,packet,validOffer,peerModule,tick,update,
+    ready(){bus.emit('connectionAccepted');packet('offer');tick();},
+    start(){packet('start');bus.emit('gameLoad',{isNativeHelgen:true,isNewGame:true});menu=false;},
+    stage:(s,c,w)=>{stage=s;cell=c;world=w;}, slot:v=>slot=v, escaped:v=>escaped=v};
+}
+test('native launch requires a bound offer, title readiness and authenticated all-ready start',()=>{
+  const f=fixture();
+  f.packet('offer');f.tick();assert.equal(f.sent.length,0);
+  assert.equal(f.validOffer({...offer,party:[...offer.party,offer.party[0]]}),false);
+  assert.equal(f.validOffer({...offer,party:Array.from({length:5},(_,i)=>({id:i+1,name:'P'}))}),false);
+  f.ready();assert.deepEqual(f.sent.map(s=>s.op),['ready']);
+  f.packet('start',{token:'0'.repeat(32)});assert.deepEqual(f.calls,[['menu',false]]);
+  f.start();assert.deepEqual(f.calls,[['menu',false],['papyrus',false],['menu',true]]);
+  assert.equal(f.sp.storage.boyhouseNativeHelgenExpected,'new');assert.equal(f.sp.storage.boyhouseNativeHelgenActive,true);
+  f.packet('start');f.update();assert.equal(f.calls.filter(c=>c[0]==='menu'&&c[1]).length,1);
+  assert.equal(f.sent.at(-1).stage,12);assert.equal(f.sent.at(-1).sit,3);
+});
+test('checkpoint restoration, disconnected socket token renewal and no double new game',()=>{
+  const f=fixture();f.slot(true);f.bus.emit('connectionAccepted');f.packet('offer',{resume:true});f.tick();
+  f.packet('start');assert.equal(f.sp.storage.boyhouseNativeHelgenExpected,'checkpoint');
+  assert.equal(f.calls.some(c=>c[0]==='resume'),true);
+  f.bus.emit('gameLoad',{isNativeHelgen:true});f.bus.emit('connectionDisconnect');
+  const n=f.sent.length;f.update();assert.equal(f.sent.length,n);
+  f.bus.emit('connectionAccepted');const token='a'.repeat(32);
+  f.packet('offer',{resume:true,token});f.tick();f.packet('start',{token});
+  f.update();assert.equal(f.sent.findLast(s=>s.op==='observe').token,token);
+  assert.equal(f.calls.filter(c=>c[0]==='resume').length,1);
+});
+test('native capture waits for actual completion plus confirmed durable final save',()=>{
+  const f=fixture();f.ready();f.start();f.update(3000);
+  assert.equal(f.calls.some(c=>c[0]==='save'),false);
+  f.stage(210,0x5de24,0);f.packet('checkpoint',{checkpoint:3});f.update();f.update(1100);
+  assert.equal(f.calls.filter(c=>c[0]==='save').length,1);
+  f.stage(900,600,60);f.packet('checkpoint',{checkpoint:4});f.update(2000);f.update(1300);f.update(1800);
+  assert.equal(f.calls.filter(c=>c[0]==='saveEscape').length,1);
+  assert.equal(f.sent.some(p=>p.op==='escape'),false);
+  f.escaped(true);f.update();assert.deepEqual(f.sent.at(-1).character,{actual:true});
+  f.packet('adopt',{self:2});f.update();assert.equal(f.sp.storage.boyhouseAdoptNativeHelgen,undefined);
+  f.packet('adopt',{self:1});f.update();
+  assert.equal(f.sp.storage.boyhouseAdoptNativeHelgen,true);assert.equal(f.sp.storage.boyhouseNativeHelgenActive,false);
+  assert.equal(f.sent.at(-1).op,'adopted');
+});
+test('wrong peer sample, foreign world and branch never bind an authored role',()=>{
+  const f=fixture(),anchors=[],removed=[];
+  const renderer=new f.peerModule.NativeHelgenPeers({Game:{getFormEx:x=>x},Actor:{from:()=>({is3DLoaded:()=>true})},
+    getTextsVisibility:()=> 'inheritBrowser',setTextsVisibility(){},createText:()=>0,setTextRefr:(_,id)=>anchors.push(id),
+    destroyText:id=>removed.push(id),setTextRefrOffset(){},setTextRefrNode(){}},offer.party,1);
+  const sample={stage:12,branch:0,cell:123,world:60,pos:[0,0,0],rot:[0,0,0],sit:3,completed:false};
+  renderer.receive(3,1,sample);renderer.update(null,sample);assert.deepEqual(anchors,[]);
+  renderer.receive(2,1,{...sample,pos:[NaN,0,0]});renderer.update(null,sample);assert.deepEqual(anchors,[]);
+  renderer.receive(2,2,sample);renderer.update(null,sample);assert.deepEqual(anchors,[0x654f0]);
+  renderer.receive(2,1,{...sample,world:0});renderer.update(null,sample);assert.deepEqual(removed,[]);
+  renderer.left(2);renderer.update(null,sample);assert.deepEqual(removed,[0]);
+});

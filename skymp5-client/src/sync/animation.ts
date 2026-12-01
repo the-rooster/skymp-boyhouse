@@ -314,6 +314,7 @@ const ignoredAnims = new Set<string>([
 export const setupHooks = (): void => {
   hooks.sendAnimationEvent.add({
     enter: (ctx) => {
+      if (storage?.boyhouseNativeHelgenActive === true) return;
       if (refsWithDefaultAnimsDisabled.has(ctx.selfId)) {
         if (ctx.animEventName.toLowerCase().includes("attack")) {
           const animKey = ctx.selfId + ":" + ctx.animEventName;

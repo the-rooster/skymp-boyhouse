@@ -25,6 +25,9 @@ export class CampaignLobbyService extends ClientListener {
             if (!this.accepting) return;
             let packet;
             try { packet = JSON.parse(e.message.contentJsonDump); } catch { return; }
+            if (packet?.customPacketType === 'boyhouse.nativeHelgen' && packet.version === 1 && packet.op === 'start') {
+                this.closePanel(); return;
+            }
             if (packet?.customPacketType !== 'boyhouse.lobby' || packet.version !== 1) return;
             if (packet.op === 'departed') { this.end(); return; }
             if (packet.op !== 'state' || !isLobbyState(packet)) return;

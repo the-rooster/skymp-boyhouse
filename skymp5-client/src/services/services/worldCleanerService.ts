@@ -36,7 +36,7 @@ export class WorldCleanerService extends ClientListener {
     private get references() { return this.controller.lookupListener(ReferenceSuppressionService).references; }
 
     private onUpdate(): void {
-        if (this.loading) return;
+        if (this.loading || this.sp.storage?.boyhouseNativeHelgenActive === true) return;
         const multiplayer = !this.controller.lookupListener(SinglePlayerService).isSinglePlayer &&
             this.controller.lookupListener(NetworkingService).isConnected();
         if (!multiplayer || this.projectionMode) {

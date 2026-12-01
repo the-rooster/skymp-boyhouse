@@ -103,6 +103,7 @@ export class WorldView extends ClientListener {
   }
 
   private onUpdate() {
+    if (this.sp.storage.boyhouseNativeHelgenActive === true) return;
     if (this.loading) return;
     const singlePlayerService = this.controller.lookupListener(SinglePlayerService);
     const connected = this.controller.lookupListener(NetworkingService).isConnected();

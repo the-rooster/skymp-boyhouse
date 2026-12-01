@@ -31,7 +31,7 @@ export class BrowserService extends ClientListener {
 
   // TODO: keycodes should be configurable
   private onQueryKeyCodeBindings(e: QueryKeyCodeBindings) {
-    if (this.lobbyOpen) return;
+    if (this.lobbyOpen || this.sp.storage?.boyhouseNativeHelgenActive === true) return;
     if (e.isDown([DxScanCode.F1])) {
       FormView.isDisplayingNicknames = !FormView.isDisplayingNicknames;
     }

@@ -3,6 +3,7 @@ import {
   Utility,
   once
 } from "skyrimPlatform";
+import { NativeHelgenService } from './services/services/nativeHelgenService';
 import { SkympClient } from "./services/services/skympClient";
 
 import * as sp from "skyrimPlatform";
@@ -67,27 +68,19 @@ import { SweetTaffyNicknamesService } from "./services/services/sweetTaffyNickna
 import { ServerJsVerificationService } from "./services/services/serverJsVerificationService";
 import { SweetTaffyEvalService } from "./services/services/sweetTaffyEvalService";
 
-once("update", () => {
-  Utility.setINIBool("bAlwaysActive:General", true);
-  Game.setGameSettingInt("iDeathDropWeaponChance", 0);
-  Utility.setINIFloat("fAutoVanityModeDelay:Camera", 3600);
-});
-
 const main = () => {
   try {
     const controller = SpApiInteractor.getControllerInstance();
     const projectionEngine = new NativeWorldProjectionService(sp, controller);
 
     const listeners = [
-      new BlockPapyrusEventsService(sp, controller),
+      new NativeHelgenService(sp, controller),
       new LoadGameService(sp, controller),
       new SinglePlayerService(sp, controller),
       new ReferenceSuppressionService(sp, controller),
       new NativeReferenceOperationService(sp, controller),
       new ActorFactionsService(sp, controller),
       new OwnedReferenceService(sp, controller),
-      new EnforceLimitationsService(sp, controller),
-      new SendInputsService(sp, controller),
       // Observe the final appearance before restoring the preview's loadout.
       new PlayerLoadoutService(sp, controller),
       new PlayerSpawnService(sp, controller),
@@ -95,32 +88,13 @@ const main = () => {
       // Establish the epoch gate before journal subscription and Auth login.
       new CampaignProjectionService(sp, controller, projectionEngine),
       new SkympClient(sp, controller),
-      new TimeService(sp, controller),
       new SpVersionCheckService(sp, controller),
       new ConsoleCommandsService(sp, controller),
       new CampaignQuestService(sp, controller),
-      new LastInvService(sp, controller),
-      new ActivationService(sp, controller),
-      new CraftService(sp, controller),
-      new DropItemService(sp, controller),
-      new HitService(sp, controller),
-      new RagdollService(sp, controller),
-      new DeathService(sp, controller),
-      new ContainersService(sp, controller),
       new NetworkingService(sp, controller),
       new RemoteServer(sp, controller),
       new SpSnippetService(sp, controller),
       new SettingsService(sp, controller),
-      new SweetTaffyDynamicPerksService(sp, controller),
-      new SweetTaffyStaticPerksService(sp, controller),
-      new SweetTaffySweetCantDropService(sp, controller),
-      new SweetTaffyPlayerCombatService(sp, controller),
-      new SweetTaffySkillMenuService(sp, controller),
-      new SweetCameraEnforcementService(sp, controller),
-      new SweetTaffyEvalService(sp, controller),
-      new DisableSkillAdvanceService(sp, controller),
-      new DisableFastTravelService(sp, controller),
-      new DisableDifficultySelectionService(sp, controller),
       new WorldCleanerService(sp, controller),
       new LoadOrderVerificationService(sp, controller),
       new BrowserService(sp, controller),
@@ -129,19 +103,60 @@ const main = () => {
       new NetInfoService(sp, controller),
       new AnimDebugService(sp, controller),
       new TimersService(sp, controller),
-      new PlayerBowShotService(sp, controller),
       new GamemodeEventSourceService(sp, controller),
       new GamemodeUpdateService(sp, controller),
       new FrontHotReloadService(sp, controller),
       new BlockedAnimationsService(sp, controller),
       new WorldView(sp, controller),
       new KeyboardEventsService(sp, controller),
-      new MagicSyncService(sp, controller),
       new ProfilingService(sp, controller),
-      new SweetTaffyNicknamesService(sp, controller),
       new ServerJsVerificationService(sp, controller)
     ];
     SpApiInteractor.setup(listeners);
+    // Vanilla MQ101 must receive Papyrus and control its camera, clock,
+    // animations, combat and skill settings from the first New Game frame.
+    // Install world-mutating multiplayer listeners only when the server
+    // selects a replication epoch (or immediately on a legacy connection).
+    let installed = false;
+    const installGameplay = () => {
+      if (installed) return;
+      installed = true;
+      once("update", () => {
+        Utility.setINIBool("bAlwaysActive:General", true);
+        Game.setGameSettingInt("iDeathDropWeaponChance", 0);
+        Utility.setINIFloat("fAutoVanityModeDelay:Camera", 3600);
+      });
+      SpApiInteractor.setup([
+        new BlockPapyrusEventsService(sp, controller),
+        new EnforceLimitationsService(sp, controller),
+        new SendInputsService(sp, controller),
+        new TimeService(sp, controller),
+        new LastInvService(sp, controller),
+        new ActivationService(sp, controller),
+        new CraftService(sp, controller),
+        new DropItemService(sp, controller),
+        new HitService(sp, controller),
+        new RagdollService(sp, controller),
+        new DeathService(sp, controller),
+        new ContainersService(sp, controller),
+        new SweetTaffyDynamicPerksService(sp, controller),
+        new SweetTaffyStaticPerksService(sp, controller),
+        new SweetTaffySweetCantDropService(sp, controller),
+        new SweetTaffyPlayerCombatService(sp, controller),
+        new SweetTaffySkillMenuService(sp, controller),
+        new SweetCameraEnforcementService(sp, controller),
+        new SweetTaffyEvalService(sp, controller),
+        new DisableSkillAdvanceService(sp, controller),
+        new DisableFastTravelService(sp, controller),
+        new DisableDifficultySelectionService(sp, controller),
+        new PlayerBowShotService(sp, controller),
+        new MagicSyncService(sp, controller),
+        new SweetTaffyNicknamesService(sp, controller),
+      ]);
+    };
+    if (sp.settings['skymp5-client']['campaign-projection'] === true && projectionEngine.supportsNativeHelgen)
+      controller.emitter.on('multiplayerWorldSelected', installGameplay);
+    else installGameplay();
   } catch (e) {
     // TODO: handle setup failure. will output to game console by default
     throw e;

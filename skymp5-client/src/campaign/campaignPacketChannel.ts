@@ -48,7 +48,7 @@ export class CampaignPacketChannel {
         try {
             const content = JSON.parse(message.contentJsonDump);
             return object(content) && (content.customPacketType === "boyhouse.projection" ||
-                content.customPacketType === "boyhouse.lobby" || content.customPacketType === "loginWithSkympIo");
+                content.customPacketType === "boyhouse.lobby" || content.customPacketType === "boyhouse.nativeHelgen" || content.customPacketType === "loginWithSkympIo");
         } catch { return false; }
     }
 
@@ -75,7 +75,7 @@ export class CampaignPacketChannel {
             if (message.t === CUSTOM && typeof message.contentJsonDump === "string") {
                 try {
                     const type = JSON.parse(message.contentJsonDump)?.customPacketType;
-                    control = type === "boyhouse.projection" || type === "boyhouse.lobby";
+                    control = type === "boyhouse.projection" || type === "boyhouse.lobby" || type === "boyhouse.nativeHelgen";
                 }
                 catch { /* Invalid custom content is not control traffic. */ }
             }

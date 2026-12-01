@@ -84,6 +84,8 @@ type EventTypes = {
     'customPacketMessage': [ConnectionMessage<CustomPacketMessage>]
 
     'campaignLobbyChanged': [boolean],
+    'nativeHelgenChanged': [boolean],
+    'multiplayerWorldSelected': [],
     'browserWindowLoaded': [BrowserWindowLoadedEvent],
     'authAttempt': [AuthAttemptEvent],
     'authNeeded': [AuthNeededEvent],
