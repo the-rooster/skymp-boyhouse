@@ -47,7 +47,7 @@ module.exports=async function({server,packet,sleep}) {
     await sleep(75);
     const p={bot,user:bot.getUserId(),profile,messages:[],projection:[]};
     users.push(p);
-    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",...(mixed&&profile===87004?{}:{nativeHelgenVersion:1,nativeHelgenRendezvousVersion:1,nativeHelgenNamingHeartbeatVersion:1,nativeHelgenAliasEncountersVersion:1}),...(overflow?{nativeHelgenOverflowVersion:1}:{}),sessionId:"real-mq101-"+profile});
+    packet(bot,{customPacketType:"boyhouse.projection",protocolVersion:2,action:"hello",...(mixed&&profile===87004?{}:{nativeHelgenVersion:1,nativeHelgenRendezvousVersion:1,nativeHelgenNamingHeartbeatVersion:1,nativeHelgenAliasEncountersVersion:1}),...(overflow?{nativeHelgenOverflowVersion:1,nativeHelgenVisualOverflowVersion:1}:{}),sessionId:"real-mq101-"+profile});
     packet(bot,{customPacketType:"loginWithSkympIo",gameData:{profileId:profile}});
   }
   const [host,guest,outsider]=users;
@@ -63,7 +63,7 @@ module.exports=async function({server,packet,sleep}) {
     for(const p of users) lobby(p,"ready",{ready:true});
     await until("large lobby agreement",()=>host.lobby.players.every(p=>p.ready));
     lobby(host,"explore");
-    await until("32 private opt-in offers",()=>users.every(p=>p.offer?.overflow));
+    await until("32 private opt-in offers",()=>users.every(p=>p.offer?.overflow && p.offer.visualOverflow));
     assert.equal(new Set(users.map(p=>p.offer.checkpointKey)).size,32);
     for(const p of users) {
       assert.equal(p.offer.run,host.offer.run);assert.equal(p.offer.party.length,32);

@@ -52,6 +52,19 @@ function fixture(count = 1) {
     advance: ms => now += ms, reads: () => reads };
 }
 
+test("only the display-only large wagon client can enroll in an overflow realm", () => {
+  for (const [native,overflow,visual,ok] of [[1,1,1,true],[1,1,undefined,false],[1,1,"1",false],[1,0,1,false],[0,1,1,false]]) {
+    const {feed}=fixture(0);
+    const hello={action:"hello",protocolVersion:2,sessionId:"session",nativeHelgenVersion:native,
+      nativeHelgenOverflowVersion:overflow,nativeHelgenVisualOverflowVersion:visual};
+    feed.packet(0,hello);
+    feed.packet(0,{...hello,nativeHelgenVersion:1,nativeHelgenOverflowVersion:1,nativeHelgenVisualOverflowVersion:1});
+    assert.equal(feed.supportsNativeHelgenOverflow(0),ok);
+    feed.disconnect(0);
+    assert.equal(feed.supportsNativeHelgenOverflow(0),false);
+  }
+});
+
 test("moving wagon capability is tied to the connection and does not prevent older world projections", () => {
   for (const [seats,procession,admitted] of [[2,1,false],[2,2,true],[2,"2",false],[2,3,false],[1,2,false]]) {
     const f = fixture(0);

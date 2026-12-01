@@ -128,7 +128,7 @@ class NativeHelgen {
     const session=this.store.data.runs[s.run], row=this.record(s);
     const rendezvous=session.namingRendezvous && this.api.supportsNamingRendezvous(s.user);
     this.send(s,"offer",{...(rendezvous && session.namingHeartbeat && this.api.supportsNamingHeartbeat?.(s.user)?{namingHeartbeat:true}:{}),...(rendezvous?{namingRendezvous:true,named:!!row.named,namingReleased:!!session.namingReleased}:{}),self:row.id,leader:session.members[0].id,party:session.members.map(({id,name})=>({id,name})),
-      adoptionAck:true,...(this.api.supportsAliasEncounters?.(s.user)?{aliasEncounters:true}:{}),...(session.overflow ? {overflow:true} : {}),checkpointKey:row.key,resume:session.started,checkpoint:row.witness});
+      adoptionAck:true,...(this.api.supportsAliasEncounters?.(s.user)?{aliasEncounters:true}:{}),...(session.overflow ? {overflow:true,visualOverflow:true} : {}),checkpointKey:row.key,resume:session.started,checkpoint:row.witness});
     return true;
   }
   hello(user) {

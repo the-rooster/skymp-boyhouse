@@ -27,7 +27,7 @@ async function launch(slot) {
   let profile=1207100000+slot;
   while (enrolled.has(profile)) profile+=10;
   send(rider,{customPacketType:"boyhouse.projection",action:"hello",protocolVersion:2,
-    sessionId:"native-overflow-fixture-"+slot,nativeHelgenVersion:1,nativeHelgenOverflowVersion:1});
+    sessionId:"native-overflow-fixture-"+slot,nativeHelgenVersion:1,nativeHelgenOverflowVersion:1,nativeHelgenVisualOverflowVersion:1});
   send(rider,{customPacketType:"loginWithSkympIo",gameData:{profileId:profile}});
   for (;;) {
     for (const dump of rider.bot.pollCustomPackets()) {
@@ -41,7 +41,7 @@ async function launch(slot) {
       }
       if (msg.customPacketType==="boyhouse.lobby" && msg.op==="departed") rider.needsReady=false;
       if (msg.customPacketType!=="boyhouse.nativeHelgen") continue;
-      if (msg.op==="offer" && msg.overflow && msg.party.length>=5 && msg.leader!==msg.self) {
+      if (msg.op==="offer" && msg.overflow && msg.visualOverflow && msg.party.length>=5 && msg.leader!==msg.self) {
         rider.offer=msg;native(rider,"ready");
       }
       if (!rider.offer || msg.run!==rider.offer.run || msg.token!==rider.offer.token) continue;

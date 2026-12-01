@@ -29,7 +29,7 @@ class ProjectionFeed {
   supportsNativeHelgenAliasEncounters(user) { return this.users.get(user)?.nativeHelgenAliasEncountersVersion === 1; }
   supportsNativeHelgenNamingHeartbeat(user) { return this.users.get(user)?.nativeHelgenNamingHeartbeatVersion === 1; }
   supportsNativeHelgenNamingRendezvous(user) { return this.users.get(user)?.nativeHelgenRendezvousVersion === 1; }
-  supportsNativeHelgenOverflow(user) { return this.users.get(user)?.nativeHelgenOverflowVersion === 1; }
+  supportsNativeHelgenOverflow(user) { return this.users.get(user)?.visualHelgenOverflow === true; }
   supportsNativeHelgen(user) { return this.users.get(user)?.nativeHelgenVersion === 1; }
   supportsHelgenConvoy(user) { return this.users.get(user)?.helgenConvoyVersion === 1; }
   supportsHelgenProcession(user) { return this.users.get(user)?.helgenProcessionVersion === HELGEN_PROCESSION_VERSION; }
@@ -322,7 +322,9 @@ class ProjectionFeed {
         state.nativeHelgenAliasEncountersVersion = packet.nativeHelgenAliasEncountersVersion === 1 ? 1 : 0;
         state.nativeHelgenNamingHeartbeatVersion = packet.nativeHelgenNamingHeartbeatVersion === 1 ? 1 : 0;
         state.nativeHelgenRendezvousVersion = packet.nativeHelgenRendezvousVersion === 1 ? 1 : 0;
-        state.nativeHelgenOverflowVersion = packet.nativeHelgenOverflowVersion === 1 ? 1 : 0;
+        // Early overflow renderers added live physics that could overturn the stock wagons.
+        state.visualHelgenOverflow = packet.nativeHelgenVersion === 1 && packet.nativeHelgenOverflowVersion === 1 &&
+          packet.nativeHelgenVisualOverflowVersion === 1;
         state.nativeHelgenVersion = packet.nativeHelgenVersion === 1 ? 1 : 0;
         state.sharedDialogueVersion = packet.sharedDialogueVersion === 1 ? 1 : 0;
         state.linkedDialogueVersion = state.playerDialogueVersion === 2 && packet.linkedDialogueVersion === 1 ? 1 : 0;
