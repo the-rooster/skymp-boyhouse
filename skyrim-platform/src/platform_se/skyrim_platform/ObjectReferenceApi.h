@@ -5,6 +5,7 @@
 namespace ObjectReferenceApi {
 
 Napi::Value SetCarriageIgnoreCombat(const Napi::CallbackInfo& info);
+Napi::Value GetCarriageRestrained(const Napi::CallbackInfo& info);
 Napi::Value SetSceneActorYaw(const Napi::CallbackInfo& info);
 Napi::Value SetCollision(const Napi::CallbackInfo& info);
 Napi::Value GetSharedPlayerDialogueResponse(const Napi::CallbackInfo& info);
@@ -18,6 +19,8 @@ inline void Register(Napi::Env env, Napi::Object& exports)
     Napi::Function::New(env, NapiHelper::WrapCppExceptions(SetCollision)));
   exports.Set("setCarriageIgnoreCombat", Napi::Function::New(
     env, NapiHelper::WrapCppExceptions(SetCarriageIgnoreCombat)));
+  exports.Set("getCarriageRestrained", Napi::Function::New(
+    env, NapiHelper::WrapCppExceptions(GetCarriageRestrained)));
   exports.Set("setSceneActorYaw", Napi::Function::New(
     env, NapiHelper::WrapCppExceptions(SetSceneActorYaw)));
   exports.Set(

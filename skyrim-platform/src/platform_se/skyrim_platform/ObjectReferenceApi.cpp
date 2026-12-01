@@ -67,6 +67,26 @@ Napi::Value ObjectReferenceApi::SetCarriageIgnoreCombat(const Napi::CallbackInfo
   return Napi::Boolean::New(info.Env(), previous);
 }
 
+// Papyrus exposes SetRestrained as a reference-local operation, but no
+// matching getter. Only the private Ralof and Ulfric doubles need this lease.
+Napi::Value ObjectReferenceApi::GetCarriageRestrained(const Napi::CallbackInfo& info)
+{
+  const auto id = NapiHelper::ExtractUInt32(info[0], "refrFormId");
+  const auto handle = NapiHelper::ExtractUInt32(info[1], "handle");
+  auto* actor = id >= 0xff000000 ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr;
+  if (!REL::Module::IsAE() || REL::Module::get().version() != REL::Version(1, 7, 104, 0) ||
+      !actor || actor->IsDeleted() || actor->IsPlayerRef() || !handle ||
+      actor->GetHandle().native_handle() != handle || !actor->GetActorBase())
+    return info.Env().Undefined();
+  const auto base = actor->GetActorBase()->GetFormID();
+  if (base != 0x2BF9D && base != 0x1414D)
+    return info.Env().Undefined();
+  const auto state = actor->AsActorState()->GetLifeState();
+  if (state != RE::ACTOR_LIFE_STATE::kAlive && state != RE::ACTOR_LIFE_STATE::kRestrained)
+    return info.Env().Undefined();
+  return Napi::Boolean::New(info.Env(), state == RE::ACTOR_LIFE_STATE::kRestrained);
+}
+
 Napi::Value ObjectReferenceApi::SetSceneActorYaw(const Napi::CallbackInfo& info)
 {
   const auto id = NapiHelper::ExtractUInt32(info[0], "refrFormId");
