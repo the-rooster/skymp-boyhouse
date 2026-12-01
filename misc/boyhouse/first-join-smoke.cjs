@@ -51,6 +51,9 @@ module.exports = async (fixture, mode) => {
       const incoming = rider.replica.prepared();
       if (incoming) {
         assert.equal(incoming.instance,"");
+        assert.ok(!rider.replica.preparedBaseline().messages.some(m =>
+          m.customPropsJsonDumps?.some(prop => prop.propName === "helgenProcessionNpc")),
+          "A temporary wagon combat restriction survived the return to the shared road");
         packet(rider.bot,rider.replica.applied(rider.replica.version));
       }
     }

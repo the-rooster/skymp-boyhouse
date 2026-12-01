@@ -17,6 +17,20 @@ module.exports = async ({server,packet,finishCreation,party,bystander,until}) =>
         assert.equal(manifest.instance,instance);
         const models = p.replica.preparedBaseline().messages;
         p.visible = new Set(models.map(m => m.refrId));
+        p.protectedNpcs = new Set();
+        for (const m of models) {
+          const marker = m.customPropsJsonDumps?.find(prop => prop.propName === "helgenProcessionNpc");
+          if (marker) {
+            assert.equal(JSON.parse(marker.propValueJsonDump),true);
+            p.protectedNpcs.add(m.refrId);
+          }
+        }
+        const prisonerSeats = [0x654f0,0x654ef,0x654ee];
+        p.genericPrisoners = manifest.references.filter(ref => prisonerSeats.includes(ref.original)).map(ref => ref.copy);
+        assert.equal(p.genericPrisoners.length,prisonerSeats.length);
+        const hadvar = manifest.references.find(ref => ref.original === 0x2bfa2);
+        assert.ok(hadvar?.disabled && !hadvar.deleted && hadvar.baseId === 0x2bf9f && hadvar.kind === "actor",
+          "Hadvar must be temporarily hidden from this party during the ride");
         const ulfric = manifest.references.find(ref => ref.original === 0x1b131);
         const model = models.find(m => m.refrId === ulfric?.copy && m.customPropsJsonDumps);
         const factions = model?.customPropsJsonDumps.find(prop => prop.propName === "campaignFactions");
@@ -53,6 +67,9 @@ module.exports = async ({server,packet,finishCreation,party,bystander,until}) =>
     for (const key of ["copies","teams","seats","cast","poses","horsePoses"])
       assert.deepEqual(reservation[key],begin[key]);
     for (const id of [...copies,...actors]) assert.ok(p.visible.has(id),"Missing visible convoy model "+id);
+    // Includes displaced prisoners and overflow teams. Players, wagons and
+    // unrelated world actors must never inherit the procession's truce.
+    assert.deepEqual(p.protectedNpcs,new Set([...p.genericPrisoners,...actors]));
     p.cursor = p.carts.length;
     p.lastSequence = 0;
     send(p,"ready");
