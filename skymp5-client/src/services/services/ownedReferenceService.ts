@@ -33,8 +33,11 @@ export class OwnedReferenceService extends ClientListener {
                 const actor = sp.Actor.from(reference);
                 if (actor) {
                     const owned = this.references.state.references.get(id);
-                    if (owned?.carriageRestraint) this.references.setCarriageRestraint(owned,actor,false);
-                    if (owned?.processionPeace) this.references.setProcessionPeace(owned,actor,false);
+                    // Delete() completes on a later game update. Restoring hostile AI
+                    // here lets retiring cast members attack during the loading screen.
+                    // Live dismounts restore restraint, and live roster changes restore
+                    // the combat flag. A retiring copy takes its remaining leases with it.
+                    if (owned?.processionPeace) actor.enableAI(false);
                     sp.TESModPlatform.setWeaponDrawnMode(actor, -1);
                 }
                 return reference.delete();

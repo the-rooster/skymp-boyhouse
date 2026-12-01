@@ -534,7 +534,8 @@ function engineFixture(options = {}) {
       clearLookAt() { valid(); calls.push(['clear-look', id]); },
       getCombatTarget() { valid(); return null; },
       isInCombat() { valid(); return !!state.combat; }, isWeaponDrawn() { valid(); return !!state.drawn; },
-      stopCombat() { valid(); state.combat=false; }, sheatheWeapon() { valid(); state.drawn=false; },
+      enableAI(enabled) { valid(); state.aiEnabled=enabled; },
+    stopCombat() { valid(); state.combat=false; }, sheatheWeapon() { valid(); state.drawn=false; },
       tetherToHorse(horse) { valid(); state.horse = horse?.getFormID() ?? 0; },
       translateTo(x,y,z,pitch,roll,yaw,speed) { valid(); assert.ok(speed>0);
         if (!state.frozen) Object.assign(state,{x,y,z,pitch,roll,yaw}); },
@@ -567,6 +568,11 @@ function engineFixture(options = {}) {
       setNodeScale: (npc,_node,scale) => {forms.get(npc.getFormID()).scale=scale;} },
     Scene: { from: value => value?.kind === 'SCEN' ? value : null }, Topic: { from: value => value?.kind === 'DIAL' ? value : null },
     getReferenceHandle: id => forms.get(id)?.deleted ? 0 : forms.get(id)?.handle || 0,
+    setCarriageIgnoreCombat(id,handle,active) {
+      const form=forms.get(id); if (form?.handle!==handle) return undefined;
+      const old=!!form.ignoringCombat; form.ignoringCombat=active; return old;
+    },
+    writeLogs(){},
     TESModPlatform: { setWeaponDrawnMode() {} }, Game: { getPlayer: () => reference(0x14), getFormEx: reference,
       disablePlayerControls(...mask) { if (!nativeNoOp) mask.slice(0, 8).forEach((change, i) => { if (change) flags[i] = false; }); },
       enablePlayerControls(...mask) { if (!nativeNoOp) mask.slice(0, 8).forEach((change, i) => { if (change) flags[i] = true; }); },
@@ -849,6 +855,24 @@ test('moving Helgen uses both draft horses, driver and passenger idles on every 
     assert.ok(world.forms.filter(Boolean).every(form=>!form.helgenProcession));
     for(const original of [0x2bf9e,0x1b131]) assert.equal(f.forms.get(placed.get(original)).restrained,false);
   }
+});
+
+test('retiring private cast remain peaceful until their asynchronous native deletion completes',async()=>{
+  const f=engineFixture(), id=0xff000041;
+  const form={actor:true,handle:101,base:0x2bf9d,loaded:true,aiEnabled:true};
+  f.forms.set(id,form);
+  const lease=f.owned.references.claim(id);
+  f.owned.references.setProcessionPeace(lease,f.sp.Game.getFormEx(id),true);
+  assert.equal(form.ignoringCombat,true);
+  f.owned.references.retire(lease);
+  f.update();
+  assert.equal(f.pending[0].name,'delete');
+  assert.equal(form.deleted,undefined);
+  assert.equal(form.aiEnabled,false);
+  assert.equal(form.ignoringCombat,true);
+  await f.drain();
+  assert.equal(form.deleted,true);
+  assert.equal(f.owned.references.state.references.has(id),false);
 });
 
 test('private named passengers wait for restrained readback and restore only their own handles',async()=>{
