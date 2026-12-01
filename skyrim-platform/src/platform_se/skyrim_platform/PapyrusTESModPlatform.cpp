@@ -4,6 +4,7 @@
 #include "ExceptionPrinter.h"
 #include "NullPointerException.h"
 
+#include <new>
 #include <RE/B/BSPointerHandle.h>
 #include <RE/N/NiPoint3.h>
 #include <REL/Relocation.h>
@@ -253,36 +254,31 @@ static RE::TESNPC* CloneNpc(uint32_t npcId, AiPackagesMode aiPackagesMode)
   npc_->actorData.actorBaseFlags.set(RE::ACTOR_BASE_DATA::Flag::kUnique);
   npc_->actorData.actorBaseFlags.set(RE::ACTOR_BASE_DATA::Flag::kSimpleActor);
 
-  switch (aiPackagesMode) {
-    case AiPackagesMode::ReplaceWithDoNothing: {
-      // Clear AI Packages to prevent idle animations with Furniture
-      enum
-      {
-        DoNothing = 0x654e2,
-        DefaultMoveToCustom02IgnoreCombat = 0x6af62
-      };
-      // ignore combat && no combat alert
-      auto doNothing = RE::TESForm::LookupByID<RE::TESPackage>(DoNothing);
-      auto flagsSource = RE::TESForm::LookupByID<RE::TESPackage>(
-        DefaultMoveToCustom02IgnoreCombat);
-
-      doNothing->packData = flagsSource->packData;
-      npc_->aiPackages.packages.clear();
-      npc_->aiPackages.packages.push_front(doNothing);
-      break;
-    }
-    case AiPackagesMode::KeepOriginal:
-      break;
-    default:
-      break;
+  // The raw engine-form copy above aliases the source list's tail. Start
+  // a new list before insertion or clearing so the original NPC's nodes
+  // never become owned by a generated network character.
+  using PackageList = decltype(npc_->aiPackages.packages);
+  ::new (static_cast<void*>(&npc_->aiPackages.packages)) PackageList();
+  if (aiPackagesMode == AiPackagesMode::ReplaceWithDoNothing) {
+    // StayOnCart is a conditionless instance of DoNothing with IgnoreCombat
+    // and no quest, events or scripts. Referencing it leaves the vanilla
+    // DoNothing PACK and every original actor's AI exactly as loaded.
+    constexpr uint32_t kPassiveDoNothing = 0x9a07a;
+    auto passive = RE::TESForm::LookupByID<RE::TESPackage>(kPassiveDoNothing);
+    if (!passive)
+      return nullptr;
+    npc_->aiPackages.packages.push_front(passive);
+  } else {
+    npc_->aiPackages.packages = srcNpc->aiPackages.packages;
   }
 
-  auto sourceFaceData = npc_->faceData;
-  npc_->faceData = new RE::TESNPC::FaceData;
-  if (!npc_->faceData) {
-    return nullptr;
-  }
-  *npc_->faceData = *sourceFaceData;
+  // Hair and face texture setters write through this pointer. Each
+  // network actor needs its own pair, including when sharing a race.
+  npc_->headRelatedData = srcNpc->headRelatedData ?
+    new RE::TESNPC::HeadRelatedData(*srcNpc->headRelatedData) : nullptr;
+  npc_->faceData = new RE::TESNPC::FaceData{};
+  if (srcNpc->faceData)
+    *npc_->faceData = *srcNpc->faceData;
 
   return npc;
 }
