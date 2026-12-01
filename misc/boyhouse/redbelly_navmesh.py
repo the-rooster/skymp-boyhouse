@@ -41,7 +41,7 @@ ROUTES = {
 }
 
 
-def collect(data):
+def collect(data, *, exterior_bounds=(-17, -14, 38, 40), interiors=(HOUSE, MINE)):
     # The TES5 NVNM layout is documented in TES5Edit Core/wbDefinitionsTES5.pas.
     meshes = {}
     for name in MASTERS:
@@ -69,11 +69,10 @@ def collect(data):
                 world = resolve(world) if world else 0
                 if world:
                     grid = struct.unpack_from("<hh", raw, 12)
-                    if world != WORLD or not (
-                        -17 <= grid[0] <= -14 and 38 <= grid[1] <= 40
-                    ):
+                    south, north, west, east = exterior_bounds
+                    if world != WORLD or not (south <= grid[0] <= north and west <= grid[1] <= east):
                         continue
-                elif resolve(cell) not in (HOUSE, MINE):
+                elif resolve(cell) not in interiors:
                     continue
                 pos = 20
 
