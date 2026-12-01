@@ -10,6 +10,7 @@ export interface ClientListenerEvents {
 // TODO: use typings from the current codebase, not npm module
 declare module "skyrimPlatform" {
     function nativeHelgenCheckpoint(key:string, operation:'available'|'load'|'save'|'saveEscape'|'loadEscape'|'escapeAvailable'):boolean;
+    function resolveNativeHelgenEnemy(alias:number):number|undefined;
     function setNativeHelgenNamingPause(pause:boolean):boolean;
     function nativeHelgenMainMenu(start:boolean):boolean;
     function getCarriageRestrained(refrFormId:number,handle:number):boolean | undefined;

@@ -34,6 +34,10 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         return typeof this.sp.nativeHelgenMainMenu === 'function' && typeof this.sp.nativeHelgenCheckpoint === 'function';
     }
 
+    get supportsNativeHelgenAliasEncounters(): boolean {
+        return this.supportsNativeHelgen && typeof this.sp.resolveNativeHelgenEnemy === 'function';
+    }
+
     get supportsNativeHelgenRendezvous(): boolean {
         return this.supportsNativeHelgen && typeof this.sp.setNativeHelgenNamingPause === 'function';
     }

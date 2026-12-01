@@ -1,5 +1,6 @@
 import { NativeHelgenNaming } from '../../campaign/nativeHelgenNaming';
 import { isLobbyState } from '../../campaign/lobbyState';
+import { NativeHelgenAliasEncounter } from '../../campaign/nativeHelgenAliasEncounter';
 import { NativeHelgenEncounter } from '../../campaign/nativeHelgenEncounter';
 import { NativeHelgenCheckpoints, captureHelgenCharacter } from '../../campaign/nativeHelgenCheckpoints';
 import { HelgenSample, NativeHelgenPeers, PartyMember, validSample } from '../../campaign/nativeHelgenPeers';
@@ -11,11 +12,12 @@ import { ClientListener, CombinedController, Sp } from './clientListener';
 const channel = 'boyhouse.nativeHelgen';
 const key = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
 type Offer = {run:string; token:string; checkpointKey:string; self:number; leader:number; party:PartyMember[];
-    resume:boolean; checkpoint:number; overflow?:boolean; adoptionAck?:boolean; namingRendezvous?:boolean; namingReleased?:boolean; named?:boolean};
+    resume:boolean; checkpoint:number; overflow?:boolean; adoptionAck?:boolean; aliasEncounters?:boolean; namingRendezvous?:boolean; namingReleased?:boolean; named?:boolean};
 export function validOffer(p: Offer): boolean {
     if (!key(p.run) || !key(p.token) || !key(p.checkpointKey) || typeof p.resume !== 'boolean' ||
         (p.namingRendezvous !== undefined && (p.namingRendezvous !== true || !Array.isArray(p.party) || p.party.length<2 ||
             typeof p.namingReleased !== 'boolean' || typeof p.named !== 'boolean')) ||
+        (p.aliasEncounters !== undefined && typeof p.aliasEncounters !== 'boolean') ||
         (p.adoptionAck !== undefined && typeof p.adoptionAck !== 'boolean') ||
         !Number.isInteger(p.checkpoint) || p.checkpoint < 0 || p.checkpoint > 4 ||
         !Array.isArray(p.party) || p.party.length < 1 || p.party.length > (p.overflow === true ? 32 : 4) ||
@@ -34,6 +36,7 @@ export class NativeHelgenService extends ClientListener {
     private save?: NativeHelgenCheckpoints;
     private peers?: NativeHelgenPeers;
     private encounter?: NativeHelgenEncounter;
+    private aliasEncounter?: NativeHelgenAliasEncounter;
     private connected = false;
     private state: 'waiting'|'ready'|'loading'|'playing'|'adopting'|'awaitingEntry'|'error' = 'waiting';
     private liveRun?: string;
@@ -87,7 +90,7 @@ export class NativeHelgenService extends ClientListener {
         controller.on('tick', () => {
             try { this.tick(); } catch (error) { this.fail(error); }
         });
-        controller.on('preLoadGame', () => { this.peers?.forgetWorld(); this.encounter?.forgetWorld();
+        controller.on('preLoadGame', () => { this.peers?.forgetWorld(); this.encounter?.forgetWorld(); this.aliasEncounter?.forgetWorld();
             if (this.naming.gamePaused) this.naming.stop(); });
         controller.on('deathStart', e => {
             if (this.liveRun && this.state === 'playing' && e.actorDying?.getFormID() === 0x14) this.respawn = true;
@@ -144,7 +147,7 @@ export class NativeHelgenService extends ClientListener {
     private reset(): void {
         this.naming.stop();
         this.offer = this.liveRun = undefined; this.save = undefined;
-        this.encounter = undefined;
+        this.encounter = this.aliasEncounter = undefined;
         this.state = 'waiting'; this.checkpoint = this.saved = this.waitForSave = 0;
         this.creatorOpen = this.namedHere = this.squareSaveConfirmed = false; this.confirmNamedSave = this.namePauseBy = 0;
         this.sentCharacter = this.named = this.appearanceSent = false;
@@ -163,6 +166,9 @@ export class NativeHelgenService extends ClientListener {
             this.checkpoint = p.checkpoint; this.appearanceSent = false; this.sentCharacter = false;
             this.appearanceAttempts = this.nextAppearance = 0;
             this.adoptAttempts = this.nextAdopt = 0;
+            if (p.aliasEncounters===true && typeof this.sp.resolveNativeHelgenEnemy==='function') {
+                this.aliasEncounter ??= new NativeHelgenAliasEncounter(this.sp,(alias,branch)=>this.send('encounter',{kind:'death',alias,branch}));
+            } else this.aliasEncounter=undefined;
             this.save = new NativeHelgenCheckpoints(this.sp,p.checkpointKey);
             if (!this.liveRun) {
                 this.peers = new NativeHelgenPeers(this.sp,p.party,p.self,p.overflow===true);
@@ -188,7 +194,10 @@ export class NativeHelgenService extends ClientListener {
         } else if (p.op === 'namedRelease' && this.offer.namingRendezvous) this.naming.release();
         else if (p.op === 'peer') this.peers?.receive(p.peer,p.seq,p);
         else if (p.op === 'peerAppearance') this.peers?.appearance(p.peer,p.appearance,p.armor);
-        else if (p.op === 'encounterState') this.encounter?.receive(p);
+        else if (p.op === 'encounterState') {
+            if (p.alias !== undefined) this.aliasEncounter?.receive(p);
+            else this.encounter?.receive(p);
+        }
         else if (p.op === 'peerLeft') this.peers?.left(p.peer);
         else if (p.op === 'checkpoint' && Number.isInteger(p.checkpoint) && p.checkpoint >= this.checkpoint && p.checkpoint <= 4)
             this.checkpoint = p.checkpoint;
@@ -286,6 +295,7 @@ export class NativeHelgenService extends ClientListener {
             }
         }
         this.encounter?.update(player,sample);
+        this.aliasEncounter?.update(player,quest,sample);
         if (this.named && !this.appearanceSent && this.appearanceAttempts<3 && now>=this.nextAppearance &&
             !this.sp.Ui.isMenuOpen('RaceSex Menu') && !this.sp.Ui.isMenuOpen('MessageBoxMenu')) {
             ++this.appearanceAttempts; this.nextAppearance=now+2000;

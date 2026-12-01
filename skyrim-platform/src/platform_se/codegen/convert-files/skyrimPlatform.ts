@@ -21,6 +21,7 @@ export declare function blockPapyrusEvents(block: boolean): void
 export declare function getPlayerDialogueResponse(speaker: number, speakerHandle: number, topic: number, info: number): string[]
 export declare function getSharedPlayerDialogueResponse(speaker: number, speakerHandle: number, topic: number, info: number, responseInfo: number, responseCount: number): string[]
 // Current-world engine identity; zero for absent/deleted references. Call on update.
+export declare function resolveNativeHelgenEnemy(alias:number):number|undefined;
 export declare function setNativeHelgenNamingPause(pause:boolean):boolean;
 export declare function nativeHelgenMainMenu(start:boolean):boolean
 export declare function getCarriageRestrained(refrFormId:number,handle:number):boolean | undefined

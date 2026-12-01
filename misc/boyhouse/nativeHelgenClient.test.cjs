@@ -41,6 +41,7 @@ function fixture(){
   const {NativeHelgenService,validOffer}=load('services/services/nativeHelgenService.ts',{
     '../../campaign/nativeHelgenNaming':load('campaign/nativeHelgenNaming.ts',{},()=>now),
     '../../campaign/lobbyState':load('campaign/lobbyState.ts',{},()=>now),
+    '../../campaign/nativeHelgenAliasEncounter':{NativeHelgenAliasEncounter:class { update(){} forgetWorld(){} }},
     '../../campaign/nativeHelgenEncounter':{NativeHelgenEncounter:class { update(){} forgetWorld(){} }},
     '../../campaign/nativeHelgenCheckpoints':{NativeHelgenCheckpoints:Save,captureHelgenCharacter:()=>({actual:true})},
     '../../campaign/nativeHelgenPeers':{...peerModule,NativeHelgenPeers:MockPeers},
