@@ -16,6 +16,8 @@ On a server running this branch, enable `boyhouseInstances.experimental`, `proje
 
 Two Windows game clients in an isolated party started the original quest together, displayed one another on the cart, heard the original opening scenes and reached the execution and dragon attack. On the same segment of road, a single multiplayer client and a stock client both recorded a 17 ms 95th-percentile frame interval. The two-client run recorded 18 ms. Camera, route progress, voiced subtitle order, peer presence and physical motion are checked in the game. A network test alone cannot verify those properties.
 
+To repeat the dialogue and motion checks, enable subtitles and copy `misc/boyhouse/helgen-intro-observer.js` to `Data/Platform/Plugins` in two disposable Skyrim Platform profiles. Take one recording with the stock opening and the other with **Start at Helgen** using the same language and character choices. Save each profile's `BoyhouseIntroComparison-logs.txt`. Run `python misc/boyhouse/helgen_intro_comparison.py <stock-log> <party-log>` to compare the dialogue in order and the cart and horse on the same stretch of road. The report omits subtitle text.
+
 For server verification with the five installed masters mounted at `/game-data`, run:
 
 ```sh
