@@ -3,12 +3,13 @@ const assert = require("node:assert/strict");
 
 // Drive the rehearsal through lobby, appearance and wagon packets. Leave an
 // outsider in the lobby whenever the party does not fill the server.
-module.exports = async ({server,packet,sleep,finishCreation,party,bystander,until}) => {
+module.exports = async ({server,packet,sleep,finishCreation,party,bystander,until}, persistent = false) => {
   const host = party[0];
   const convoy = party.length > 4;
   for (const p of party) p.actor = server.getUserActor(p.user);
   const phase = "campaign:"+host.actor+":helgen";
-  const journal = () => server.get(host.actor,"questJournal").quests["3372b:Skyrim.esm"];
+  const journal = () => server.get(host.actor,"questJournal")?.quests?.["3372b:Skyrim.esm"];
+  const initialQuest = journal();
   await finishCreation(host);
   if (party.length > 1) {
     await sleep(400);
@@ -70,7 +71,8 @@ module.exports = async ({server,packet,sleep,finishCreation,party,bystander,unti
     assert.equal(server.get(p.actor,"worldInstance"),phase);
     frame(p,"ready");
   }
-  assert.equal(journal().stage,12);
+  if (persistent) assert.deepEqual(journal(),initialQuest);
+  else assert.equal(journal().stage,12);
   const poses = begin.copies.map(copy => [server.get(copy,"pos"),server.get(copy,"angle")]);
   if (party.length === 1) {
     assert.deepEqual(begin.seats,[{actor:host.actor,slot:0}]);
@@ -100,14 +102,15 @@ module.exports = async ({server,packet,sleep,finishCreation,party,bystander,unti
     assert.ok(!party.some(p => p.carts.some(m => m.op === "stop" && m.reason !== "arrived")));
     if (!halted && party.every(p => p.carts.some(m => m.op === "halt"))) {
       assert.ok(now-started >= 39000);
-      assert.equal(journal().stage,40);
+      if (!persistent) assert.equal(journal().stage,40);
       assert.ok(party.slice(1).every(p => p.carts.some(m => m.op === "pose" && m.poses.length === cartCount)));
       halted = now;
     }
     return party.every(p => p.carts.some(m => m.op === "stop" && m.reason === "arrived"));
   },65000);
   assert.ok(halted && performance.now()-halted >= 7500);
-  assert.equal(journal().stage,50);
+  if (persistent) assert.deepEqual(journal(),initialQuest);
+  else assert.equal(journal().stage,50);
   assert.deepEqual(prisoners.map(copy => server.get(copy,"pos")),locations);
   for (const copy of prisoners) {
     assert.equal(server.get(copy,"isDisabled"),false);

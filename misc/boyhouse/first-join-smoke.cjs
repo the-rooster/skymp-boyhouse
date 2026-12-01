@@ -1,0 +1,83 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const {readSavedForms} = require("./inspect-saved-forms.cjs");
+const board = require("./helgen-wagon-rehearsal-smoke.cjs");
+
+// Each mode boots a new server process on the same disposable world.sqlite3.
+module.exports = async (fixture, mode) => {
+  const {server,packet,party,bystander,until} = fixture;
+  const leader = party[0];
+  for (const member of party) member.actor = server.getUserActor(member.user);
+  const evidence = "first-join-return.json";
+  if (mode === "interrupt") {
+    await fixture.finishCreation(leader);
+    await until("persisted character before boarding", () => {
+      const manifest = leader.replica.prepared();
+      if (manifest) packet(leader.bot,leader.replica.applied(leader.replica.version));
+      if (!leader.carts.some(p => p.op === "begin")) return false;
+      const key = server.getDescFromId(leader.actor);
+      return !!readSavedForms("world.sqlite3",[key]).get(key)?.appearanceDump;
+    },20000);
+    // End this server process before any renderer accepts its seat. The next
+    // process must recognize this named character as still needing the wagon.
+    fs.writeFileSync("first-join-interrupted.json",JSON.stringify(leader.actor));
+    return;
+  }
+  const saved = mode === "first" ? undefined : JSON.parse(fs.readFileSync(evidence,"utf8"));
+  if (mode === "first") assert.equal(leader.actor,JSON.parse(fs.readFileSync("first-join-interrupted.json","utf8")));
+  function savedJournal() {
+    const journal = server.get(leader.actor,"questJournal");
+    if (!journal) return journal;
+    // The projection epoch belongs to the current connection and changes on restart.
+    const {contextEpoch,...campaign} = journal;
+    return campaign;
+  }
+  function checkReturningCharacter() {
+    assert.equal(leader.actor,saved.actor);
+    assert.deepEqual(server.get(leader.actor,"locationalData"),saved.location);
+    assert.deepEqual(server.get(leader.actor,"appearance"),saved.appearance);
+    assert.deepEqual(savedJournal(),saved.journal);
+    assert.equal(server.get(leader.actor,"worldInstance"),"");
+    assert.deepEqual(leader.carts,[]);
+  }
+  if (saved) checkReturningCharacter();
+  if (mode === "return") return;
+
+  const riders = mode === "mixed" ? party.slice(1) : party;
+  await board({...fixture,party:riders},true);
+  await until("riders returned to the persistent shared world", () => {
+    for (const rider of riders) {
+      const incoming = rider.replica.prepared();
+      if (incoming) {
+        assert.equal(incoming.instance,"");
+        packet(rider.bot,rider.replica.applied(rider.replica.version));
+      }
+    }
+    return riders.every(p => p.replica.ready && !server.getGameplayBlocked(p.user) &&
+      server.get(p.actor,"worldInstance") === "");
+  },25000);
+  for (const member of party)
+    member.bot.send({t:34,epoch:member.replica.packetEpoch,message:{t:1,
+      contentJsonDump:JSON.stringify({customPacketType:"boyhouse.instance",action:"status"})}});
+  await until("original party after dismount", () => party.every(p => p.party?.members?.length === party.length));
+  for (const member of party) {
+    assert.equal(member.party.leader,leader.actor);
+    assert.deepEqual(new Set(member.party.members),new Set(party.map(p => p.actor)));
+  }
+  assert.equal(server.getUserActor(bystander.user),0);
+  if (saved) {
+    checkReturningCharacter();
+    return;
+  }
+  // Give the veteran an unmistakable location outside Helgen before restarting.
+  const location = {...server.get(leader.actor,"locationalData"),pos:[133857,-61130,14662]};
+  server.set(leader.actor,"locationalData",location);
+  const key = server.getDescFromId(leader.actor);
+  await until("saved position committed to SQLite", () => {
+    const row = readSavedForms("world.sqlite3",[key]).get(key);
+    return row && row.position?.every((v,i) => v === location.pos[i]);
+  },20000);
+  fs.writeFileSync(evidence,JSON.stringify({actor:leader.actor,location:server.get(leader.actor,"locationalData"),
+    appearance:server.get(leader.actor,"appearance"),journal:savedJournal()}));
+};

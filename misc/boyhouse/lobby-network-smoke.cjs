@@ -5,7 +5,8 @@ const { WorldProjectionReplica } = require("../../skymp5-client/src/campaign/wor
 
 // The same login, custom packets and gameplay gate used by the Windows client.
 async function run({ server, packet, sleep, finishCreation, rehearsal = false }) {
-  const size = rehearsal ? Number(process.env.BOYHOUSE_WAGON_PARTY || 2) : 2;
+  const onboarding = process.env.BOYHOUSE_FIRST_JOIN_TEST;
+  const size = rehearsal ? Number(process.env.BOYHOUSE_WAGON_PARTY || 2) : ["return","interrupt"].includes(onboarding) ? 1 : 2;
   const players = [];
   async function join(profile) {
     const bot = server.createBot(true);
@@ -15,7 +16,7 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
     p.replica.begin(session);
     players.push(p);
     packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session,
-      ...(rehearsal ? {helgenCartVersion:2, ...(size > 4 ? {helgenConvoyVersion:1} : {})} : {}) });
+      ...(rehearsal || onboarding ? {helgenCartVersion:2, ...(size > 4 ? {helgenConvoyVersion:1} : {})} : {}) });
     packet(bot, { customPacketType: "loginWithSkympIo", gameData: { profileId: profile } });
     return p;
   }
@@ -54,14 +55,16 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
     packet(p.bot, { customPacketType: "boyhouse.lobby", version: 1, action, ...fields });
   }
   const party = [];
-  for (let i=0; i<size; i++) party.push(await join(52001+i));
+  for (let i=0; i<size; i++) party.push(await join(onboarding === "mixed" && i === 1 ? 52003 : 52001+i));
   const leader = party[0], guest = party[1];
   const bystander = size < 32 ? await join(52999) : undefined;
   await until("complete lobby rosters", () => players.every(p => p.state?.players.length === players.length));
   const held = p => !server.getUserActor(p.user) && server.getGameplayBlocked(p.user);
   assert.ok(players.every(held));
-  assert.equal(leader.state.openingAvailable, false);
+  if (!onboarding) assert.equal(leader.state.openingAvailable, false);
   assert.equal(leader.state.wagonRehearsal === true, rehearsal);
+  const newLeader = ["first","interrupt"].includes(onboarding);
+  if (onboarding) assert.equal(leader.state.wagonOnboarding, newLeader);
   for (const member of party.slice(1)) {
     act(leader, "invite", {target:member.state.self});
     await until("party invitation", () => member.state.inviteFrom === leader.state.self);
@@ -76,9 +79,15 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
   if (size === 1) act(leader, "ready", {ready:true});
   for (const member of party.slice(1)) act(member, "ready", {ready:true});
   await until("all members ready", () => leader.state.players.filter(row => row.ready).length === size);
-  act(leader, "start");
-  await until("unsupported opening rejection", () => leader.errors.some(e => /Helgen/i.test(e)));
-  assert.ok(players.every(held));
+  if (!onboarding) {
+    act(leader, "start");
+    await until("unsupported opening rejection", () => leader.errors.some(e => /Helgen/i.test(e)));
+    assert.ok(players.every(held));
+  } else {
+    assert.equal(leader.state.wagonOnboarding, onboarding !== "return");
+    for (const [i,p] of party.entries())
+      assert.equal(leader.state.players.find(row => row.id === p.state.self).wagonOnboarding, newLeader || i > 0);
+  }
   await sleep(350);
   act(leader, "explore");
   await until("complete starting worlds", () => party.every(p => p.replica.preparedBaseline()), 35000);
@@ -90,6 +99,10 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
   }
   await until("released world gates", () => party.every(p => p.replica.ready && !server.getGameplayBlocked(p.user)));
   if (bystander) assert.ok(held(bystander));
+  if (onboarding) {
+    await require("./first-join-smoke.cjs")({server,packet,sleep,finishCreation,party,bystander,until},onboarding);
+    return;
+  }
   if (rehearsal) {
     await require("./helgen-wagon-rehearsal-smoke.cjs")({server,packet,sleep,finishCreation,party,bystander,until});
     if (size !== 2) return; // The two-player case also exercises saved-profile reentry.
