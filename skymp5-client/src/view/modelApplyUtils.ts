@@ -52,22 +52,23 @@ export class ModelApplyUtils {
   static applyModelIsHarvested(refr: ObjectReference, state: boolean | undefined, current: () => boolean = () => true): void {
     // A baseline omits false. Only plants and loose pickup items have a default
     // harvest state. Other references can have visibility controlled by a quest.
-    if (state === undefined) {
-      const type = refr.getBaseObject()?.getType();
-      if (type === undefined || (type !== FormType.Tree && type !== FormType.Flora && !FormTypeEx.isItem(type))) return;
-    }
+    const type = refr.getBaseObject()?.getType();
+    const plant = type === FormType.Tree || type === FormType.Flora;
+    if (state === undefined && !plant && (type === undefined || !FormTypeEx.isItem(type))) return;
+    // Loose pickups represent harvesting by hiding their reference. An
+    // unharvested XESP child still follows its parent's enable state.
+    const parentControlled = !!refr.getEnableParent();
+    if (!plant && state !== true && parentControlled) return;
     const harvested = state === true;
-    let refresh = false, plant = false, expectedDisabled = false;
+    let refresh = false, expectedDisabled = false;
     this.operations.submit(refr.getFormID(), 'harvest', current, [reference => {
-      const type = reference.getBaseObject()?.getType();
-      plant = type === FormType.Tree || type === FormType.Flora;
       expectedDisabled = reference.isDisabled();
       if (plant) {
         if (reference.isHarvested() === harvested) return;
         reference.setHarvested(harvested);
         // Refresh the model without triggering a nearby NPC's activation
         // scripts or changing a reference that was already disabled.
-        if (!reference.isDisabled()) { refresh = true; return reference.disable(false); }
+        if (!parentControlled && !reference.isDisabled()) { refresh = true; return reference.disable(false); }
       } else if (reference.isDisabled() !== harvested) {
         return harvested ? reference.disable(false) : reference.enable(false);
       }
@@ -77,8 +78,13 @@ export class ModelApplyUtils {
         return reference.enable(false);
       }
     }, reference => {
-      if (plant ? reference.isHarvested() !== harvested || reference.isDisabled() !== expectedDisabled :
-        reference.isDisabled() !== harvested) throw Error('Native harvest did not reach the requested state');
+      const disabled = reference.isDisabled();
+      if (plant ? reference.isHarvested() !== harvested || (!parentControlled && disabled !== expectedDisabled) : disabled !== harvested) {
+        const parent = reference.getEnableParent();
+        throw Error('Native harvest did not reach the requested state for 0x' + reference.getFormID().toString(16) +
+          ' (base 0x' + reference.getBaseObject()?.getFormID().toString(16) + ', harvested=' + harvested +
+          ', disabled=' + disabled + ', enable parent=' + (parent ? '0x' + parent.getFormID().toString(16) : 'none') + ')');
+      }
     }]);
   }
 

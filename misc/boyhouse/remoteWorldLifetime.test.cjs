@@ -409,9 +409,11 @@ test('projected reference resolution never falls back to a hidden original while
 function harvestFixture() {
   const events = new EventEmitter(), calls = [], completions = [], errors = [];
   let frame = 0, handle = 1, current = true, plant = true, disabled = false, harvested = true, noop = false;
+  let linked = false, item = false;
   const reference = () => {
     const captured = frame, valid = () => assert.equal(frame, captured, 'Harvest wrapper escaped its native update');
-    return { getFormID() { valid(); return 0x100; }, getBaseObject: () => ({ getType: () => plant ? 1 : 3 }),
+    return { getFormID() { valid(); return 0x100; }, getBaseObject: () => ({ getType: () => plant ? 1 : item ? 4 : 3 }),
+      getEnableParent: () => linked ? { getFormID: () => 0xd9617 } : null,
       isHarvested: () => harvested, isDisabled: () => disabled, isDeleted: () => false,
       setHarvested: value => { calls.push(['harvested', value]); harvested = value; },
       disable() { valid(); calls.push(['disable']); return new Promise(resolve => completions.push(() => { if (!noop) disabled = true; resolve(); })); },
@@ -419,7 +421,7 @@ function harvestFixture() {
       delete() { assert.fail('Harvesting must never delete a reference'); },
     };
   };
-  const sp = { ObjectReference: { from: value => value }, FormType: { Tree: 1, Flora: 2 },
+  const sp = { ObjectReference: { from: value => value }, FormType: { Tree: 1, Flora: 2, Misc: 4 },
     Game: { getFormEx: () => reference() }, getReferenceHandle: () => handle,
     once: (...args) => events.once(...args),
   };
@@ -436,7 +438,8 @@ function harvestFixture() {
   const operations = new NativeReferenceOperations({ identity: () => handle, canStart: () => true, report: job => errors.push(job.error) });
   return { calls, errors, operations, apply(value) { ModelApplyUtils.applyModelIsHarvested(reference(), value, () => current); operations.update(); },
     visibility(value) { ModelApplyUtils.applyModelIsDisabled(reference(), value, () => current); operations.update(); },
-    disabled(value) { disabled = value; }, noop(value) { noop = value; },
+    disabled(value) { disabled = value; }, noop(value) { noop = value; }, link() { linked = true; },
+    item() { plant = false; item = true; },
     replace() { ++handle; }, cancel() { current = false; }, object() { plant = false; },
     async complete() { completions.shift()(); await Promise.resolve(); },
     async drain() { for (let i = 0; i < 4; ++i) { await Promise.resolve(); ++frame; operations.update(); } },
@@ -469,6 +472,17 @@ test('an omitted harvest flag leaves a disabled wagon alone and resets harvested
 
 test('harvest model refresh preserves a plant that was already disabled', async () => {
   const f = harvestFixture(); f.disabled(true); f.apply(false); await f.drain();
+  assert.deepEqual(f.calls, [['harvested', false]]); assert.deepEqual(f.errors, []);
+});
+
+test('unharvested loose pickups at Helgen retain their inherited visibility', async () => {
+  const f = harvestFixture(); f.item(); f.link(); f.disabled(true);
+  for (const state of [undefined, false]) { f.apply(state); await f.drain(); }
+  assert.deepEqual(f.calls, []); assert.deepEqual(f.errors, []);
+});
+
+test('a linked plant can regrow without toggling the quest-controlled reference', async () => {
+  const f = harvestFixture(); f.link(); f.apply(false); await f.drain();
   assert.deepEqual(f.calls, [['harvested', false]]); assert.deepEqual(f.errors, []);
 });
 
