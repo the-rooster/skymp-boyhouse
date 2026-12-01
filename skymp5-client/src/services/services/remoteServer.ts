@@ -356,13 +356,18 @@ export class RemoteServer extends ClientListener {
                 ModelApplyUtils.applyModelInventory(refr, msg.props.inventory);
               }
               ModelApplyUtils.applyModelIsOpen(refr, !!msg.props['isOpen']);
-              ModelApplyUtils.applyModelIsHarvested(refr, !!msg.props['isHarvested'], current);
+              ModelApplyUtils.applyModelIsHarvested(refr, msg.props.isHarvested, current);
 
               ModelApplyUtils.applyModelNodeScale(refr, msg.props.setNodeScale);
 
               ModelApplyUtils.applyModelNodeTextureSet(refr, msg.props.setNodeTextureSet);
 
-              ModelApplyUtils.applyModelIsDisabled(refr, !!msg.props['disabled'], current);
+              // The server omits false for authored references. An XESP child
+              // inherits its enable state, so a missing value cannot enable it
+              // independently of the quest-controlled parent.
+              const disabled = msg.props.isDisabled ?? msg.props.disabled;
+              if (typeof disabled === 'boolean' || (disabled === undefined && !refr.getEnableParent()))
+                ModelApplyUtils.applyModelIsDisabled(refr, disabled === true, current);
 
               // TODO: move to a separate module
               const animation = msg.props.lastAnimation;
@@ -644,8 +649,8 @@ export class RemoteServer extends ClientListener {
           ModelApplyUtils.applyModelIsOpen(refr, !!msgData);
         } else if (msg.propName === 'isHarvested') {
           ModelApplyUtils.applyModelIsHarvested(refr, !!msgData, current);
-        } else if (msg.propName === 'disabled') {
-          ModelApplyUtils.applyModelIsDisabled(refr, !!msgData, current);
+        } else if ((msg.propName === 'isDisabled' || msg.propName === 'disabled') && typeof msgData === 'boolean') {
+          ModelApplyUtils.applyModelIsDisabled(refr, msgData, current);
         }
       }, current);
       return;

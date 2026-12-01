@@ -2,6 +2,7 @@ import { ObjectReference, Game, FormType, TextureSet, NetImmerse } from "skyrimP
 import { Inventory, applyInventory } from "../sync/inventory";
 import { logError, logTrace } from "../logging";
 import { SpApiInteractor } from '../services/spApiInteractor';
+import { FormTypeEx } from '../extensions/formTypeEx';
 import { NativeReferenceOperationService } from '../services/services/nativeReferenceOperationService';
 import { SetNodeScaleEntry, SetNodeTextureSetEntry } from "src/services/messages/createActorMessage";
 
@@ -48,7 +49,14 @@ export class ModelApplyUtils {
     }]);
   }
 
-  static applyModelIsHarvested(refr: ObjectReference, harvested: boolean, current: () => boolean = () => true): void {
+  static applyModelIsHarvested(refr: ObjectReference, state: boolean | undefined, current: () => boolean = () => true): void {
+    // A baseline omits false. Only plants and loose pickup items have a default
+    // harvest state. Other references can have visibility controlled by a quest.
+    if (state === undefined) {
+      const type = refr.getBaseObject()?.getType();
+      if (type === undefined || (type !== FormType.Tree && type !== FormType.Flora && !FormTypeEx.isItem(type))) return;
+    }
+    const harvested = state === true;
     let refresh = false, plant = false, expectedDisabled = false;
     this.operations.submit(refr.getFormID(), 'harvest', current, [reference => {
       const type = reference.getBaseObject()?.getType();

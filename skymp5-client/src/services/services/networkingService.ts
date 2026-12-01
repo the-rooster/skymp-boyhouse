@@ -65,7 +65,7 @@ export class NetworkingService extends ClientListener {
     // Destruction inside the native client's Tick callback could invalidate
     // the client currently delivering packets. Close on the next tick instead.
     this.controller.once("tick", () => {
-      if (generation === this.connectionGeneration) this.close();
+      if (generation === this.connectionGeneration) this.close('Campaign packet error: ' + String(error));
     });
   }
 
@@ -82,7 +82,7 @@ export class NetworkingService extends ClientListener {
       this.controller.once('tick', () => {
         const loadout = this.controller.lookupListener(PlayerLoadoutService);
         if (generation === this.connectionGeneration && failure.generation === loadout.generation &&
-            loadout.projectionReadiness.error) this.close();
+            loadout.projectionReadiness.error) this.close('Player loadout failed: ' + failure.error);
       });
     });
   }
@@ -154,13 +154,13 @@ export class NetworkingService extends ClientListener {
     this.createClientSafe();
   }
 
-  close() {
+  close(reason?: string) {
     ++this.connectionGeneration;
     this.campaignPackets.clear();
     this.sp.mpClientPlugin.destroyClient();
     // Explicit closure must invalidate world work too. Reconnection belongs
     // to the native disconnect handler, so this notification does not redial.
-    this.controller.emitter.emit('connectionDisconnect', {});
+    this.controller.emitter.emit('connectionDisconnect', { reason });
   }
 
   isConnected() {
@@ -180,11 +180,11 @@ export class NetworkingService extends ClientListener {
           this.reconnect();
           break;
         case "connectionFailed":
-          this.controller.emitter.emit("connectionFailed", {});
+          this.controller.emitter.emit("connectionFailed", { reason: error || "Could not connect to the server." });
           this.reconnect();
           break;
         case "disconnect":
-          this.controller.emitter.emit("connectionDisconnect", {});
+          this.controller.emitter.emit("connectionDisconnect", { reason: error || "The network transport disconnected." });
           this.reconnect();
           break;
         case "message":

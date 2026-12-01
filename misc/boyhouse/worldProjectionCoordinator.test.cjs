@@ -138,15 +138,17 @@ test('pre-campaign lobby can wait at the main menu and resumes the ordinary proj
   assert.equal(stalled.coordinator.status.phase, 'failed');
 });
 
-test('a blocked native step is recorded once and is visible when the server disconnects first',()=>{
+test('a blocked native step and the disconnect reason reach the log and notice',()=>{
   const f=bindingFixture();
   f.events.emit('tick'); f.connect(); f.deliver();
   f.engine.drained=()=>({ready:false,waiting:'releasing the previous wagon seat'});
   for(let i=0;i<40;++i) f.events.emit('tick');
   const matched=f.diagnostics.filter(entry=>entry[2].includes('previous wagon seat'));
   assert.equal(matched.length,1); assert.match(matched[0][2],/draining/);
-  f.emitter.emit('connectionDisconnect',{});
-  assert.ok(f.notices.some(text=>text.includes('Campaign connection closed during draining, releasing the previous wagon seat')));
+  f.emitter.emit('connectionDisconnect',{reason:'Player loadout failed: fixture error'});
+  const issue = 'Campaign connection closed during draining, releasing the previous wagon seat. Player loadout failed: fixture error';
+  assert.ok(f.notices.some(script => script.includes(issue)));
+  assert.ok(f.diagnostics.some(entry => entry[2].includes(issue)));
   assert.equal(f.projection.coordinator.status.phase,'disconnected');
 });
 
@@ -959,6 +961,14 @@ test('projection hands its control lease to character creation without opening m
   assert.equal(f.flags[5], false, 'Confirmation keeps ordinary menus closed');
   f.loadout.blocksGameplayInput = false; f.update();
   assert.deepEqual(f.flags, before);
+});
+
+test('a spawn still awaiting factions reports native failures before the disconnect tick',()=>{
+  const f=engineFixture(); f.begin();
+  f.factions.readiness={ready:false,error:'native actor identity lost'};
+  assert.match(f.engine.observe().error,/Actor factions: native actor identity lost/);
+  f.factions.readiness={ready:true}; f.loadout.projectionReadiness={ready:false,error:'native inventory changed'};
+  assert.match(f.engine.observe().error,/Player inventory: native inventory changed/);
 });
 
 test('projection waits for loadout application and creation control failures remain closed', async () => {

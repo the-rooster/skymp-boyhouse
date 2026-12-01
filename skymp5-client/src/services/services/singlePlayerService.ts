@@ -19,7 +19,7 @@ export class SinglePlayerService extends ClientListener {
             // personal world. The native notification runs in tick context.
             this._isSinglePlayer = true;
             const network = this.controller.lookupListener(NetworkingService);
-            if (network.isConnected()) network.close();
+            if (network.isConnected()) network.close('Skyrim started a new single-player game.');
             this.controller.once('update', () => {
                 if (generation === this.worldGeneration &&
                     !this.controller.lookupListener(NetworkingService).isConnected())
@@ -31,7 +31,7 @@ export class SinglePlayerService extends ClientListener {
             this.sp.Debug.messageBox(
                 'Save has been loaded in multiplayer, switching to the single-player mode',
             );
-            this.controller.lookupListener(NetworkingService).close();
+            this.controller.lookupListener(NetworkingService).close('Skyrim loaded a single-player save.');
             this._isSinglePlayer = true;
             this.sp.Game.setInChargen(false, false, false);
         }

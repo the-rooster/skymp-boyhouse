@@ -21,21 +21,23 @@ export class LoadGameService extends ClientListener {
             this.controller.once('tick', () => {
                 if (generation !== this.connectionGeneration) return;
                 const network = this.controller.lookupListener(NetworkingService);
-                if (network.isConnected()) network.close();
+                if (network.isConnected()) network.close('Skyrim could not load the multiplayer world.');
             });
         });
         for (const event of ['connectionAccepted', 'connectionDisconnect', 'connectionFailed', 'connectionDenied'] as const)
             controller.emitter.on(event, () => { ++this.connectionGeneration; });
     }
 
-    public loadGame(pos: number[], rot: number[], worldOrCell: number, changeFormNpc?: ChangeFormNpc, loadOrder?: string[], time?: { seconds: number, minutes: number, hours: number }) {
+    public loadGame(pos: number[], rot: number[], worldOrCell: number, changeFormNpc: ChangeFormNpc = {}, loadOrder?: string[], time?: { seconds: number, minutes: number, hours: number }) {
+        // Passing an object replaces the generated save's PlayerBase change form.
+        // Omitting it would import two factions from the character used to make template.ess.
         try {
             // @ts-ignore
             this.sp.loadGame(pos, rot, worldOrCell, changeFormNpc, loadOrder, time);
         } catch (e) {
             // Hotfix non-vanilla headparts bug
             // @ts-ignore
-            this.sp.loadGame(pos, rot, worldOrCell, undefined, loadOrder, time);
+            this.sp.loadGame(pos, rot, worldOrCell, {}, loadOrder, time);
         }
         this._isCausedBySkyrimPlatform = true;
     }

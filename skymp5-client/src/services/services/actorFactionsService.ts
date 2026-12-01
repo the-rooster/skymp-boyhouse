@@ -111,7 +111,7 @@ export class ActorFactionsService extends ClientListener {
         this.controller.once('tick', () => {
             if (session !== this.session || !this.leases.readiness().error) return;
             const network = this.controller.lookupListener(NetworkingService);
-            if (network.isConnected()) network.close();
+            if (network.isConnected()) network.close('Actor faction synchronization failed: ' + error);
         });
     }
 }

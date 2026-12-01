@@ -150,12 +150,16 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         const target = this.target;
         if (!target || this.loading) return {ready:false,waiting:'loading the Skyrim world'};
         const player = this.controller.lookupListener(PlayerSpawnService);
+        const loadout = this.loadout.projectionReadiness;
+        const factions = this.factions.readiness;
         if (player.status?.phase === 'failed') return { ready: false, error: player.status.error || 'Player spawn failed' };
+        // These services can close the connection on the next network tick.
+        // Surface their actual failure even while placement and factions are settling.
+        if (factions.error) return {ready:false,error:'Actor factions: '+factions.error};
+        if (loadout.error) return {ready:false,error:'Player inventory: '+loadout.error};
         if (!player.isReady(this.spawnGeneration)) return {ready:false,waiting:'spawning the player ('+(player.status?.phase ?? 'no spawn')+')'};
         if (!this.installed) return {ready:false,waiting:'installing world references'};
-        const loadout = this.loadout.projectionReadiness;
         if (!loadout.ready) return {...loadout,waiting:'applying the player inventory'};
-        const factions = this.factions.readiness;
         if (!factions.ready) return {...factions,waiting:'applying actor factions'};
         const originals = this.controller.lookupListener(RemoteServer).getOriginalApplicationProgress();
         if (!originals.ready) return {...originals,waiting:'applying original world objects'};

@@ -10,7 +10,7 @@ import { TimeService } from './timeService';
 import { NetworkingService } from './networkingService';
 import { ActorFactionsService } from './actorFactionsService';
 
-type SpawnPhase = 'pending' | 'positioning' | 'applying' | 'ready' | 'failed';
+type SpawnPhase = 'pending' | 'positioning' | 'applying' | 'factions' | 'ready' | 'failed';
 interface SpawnState {
     generation: number;
     message: CreateActorMessage;
@@ -209,6 +209,7 @@ export class PlayerSpawnService extends ClientListener {
                 return; // Observe the current player again on a later update.
             }
             const factions = this.controller.lookupListener(ActorFactionsService);
+            state.phase = 'factions';
             factions.markSpawnAvailable(state.factionGeneration);
             const factionProgress = factions.spawnReadiness(state.factionGeneration);
             if (factionProgress.error) throw Error(factionProgress.error);

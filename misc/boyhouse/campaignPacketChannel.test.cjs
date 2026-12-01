@@ -237,8 +237,8 @@ test('a reentrant epoch change interrupts baseline dispatch before later message
 
 test('explicit closure notifies world cleanup after destroying transport without reconnecting', () => {
   const h = harness(); let notifications = 0;
-  h.emitter.on('connectionDisconnect', () => { ++notifications; assert.equal(h.destroyed, 1); });
-  h.service.close();
+  h.emitter.on('connectionDisconnect', event => { ++notifications; assert.equal(h.destroyed, 1); assert.equal(event.reason, 'fixture reason'); });
+  h.service.close('fixture reason');
   assert.equal(notifications, 1); assert.equal(h.created, 0);
 });
 

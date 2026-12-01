@@ -45,6 +45,7 @@ export interface CreateActorMessageAdditionalProps {
     isHarvested?: boolean;
     setNodeTextureSet?: SetNodeTextureSetEntry[];
     setNodeScale?: SetNodeScaleEntry[];
+    isDisabled?: boolean;
     disabled?: boolean;
     lastAnimation?: string;
     displayName?: string;

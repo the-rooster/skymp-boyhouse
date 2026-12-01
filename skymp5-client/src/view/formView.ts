@@ -403,7 +403,7 @@ export class FormView {
     const now = Date.now();
     if (now - this.lastHarvestedApply > 666) {
       this.lastHarvestedApply = now;
-      ModelApplyUtils.applyModelIsHarvested(refr, !!model.isHarvested, this.captureLifetime());
+      ModelApplyUtils.applyModelIsHarvested(refr, model.isHarvested, this.captureLifetime());
     }
     if (now - this.lastOpenApply > 133) {
       this.lastOpenApply = now;

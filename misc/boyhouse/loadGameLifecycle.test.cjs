@@ -8,7 +8,7 @@ const compiled = ts.transpileModule(fs.readFileSync(path.join(root, 'src/service
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText;
 
-function fixture(integratePersonalMode = false) {
+function fixture(integratePersonalMode = false, loadGame = () => {}) {
   const events = new EventEmitter(), emitter = new EventEmitter(), loaded = [], nativeCalls = [];
   let connected = true, closes = 0, inUpdate = false;
   class NetworkingService {}
@@ -17,7 +17,7 @@ function fixture(integratePersonalMode = false) {
   vm.runInNewContext(compiled, { module, exports: module.exports, require(name) {
     assert.ok(name in dependencies, `Unexpected dependency ${name}`); return dependencies[name];
   } });
-  const sp = { loadGame() {}, Game: { setInChargen(...flags) {
+  const sp = { loadGame, Game: { setInChargen(...flags) {
     assert.equal(inUpdate, true, 'Papyrus call escaped update'); nativeCalls.push(flags);
   } }, Debug: { messageBox() { assert.equal(inUpdate, true, 'Papyrus call escaped update'); } } };
   const controller = {
@@ -49,6 +49,29 @@ function fixture(integratePersonalMode = false) {
     reconnect() { connected = true; emitter.emit('connectionAccepted'); },
   };
 }
+
+test('generated fresh characters clear the template PlayerBase faction override', () => {
+  const calls = [];
+  const f = fixture(false, (...args) => calls.push(args));
+  f.service.loadGame([1, 2, 3], [0, 0, 0], 60, undefined, ['Skyrim.esm']);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Object.keys(calls[0][3]), []);
+  assert.deepEqual(calls[0][4], ['Skyrim.esm']);
+});
+
+test('a rejected custom appearance retries from the same clean player base', () => {
+  const calls = [], appearance = { name: 'Traveler', face: { headPartIds: [0x02000800] } };
+  const f = fixture(false, (...args) => {
+    calls.push(args);
+    if (args[3] === appearance) throw Error('Unsupported head part');
+  });
+  f.service.loadGame([1, 2, 3], [0, 0, 0], 60, appearance, ['Skyrim.esm']);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0][3], appearance);
+  assert.deepEqual(Object.keys(calls[1][3]), []);
+  assert.deepEqual(calls[0].slice(0, 3), calls[1].slice(0, 3));
+  assert.deepEqual(calls[0].slice(4), calls[1].slice(4));
+});
 
 for (const bootstrap of [false, true]) test(`failed ${bootstrap ? 'generated bootstrap' : 'personal load'} ends its invalidated campaign after event delivery`, () => {
   const f = fixture();

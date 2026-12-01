@@ -404,7 +404,7 @@ export class CampaignProjectionService extends ClientListener {
                 // callback. A newer session invalidates this deferred close.
                 controller.once('tick', () => {
                     const current = this.coordinator.status;
-                    if (current.phase === 'failed' && current.generation === coordinatorGeneration.generation) network().close();
+                    if (current.phase === 'failed' && current.generation === coordinatorGeneration.generation) network().close(error);
                 });
             },
         });
@@ -415,13 +415,17 @@ export class CampaignProjectionService extends ClientListener {
         controller.emitter.on('campaignLobbyChanged', open => this.coordinator.setLobbyOpen(open));
         controller.emitter.on('connectionAccepted', () => this.coordinator.connect(
             `${Date.now()}_${Math.random().toString(36).slice(2)}`));
-        for (const event of ['connectionDisconnect', 'connectionDenied', 'connectionFailed'] as const)
-            controller.emitter.on(event, () => {
-                const {phase,waiting} = this.coordinator.status;
-                if (['draining','applying','awaiting-ready','releasing'].includes(phase))
-                    this.showTransitionIssue('Campaign connection closed during '+phase+(waiting ? ', '+waiting : '')+'.');
-                cartPackets.length = 0; carts.reset(); this.clearDialogue(); this.coordinator.disconnect();
-            });
+        const disconnect = (reason?: string) => {
+            const {phase,waiting} = this.coordinator.status;
+            if (['draining','applying','awaiting-ready','releasing'].includes(phase)) {
+                const progress = phase + (waiting ? ', ' + waiting : '');
+                this.showTransitionIssue('Campaign connection closed during ' + progress + '.' + (reason ? ' ' + reason : ''));
+            }
+            cartPackets.length = 0; carts.reset(); this.clearDialogue(); this.coordinator.disconnect();
+        };
+        controller.emitter.on('connectionDisconnect', event => disconnect(event.reason));
+        controller.emitter.on('connectionDenied', event => disconnect(event.error));
+        controller.emitter.on('connectionFailed', event => disconnect(event.reason));
         controller.on('activate', (event) => {
             const epoch = this.coordinator.replica.packetEpoch;
             if (!epoch || this.coordinator.status.phase !== 'ready' || event.caster?.getFormID() !== 0x14)
@@ -500,7 +504,7 @@ export class CampaignProjectionService extends ClientListener {
             this.coordinator.receive(packet);
         });
         controller.emitter.on('gameLoad', event => {
-            if (!event.isCausedBySkyrimPlatform && network().isConnected()) network().close();
+            if (!event.isCausedBySkyrimPlatform && network().isConnected()) network().close('Skyrim loaded a world outside the campaign.');
         });
         let lastProgress = '';
         controller.on('tick', () => {
@@ -525,7 +529,7 @@ export class CampaignProjectionService extends ClientListener {
             }
         });
         controller.once('tick', () => {
-            if (network().isConnected()) { network().close(); network().reconnect(); }
+            if (network().isConnected()) { network().close('The multiplayer client reloaded.'); network().reconnect(); }
         });
     }
 

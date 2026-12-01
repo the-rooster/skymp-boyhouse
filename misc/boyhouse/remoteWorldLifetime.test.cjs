@@ -50,6 +50,7 @@ function fixture(storage = {}, corpse = false) {
       activate() { valid(); calls.push(['activate', id]); },
       playAnimation(name) { valid(); calls.push(['animation', id, name]); return false; },
       setDisplayName() {}, getFurnitureReference: () => null,
+      getEnableParent: () => forms.get(id)?.enableParent || null,
     };
   };
   class PlayerSpawnService {} class PlayerLoadoutService {} class LoadGameService {} class RagdollService {} class ActorFactionsService {}
@@ -86,7 +87,7 @@ function fixture(storage = {}, corpse = false) {
     '../../sync/appearance': { applyAppearanceToPlayer: (value, guard) => { calls.push(['appearance', value.name]); guards.push(guard); } },
     '../../view/modelApplyUtils': { ModelApplyUtils: {
       applyModelInventory: () => calls.push(['inventory']), applyModelIsOpen: () => calls.push(['open']),
-      applyModelIsHarvested: () => calls.push(['harvest']), applyModelIsDisabled: () => calls.push(['disabled']),
+      applyModelIsHarvested: () => calls.push(['harvest']), applyModelIsDisabled: (ref, value) => calls.push(['disabled', ref.getFormID(), value]),
       applyModelNodeScale() {}, applyModelNodeTextureSet() {},
     } },
     './ragdollService': { RagdollService }, './clientListener': { ClientListener: class {} },
@@ -340,6 +341,32 @@ test('reusing a static actor index invalidates work for the previous original', 
   assert.equal(f.calls.filter(c => c[0] === 'configure').length, 1);
 });
 
+test('a sparse authored wagon baseline preserves the enable parent across rejoin', () => {
+  const f = fixture(), ids = [0xb9df3, 0xbb970];
+  for (const id of ids) f.forms.set(id, { enableParent: 0xb9df2 });
+  for (const props of [undefined, {}, { inventory: {} }]) {
+    f.server.resetWorldModel();
+    ids.forEach((id, i) => f.create({ ...create(i + 1, id, false), props }));
+    f.update();
+    assert.equal(f.server.getOriginalApplicationProgress().ready, true);
+  }
+  assert.equal(f.calls.some(call => call[0] === 'disabled'), false);
+});
+
+test('authored visibility honors canonical and legacy booleans and restores independent defaults', () => {
+  const f = fixture(), id = 0x100, message = create(3, id, false);
+  f.forms.set(id, true);
+  const values = () => f.calls.filter(call => call[0] === 'disabled').map(call => call[2]);
+  for (const props of [{ isDisabled: true }, {}, { disabled: true }, { isDisabled: false, disabled: true }]) {
+    f.server.resetWorldModel(); f.create({ ...message, props }); f.update();
+  }
+  assert.deepEqual(values(), [true, false, true, false]);
+  for (const [propName, data] of [['isDisabled', true], ['disabled', false], ['isDisabled', null]]) {
+    f.event('updatePropertyMessage', { idx: message.idx, refrId: id, propName, data }); f.update();
+  }
+  assert.deepEqual(values(), [true, false, true, false, true, false]);
+});
+
 test('original baseline readiness waits for application and rejects exhausted native lookup', () => {
   const f = fixture(); f.create(create(3, 0x100, false));
   assert.equal(f.server.getOriginalApplicationProgress().ready, false);
@@ -398,6 +425,7 @@ function harvestFixture() {
   };
   const { ModelApplyUtils } = load('view/modelApplyUtils.ts', {
     skyrimPlatform: sp, '../sync/inventory': {}, '../logging': {},
+    '../extensions/formTypeEx': load('extensions/formTypeEx.ts', { skyrimPlatform: sp }),
     '../services/services/nativeReferenceOperationService': {},
     '../services/spApiInteractor': { SpApiInteractor: { getControllerInstance: () => ({ lookupListener: () => ({
       submit(id, key, current, steps) {
@@ -429,6 +457,14 @@ test('harvesting an ordinary object never deletes its authored reference', async
   const f = harvestFixture(); f.object(); f.apply(true); await f.complete(); f.update();
   assert.deepEqual(f.calls, [['disable']]);
   await f.drain(); assert.deepEqual(f.errors, []);
+});
+
+test('an omitted harvest flag leaves a disabled wagon alone and resets harvested plants', async () => {
+  const cart = harvestFixture(); cart.object(); cart.disabled(true); cart.apply(undefined);
+  assert.equal(cart.operations.isBusy(), false);
+  assert.deepEqual(cart.calls, []);
+  const plant = harvestFixture(); plant.disabled(true); plant.apply(undefined); await plant.drain();
+  assert.deepEqual(plant.calls, [['harvested', false]]);
 });
 
 test('harvest model refresh preserves a plant that was already disabled', async () => {

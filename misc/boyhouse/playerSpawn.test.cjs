@@ -253,6 +253,7 @@ test('player spawn waits for native faction observations and fails if they canno
   const f = fixture(); f.factions.progress = { ready: false };
   const generation = f.service.request(spawn()); f.arrive();
   assert.equal(f.service.isReady(generation), false);
+  assert.equal(f.service.status.phase, 'factions');
   assert.equal(f.ready.length, 0);
   f.factions.progress = { ready: true }; f.update();
   assert.equal(f.service.isReady(generation), true);
