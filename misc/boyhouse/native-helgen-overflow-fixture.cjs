@@ -30,9 +30,10 @@ async function launch(slot) {
         const self=msg.players.find(p=>p.id===msg.self);
         if (self && self.name!==rider.name && !rider.named) { rider.named=true;lobby(rider,"name",{name:rider.name}); }
         if (msg.inviteFrom && rider.invite!==msg.inviteFrom) {rider.invite=msg.inviteFrom;lobby(rider,"accept",{target:msg.inviteFrom});}
-        if (self?.leader && !self.ready && !rider.ready) { rider.ready=true;lobby(rider,"ready",{ready:true}); }
-        if (!self?.leader && !msg.inviteFrom) {rider.ready=false;rider.invite=undefined;}
+        rider.needsReady=Boolean(self?.leader && !self.ready);
+        if (!self?.leader && !msg.inviteFrom) rider.invite=undefined;
       }
+      if (msg.customPacketType==="boyhouse.lobby" && msg.op==="departed") rider.needsReady=false;
       if (msg.customPacketType!=="boyhouse.nativeHelgen") continue;
       if (msg.op==="offer" && msg.overflow && msg.party.length>=5 && msg.leader!==msg.self) {
         rider.offer=msg;native(rider,"ready");
@@ -44,6 +45,11 @@ async function launch(slot) {
         // Keep the original seated cart/clocks entirely under Skyrim.
         Object.assign(rider,{pos:msg.pos,rot:msg.rot,cell:msg.cell,stage:msg.stage,sit:3});
       }
+    }
+    // Accepting another invite invalidates the whole party's readiness.
+    if (rider.needsReady && Date.now()>=(rider.nextReady??0)) {
+      rider.nextReady=Date.now()+350;
+      lobby(rider,"ready",{ready:true});
     }
     if (rider.playing && Date.now()>=rider.at) {
       rider.at=Date.now()+250;
