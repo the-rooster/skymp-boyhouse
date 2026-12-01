@@ -6,7 +6,7 @@ const { WorldProjectionReplica } = require("../../skymp5-client/src/campaign/wor
 // The same login, custom packets and gameplay gate used by the Windows client.
 async function run({ server, packet, sleep, finishCreation, rehearsal = false }) {
   const onboarding = process.env.BOYHOUSE_FIRST_JOIN_TEST;
-  const size = rehearsal ? Number(process.env.BOYHOUSE_WAGON_PARTY || 2) : ["return","interrupt"].includes(onboarding) ? 1 : 2;
+  const size = rehearsal || onboarding === "convoy" ? Number(process.env.BOYHOUSE_WAGON_PARTY || 2) : ["return","interrupt"].includes(onboarding) ? 1 : 2;
   const players = [];
   async function join(profile) {
     const bot = server.createBot(true);
@@ -16,7 +16,8 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
     p.replica.begin(session);
     players.push(p);
     packet(bot, { customPacketType: "boyhouse.projection", protocolVersion: 2, action: "hello", sessionId: session,
-      ...(rehearsal || onboarding ? {helgenCartVersion:2, ...(size > 4 ? {helgenConvoyVersion:1} : {})} : {}) });
+      ...(rehearsal || onboarding ? {helgenCartVersion:2, ...(size > 4 ? {helgenConvoyVersion:1} : {})} : {}),
+      ...(onboarding ? {helgenProcessionVersion:1} : {}) });
     packet(bot, { customPacketType: "loginWithSkympIo", gameData: { profileId: profile } });
     return p;
   }
@@ -63,7 +64,7 @@ async function run({ server, packet, sleep, finishCreation, rehearsal = false })
   assert.ok(players.every(held));
   if (!onboarding) assert.equal(leader.state.openingAvailable, false);
   assert.equal(leader.state.wagonRehearsal === true, rehearsal);
-  const newLeader = ["first","interrupt"].includes(onboarding);
+  const newLeader = ["first","interrupt","convoy"].includes(onboarding);
   if (onboarding) assert.equal(leader.state.wagonOnboarding, newLeader);
   for (const member of party.slice(1)) {
     act(leader, "invite", {target:member.state.self});

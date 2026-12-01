@@ -12,6 +12,10 @@ In the native verification container, run `node misc/boyhouse/protocol-smoke.cjs
 
 ### Shared Helgen development
 
+The moving-wagon build takes parties down the original MQ101 approach road to the gate. Each team has its own cart, draught horse and Imperial driver. The server places everyone on the same road, and clients report the frames they render. At the gate, riders dismount onto the shared road. The execution, dragon attack and escape require further quest work.
+
+The offline route generator reads the installed five masters, checks the quest's patrol packages and grounds the path and dismounts against the Tamriel navigation mesh. To reproduce the checked-in route, run `python misc/boyhouse/helgen_procession_road.py <Skyrim-Data-folder> skymp5-server/ts/campaign/helgenProcessionRoad.json`. The native test `node misc/boyhouse/protocol-smoke.cjs --projection --first-join --wagon-party=32` exercises all nine teams, each rider's observations, privacy, and arrival. The existing rehearsal command below still runs a parked boarding test.
+
 A Windows Skyrim SE client joined the persistent server through **Start at Helgen**, named its character, occupied a wagon seat, dismounted and reached the shared road. After closing Skyrim and reconnecting on the same profile, **Continue campaign** resumed the character at the recorded road position without reopening character creation or boarding it again. The party and interrupted-boarding checks above use native network clients.
 
 The original stage 10 fragment enables the lead horse. Both carts and three other horses follow it. Stage 12 tethers each cart to its horse and assigns ten riders. Each horse follows five authored patrol packages. The final package callbacks advance MQ101 to stages 41 and 39 respectively.

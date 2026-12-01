@@ -7,12 +7,12 @@ const root = path.resolve(__dirname, "../..");
 const projection = process.argv.includes("--projection");
 const rehearsal = process.argv.includes("--helgen-wagon-rehearsal");
 const onboarding = process.argv.includes("--first-join");
-if (onboarding && (!projection || process.argv.slice(2).some(arg => !["--projection","--first-join"].includes(arg))))
+if (onboarding && (!projection || process.argv.slice(2).some(arg => !["--projection","--first-join"].includes(arg) && !arg.startsWith("--wagon-party="))))
   throw Error("--first-join requires a dedicated projection server");
 const wagonGroup = process.argv.slice(2).find(arg => arg.startsWith("--wagon-party="));
 const wagonCount = wagonGroup ? Number(wagonGroup.slice("--wagon-party=".length)) : 2;
-if (wagonGroup && (!rehearsal || !Number.isInteger(wagonCount) || wagonCount < 1 || wagonCount > 32))
-  throw Error("--wagon-party=1..32 requires --helgen-wagon-rehearsal");
+if (wagonGroup && ((!rehearsal && !onboarding) || !Number.isInteger(wagonCount) || wagonCount < 1 || wagonCount > 32))
+  throw Error("--wagon-party=1..32 requires a wagon smoke test");
 if (rehearsal && (!projection || process.argv.slice(2).some(arg => !["--projection","--helgen-wagon-rehearsal",wagonGroup].includes(arg))))
   throw Error("--helgen-wagon-rehearsal requires its own disposable projection server");
 const seatStages = process.argv.includes("--helgen-seat-stages");
@@ -144,7 +144,7 @@ function run(mode) {
   }
   fs.writeFileSync(path.join(state, "server-settings.json"), JSON.stringify(settings));
   const result = spawnSync(process.execPath, ["--experimental-strip-types", path.join(state, "dist_back/skymp5-server.js")], {
-    cwd: state, stdio: "inherit", timeout: redbellyWalk ? 900000 : redbelly || combatParties ? 240000 : timingFile || group || doors || changed || privateCombat || playerRoute || rehearsal || onboarding ? 120000 : community ? 90000 : 25000,
+    cwd: state, stdio: "inherit", timeout: onboarding ? 270000 : redbellyWalk ? 900000 : redbelly || combatParties ? 240000 : timingFile || group || doors || changed || privateCombat || playerRoute || rehearsal ? 120000 : community ? 90000 : 25000,
     env: { ...process.env, BOYHOUSE_HELGEN_CART_MOTION: cartMotion ? wagonFile : "", BOYHOUSE_HELGEN_SEAT_STAGES: seatStages ? "1" : "", BOYHOUSE_HELGEN_WAGON: helgenWagon ? wagonFile : "", BOYHOUSE_CAMPAIGN_LOBBY: campaignLobby || onboarding ? "1" : "", BOYHOUSE_CHANGED_INTERIORS: changed ? mode : "", BOYHOUSE_AUTOMATIC_DOORS: doors ? "1" : "0", BOYHOUSE_DIALOGUE_TIMINGS: timingFile ?? "",
       BOYHOUSE_FIRST_JOIN_TEST: onboarding ? mode : "",
       BOYHOUSE_BODY_PHASES: bodyPhases ? "1" : "0",
@@ -172,4 +172,4 @@ function run(mode) {
     if (restored.status !== 0) process.exit(1);
   }
 }
-for (const mode of changed ? ["seed", "doors", "restore"] : onboarding ? ["interrupt","first","return","mixed"] : [""]) run(mode);
+for (const mode of changed ? ["seed", "doors", "restore"] : onboarding && wagonGroup ? ["convoy"] : onboarding ? ["interrupt","first","return","mixed"] : [""]) run(mode);
