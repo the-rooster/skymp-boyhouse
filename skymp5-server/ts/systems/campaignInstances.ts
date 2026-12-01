@@ -236,7 +236,7 @@ export class CampaignInstances implements System {
           this.nativeHelgen=new NativeHelgen({
             actor:(user:number)=>api.getUserActor(user), connected:(user:number)=>api.isConnected(user),
             capture:(user:number)=>projection.captureConnection(user),
-            supports:(user:number)=>projection.supportsNativeHelgen(user), imported,
+            hasHello:(user:number)=>projection.hasHello(user), supports:(user:number)=>projection.supportsNativeHelgen(user), imported,
             send:(user:number,data:unknown)=>api.sendCustomPacket(user,JSON.stringify(data)),
             reject:(user:number,message:string)=>{ console.warn(message); api.kick(user); },
             recordType:(id:number)=>Number.isInteger(id)&&id>0&&id<=0x04ffffff && api.lookupEspmRecordById(id)?.record?.type,
@@ -434,6 +434,7 @@ export class CampaignInstances implements System {
     for (const actor of this.authority?.reconcile() ?? []) this.sendState(actor, ctx);
     this.projection?.poll();
     this.lobby?.poll();
+    this.nativeHelgen?.poll();
     this.helgenCart?.poll();
     this.helgenStages?.poll();
     this.rehearsal?.poll();

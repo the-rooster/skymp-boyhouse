@@ -101,7 +101,8 @@ class NativeHelgen {
     const s={run,user:member.user,profile:member.profile,spawn:member.spawn,connected:this.api.capture(member.user),
       token:token(),seq:0,ready:false,next:0};
     this.sockets.set(s.user,s);
-    this.offer(s);
+    if (this.api.hasHello?.(s.user)) this.hello(s.user);
+    else this.offer(s);
     return true;
   }
   offer(s) {
@@ -132,17 +133,30 @@ class NativeHelgen {
     this.sockets.delete(user);
     for (const peer of this.live(s.run)) this.send(peer,"peerLeft",{peer:this.record(s).id});
   }
+  startWhenReady(run,allowAbsent=false) {
+    const session=this.store.data.runs[run], connected=this.live(run);
+    if (session.started || !connected.length || connected.some(s=>!s.ready)) return;
+    if (connected.length!==session.members.length && (!allowAbsent ||
+        connected.some(s=>this.now()-s.readyAt<30000))) return;
+    this.store.change(runs=>{runs[run].started=true;});
+    for (const peer of connected) this.send(peer,"start");
+  }
+  poll() {
+    // Everyone committed at the lobby. If a connection disappears before
+    // Skyrim's title menu is ready, allow present members to leave the menu
+    // after a grace period. The missing member can rejoin the same run later.
+    const runs=new Set([...this.sockets.values()].map(s=>s.run));
+    for (const run of runs) if (!this.store.data.runs[run].started) this.startWhenReady(run,true);
+  }
   packet(user,p) {
     const s=this.sockets.get(user);
     if (!s || !this.current(s) || p.version!==1 || p.run!==s.run || p.token!==s.token) return;
     const session=this.store.data.runs[s.run];
     if (p.op==="ready") {
       const wasReady=s.ready; s.ready=true;
-      const connected=this.live(s.run);
+      if (!wasReady) s.readyAt=this.now();
       if (!session.started) {
-        if (connected.length!==session.members.length || connected.some(peer=>!peer.ready)) return;
-        this.store.change(runs=>{runs[s.run].started=true;});
-        for(const peer of connected) this.send(peer,"start");
+        this.startWhenReady(s.run);
       } else if (!wasReady) this.send(s,"start");
       return;
     }

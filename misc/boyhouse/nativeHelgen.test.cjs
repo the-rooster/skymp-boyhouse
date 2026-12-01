@@ -59,3 +59,22 @@ test("private start, observed milestones, compatible peers, restart and authenti
   assert.equal(native.checkpointKey(100,resumed.run),resumed.checkpointKey);
   assert.equal(native.checkpointKey(101,"different"),undefined);
 });
+
+test("a rider dropped before New Game can return after the group's start",t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),"bh-native-ready-"));
+  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  let now=100;
+  const messages=[];
+  const api={connected:()=>true,supports:()=>true,capture:()=>()=>true,actor:()=>0,imported:()=>undefined,
+    send:(user,p)=>messages.push({user,...p})};
+  const native=new NativeHelgen(api,new NativeHelgenStore(directory),()=>now);
+  const group=Array.from({length:5},(_,i)=>({user:i,profile:500+i,name:"Rider "+i}));
+  assert.throws(()=>native.begin(group),/up to four/);
+  assert.equal(Object.keys(native.store.data.runs).length,0);
+  native.begin(group.slice(0,2));
+  native.packet(0,{...messages[0],op:"ready"});
+  native.disconnect(1);native.poll();
+  assert.equal(messages.filter(p=>p.op==="start").length,0);
+  now+=30001;native.poll();assert.equal(messages.filter(p=>p.op==="start").length,1);
+  native.attach(group[1]);assert.equal(messages.at(-1).resume,true);
+});

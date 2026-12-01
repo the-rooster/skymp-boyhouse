@@ -25,6 +25,7 @@ class ProjectionFeed {
 
   disconnect(user) { this.users.delete(user); }
 
+  hasHello(user) { return Boolean(this.users.get(user)?.session); }
   supportsNativeHelgen(user) { return this.users.get(user)?.nativeHelgenVersion === 1; }
   supportsHelgenConvoy(user) { return this.users.get(user)?.helgenConvoyVersion === 1; }
   supportsHelgenProcession(user) { return this.users.get(user)?.helgenProcessionVersion === HELGEN_PROCESSION_VERSION; }
