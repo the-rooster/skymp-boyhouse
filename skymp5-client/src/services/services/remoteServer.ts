@@ -167,6 +167,10 @@ export class RemoteServer extends ClientListener {
   private lifetime: { generation: number };
   private loading = false;
   private originals = new Map<number, { idx: number }>();
+
+  managesOriginalReference(refrId: number): boolean {
+    return this.originals.has(refrId);
+  }
   private originalApplications = new Map<number, { pending: boolean; error?: string }>();
   private actorValueApplications = new Set<{ current: () => boolean; pending: boolean; error?: string }>();
 

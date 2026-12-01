@@ -17,7 +17,8 @@ export class HelgenGateCast {
     private active = false;
     private nextCheck = 0;
 
-    constructor(private sp: Sp, private leases: () => ReferenceSuppression) {}
+    constructor(private sp: Sp, private leases: () => ReferenceSuppression,
+        private managedOriginal: (id:number) => boolean) {}
 
     select(target: WorldProjection, baseline: WorldBaseline): void {
         const self = baseline.messages.find(m => m.t === 33 && m.isMe && m.refrId === target.actor);
@@ -39,7 +40,7 @@ export class HelgenGateCast {
         const playerNear = atGate(this.sp.Game.getPlayer());
         const leases = this.leases();
         for (const [id,base] of guards) {
-            const ref = playerNear && this.sp.ObjectReference.from(this.sp.Game.getFormEx(id));
+            const ref = playerNear && !this.managedOriginal(id) && this.sp.ObjectReference.from(this.sp.Game.getFormEx(id));
             const hide = !!ref && !ref.isDeleted() && ref.getBaseObject()?.getFormID() === base && atGate(ref);
             if (hide && !leases.state.entries.get(id)?.owners.has(owner)) leases.acquire(owner,id);
             else if (!hide) leases.release(owner,id);

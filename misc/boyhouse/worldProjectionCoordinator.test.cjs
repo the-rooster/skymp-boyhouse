@@ -20,9 +20,9 @@ test('the party gate releases its three authored guard leases on travel or anoth
   const leases = {state:{entries}, acquire(owner,id) {
     assert.ok(originals.has(id)); entries.set(id,{owners:new Set([owner])}); calls.push(id);
   }, release(owner,id) { entries.get(id)?.owners.delete(owner); },isSettled:() => true,error:() => undefined};
-  let player = ref(7);
+  let player = ref(7), managed;
   const gate = new HelgenGateCast({Game:{getPlayer:() => player,getFormEx:id => originals.get(id)},
-    ObjectReference:{from:value => value}}, () => leases);
+    ObjectReference:{from:value => value}}, () => leases, id => managed === id);
   const select = (instance, isMe = true) => gate.select({actor:10,campaignOwner:10,instance},{
     messages:[{t:33,refrId:10,isMe,customPropsJsonDumps:[{propName:'helgenSharedGateCast',propValueJsonDump:'true'}]}]});
   select('',false); gate.update(1); assert.deepEqual(calls,[]);
@@ -31,7 +31,9 @@ test('the party gate releases its three authored guard leases on travel or anoth
   player=ref(7,30000); gate.update(400); assert.ok([...entries.values()].every(e => !e.owners.size));
   player=ref(7); originals.set(otherDriver,ref(0x47cba,100)); gate.update(700);
   assert.deepEqual(calls.slice(3),[driver,soldier],'another location owns a guard who has moved');
-  select('campaign:10:keep'); gate.update(1000); assert.ok([...entries.values()].every(e => !e.owners.size));
+  managed = soldier; gate.update(1000);
+  assert.equal(entries.get(soldier).owners.size,0,'a live authoritative original supersedes the gate lease');
+  select('campaign:10:keep'); gate.update(1100); assert.ok([...entries.values()].every(e => !e.owners.size));
 });
 const { QuestJournalReplica } = require('../../skymp5-client/src/campaign/questJournalReplica.ts');
 const root = path.resolve(__dirname, '../../skymp5-client');

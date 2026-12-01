@@ -70,7 +70,8 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     constructor(private sp: Sp, private controller: CombinedController) {
         super();
         this.seats = new HelgenSeats(sp, allowPrisonerCartIdles);
-        this.gateCast = new HelgenGateCast(sp, () => this.suppression);
+        this.gateCast = new HelgenGateCast(sp, () => this.suppression,
+            id => this.controller.lookupListener(RemoteServer).managesOriginalReference(id));
         const key = 'boyhouseProjectionControls';
         const stored = sp.storage[key] as ControlLease | undefined;
         this.controls = stored?.version === 1 ? stored : { version: 1 };
