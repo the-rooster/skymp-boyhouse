@@ -24,6 +24,8 @@ export function lobbyPanelScript(state?: LobbyState, generation = 0): string {
         const members = model.players.filter(p => p.id === self.id || (self.leader !== null && p.leader === self.leader));
         const leading = self.leader === null || self.leader === self.id;
         const missing = members.filter(p => !p.ready).length;
+        const persistent = !model.wagonRehearsal && typeof model.wagonOnboarding === 'boolean';
+        const mixed = persistent && model.wagonOnboarding && members.some(p => p.wagonOnboarding === false);
         const oldFocus = dialog && dialog.contains(document.activeElement) ? document.activeElement.dataset.key : '';
         const oldInput = dialog && dialog.querySelector('input');
         const keepDraft = oldInput && (oldInput.value !== oldInput.defaultValue || oldFocus === 'nameInput');
@@ -90,7 +92,8 @@ export function lobbyPanelScript(state?: LobbyState, generation = 0): string {
         }
         for (const p of members) {
             const role = p.leader === p.id ? 'Party leader · ' : '';
-            playerRow(party, p, role + (p.ready ? 'Ready' : 'Preparing'),
+            const destination = mixed ? (p.wagonOnboarding ? ' · Helgen wagon' : ' · Saved location') : '';
+            playerRow(party, p, role + (p.ready ? 'Ready' : 'Preparing') + destination,
                 leading && p.id !== self.id ? button('Remove','kick',p.id) : null);
         }
         const available = model.players.filter(p => !members.some(m => m.id === p.id));
@@ -106,6 +109,9 @@ export function lobbyPanelScript(state?: LobbyState, generation = 0): string {
         actions.appendChild(ready);
         if (leading && model.wagonRehearsal) {
             actions.appendChild(button('Board wagon','explore',0,missing));
+        } else if (leading && persistent) {
+            const launch = mixed ? 'Enter Skyrim' : (model.wagonOnboarding ? 'Start at Helgen' : 'Continue campaign');
+            actions.appendChild(button(launch,'explore',0,missing));
         } else if (leading) {
             actions.append(button('Start Helgen','start',0,missing || !model.openingAvailable),
                 button('Enter shared world','explore',0,missing));
@@ -113,9 +119,17 @@ export function lobbyPanelScript(state?: LobbyState, generation = 0): string {
         if (self.leader !== null) actions.appendChild(button('Leave party','leave'));
         actions.appendChild(button('Disconnect','disconnect'));
         dialog.appendChild(actions);
+        if (persistent) {
+            const destination = mixed ? 'New characters board the wagon at Helgen. Returning characters resume at their saved locations. You stay in the same party.' :
+                model.wagonOnboarding ? (members.length === 1 ? 'Board a parked wagon at Helgen, then step onto the road into the shared world.' :
+                    'Board a parked wagon together at Helgen, then step onto the road into the shared world.') :
+                (members.length === 1 ? 'You’ll resume at your saved location.' : 'Each party member resumes at their saved location.');
+            dialog.appendChild(el('p',destination));
+        }
         if (missing) dialog.appendChild(el('p', missing === 1 && !self.ready ? 'Ready up when you want to begin.' : 'Waiting for ' + missing + (missing === 1 ? ' player.' : ' players.')));
         else if (!leading) dialog.appendChild(el('p','Waiting for the party leader to start.'));
-        if (!model.wagonRehearsal && !model.openingAvailable) dialog.appendChild(el('p',model.openingReason || 'The Helgen opening is unavailable on this server.'));
+        if (!model.wagonRehearsal && model.wagonOnboarding === undefined && !model.openingAvailable)
+            dialog.appendChild(el('p',model.openingReason || 'The Helgen opening is unavailable on this server.'));
         if (model.error) {
             const error = el('p', model.error); error.setAttribute('role','alert'); dialog.appendChild(error);
         }

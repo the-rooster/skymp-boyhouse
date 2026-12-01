@@ -3,6 +3,7 @@
     name: string;
     ready: boolean;
     leader: number | null;
+    wagonOnboarding?: boolean;
 }
 
 export interface LobbyState {
@@ -11,6 +12,7 @@ export interface LobbyState {
     inviteFrom: number | null;
     openingAvailable: boolean;
     wagonRehearsal?: boolean;
+    wagonOnboarding?: boolean;
     openingReason?: string;
     error?: string;
 }
@@ -24,6 +26,7 @@ export function isLobbyState(value: unknown): value is LobbyState {
     const state = value as Partial<LobbyState>;
     if (!id(state.self) || typeof state.openingAvailable !== 'boolean' ||
         (state.wagonRehearsal !== undefined && typeof state.wagonRehearsal !== 'boolean') ||
+        (state.wagonOnboarding !== undefined && typeof state.wagonOnboarding !== 'boolean') ||
         (state.openingReason !== undefined && !text(state.openingReason, 512)) ||
         (state.error !== undefined && !text(state.error, 512)) ||
         (state.inviteFrom !== null && !id(state.inviteFrom)) ||
@@ -31,6 +34,7 @@ export function isLobbyState(value: unknown): value is LobbyState {
     const ids = new Set<number>();
     for (const p of state.players) {
         if (!p || !id(p.id) || !text(p.name, 64) || typeof p.ready !== 'boolean' ||
+            (p.wagonOnboarding !== undefined && typeof p.wagonOnboarding !== 'boolean') ||
             (p.leader !== null && !id(p.leader)) || ids.has(p.id)) return false;
         ids.add(p.id);
     }
