@@ -8,6 +8,31 @@ const { CampaignPacketChannel } = require('../../skymp5-client/src/campaign/camp
 const { NativeReferenceOperations } = require('../../skymp5-client/src/campaign/nativeReferenceOperations.ts');
 const { OwnedReferenceLifetime, ordinarySceneYaw, maskHostedSceneYaw } = require('../../skymp5-client/src/campaign/ownedReferenceLifetime.ts');
 const { ReferenceSuppression } = require('../../skymp5-client/src/campaign/referenceSuppression.ts');
+
+test('the party gate releases its three authored guard leases on travel or another quest projection', () => {
+  const { HelgenGateCast } = load('campaign/helgenGateCast.ts',{});
+  const driver = 0x654f5, soldier = 0x654f9, otherDriver = 0x654f6, calls = [];
+  const ref = (base, x = 20350) => ({getWorldSpace:() => ({getFormID:() => 0x3c}),
+    getPositionX:() => x, getPositionY:() => -79500, getPositionZ:() => 8480,
+    getBaseObject:() => ({getFormID:() => base}), isDeleted:() => false});
+  const originals = new Map([[driver,ref(0x47cba)], [otherDriver,ref(0x47cba)], [soldier,ref(0x46794)]]);
+  const entries = new Map();
+  const leases = {state:{entries}, acquire(owner,id) {
+    assert.ok(originals.has(id)); entries.set(id,{owners:new Set([owner])}); calls.push(id);
+  }, release(owner,id) { entries.get(id)?.owners.delete(owner); },isSettled:() => true,error:() => undefined};
+  let player = ref(7);
+  const gate = new HelgenGateCast({Game:{getPlayer:() => player,getFormEx:id => originals.get(id)},
+    ObjectReference:{from:value => value}}, () => leases);
+  const select = (instance, isMe = true) => gate.select({actor:10,campaignOwner:10,instance},{
+    messages:[{t:33,refrId:10,isMe,customPropsJsonDumps:[{propName:'helgenSharedGateCast',propValueJsonDump:'true'}]}]});
+  select('',false); gate.update(1); assert.deepEqual(calls,[]);
+  select('campaign:10:helgen'); gate.update(2); assert.deepEqual(calls,[driver,otherDriver,soldier]);
+  select(''); gate.update(3); assert.equal(calls.length,3,'no release and reacquire during dismount');
+  player=ref(7,30000); gate.update(400); assert.ok([...entries.values()].every(e => !e.owners.size));
+  player=ref(7); originals.set(otherDriver,ref(0x47cba,100)); gate.update(700);
+  assert.deepEqual(calls.slice(3),[driver,soldier],'another location owns a guard who has moved');
+  select('campaign:10:keep'); gate.update(1000); assert.ok([...entries.values()].every(e => !e.owners.size));
+});
 const { QuestJournalReplica } = require('../../skymp5-client/src/campaign/questJournalReplica.ts');
 const root = path.resolve(__dirname, '../../skymp5-client');
 const ts = require(require.resolve('typescript', { paths: [root, path.resolve(root, '../skymp5-server')] }));
@@ -554,6 +579,7 @@ function engineFixture(options = {}) {
     '../../campaign/helgenCartRenderer': load('campaign/helgenCartRenderer.ts',{}),
     '../../campaign/helgenProcession': load('campaign/helgenProcession.ts',{}),
     '../../campaign/helgenSeats': load('campaign/helgenSeats.ts',{}),
+    '../../campaign/helgenGateCast': load('campaign/helgenGateCast.ts',{}),
     '../../sync/animation': {allowPrisonerCartIdles(id,letter) {calls.push(['allow-idles',id,letter]);}},
     skyrimPlatform: {MotionType:{Dynamic:1,Keyframed:4}},
     '../../campaign/nativeReferenceOperations': { NativeReferenceOperations },

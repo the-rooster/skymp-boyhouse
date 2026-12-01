@@ -5,6 +5,7 @@ import { MotionType } from 'skyrimPlatform';
 import type { Actor, ObjectReference } from 'skyrimPlatform';
 import { prepareProcession } from '../../campaign/helgenProcession';
 import { HelgenSeats } from '../../campaign/helgenSeats';
+import { HelgenGateCast } from '../../campaign/helgenGateCast';
 import { allowPrisonerCartIdles } from '../../sync/animation';
 import { validCartRoster, validProcession } from '../../campaign/helgenCartRenderer';
 import type { CartControl, CartPose, CartSeat, CartVersion, Procession, ProcessionControl, SeatControl } from '../../campaign/helgenCartRenderer';
@@ -63,11 +64,13 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     private error?: string;
     private controls: ControlLease;
     private seats: HelgenSeats;
+    private gateCast: HelgenGateCast;
     private releaseDraftTeam?: () => void;
 
     constructor(private sp: Sp, private controller: CombinedController) {
         super();
         this.seats = new HelgenSeats(sp, allowPrisonerCartIdles);
+        this.gateCast = new HelgenGateCast(sp, () => this.suppression);
         const key = 'boyhouseProjectionControls';
         const stored = sp.storage[key] as ControlLease | undefined;
         this.controls = stored?.version === 1 ? stored : { version: 1 };
@@ -142,6 +145,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         this.copies = copies;
         this.packetEpoch = baseline.packetEpoch;
         this.target = projection; this.acquired = 0; this.installed = false;
+        this.gateCast.select(projection,baseline);
         this.references = references;
         if (!this.controller.lookupListener(NetworkingService).applyCampaignBaseline(baseline))
             throw Error('The baseline lost its selected network epoch');
@@ -174,7 +178,9 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         const ids = this.references.map(reference => reference.original);
         const suppressionError = ids.map(id => this.suppression.error(id)).find(Boolean);
         if (suppressionError) return { ready: false, error: suppressionError };
-        if (!this.suppression.isSettled(ids) || this.operations.isBusy() || this.owned.hasRetiringReferences())
+        const gate = this.gateCast.progress;
+        if (gate.error) return {ready:false,error:gate.error};
+        if (!gate.ready || !this.suppression.isSettled(ids) || this.operations.isBusy() || this.owned.hasRetiringReferences())
             return {ready:false,waiting:'finishing world object changes'};
         const views = this.view.getSpawnReadiness(this.controller.lookupListener(RemoteServer).getWorldModel());
         return views.ready ? {ready:true} : {ready:false,error:views.failed[0]?.error,
@@ -561,6 +567,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
     }
 
     disconnect(): void {
+        this.gateCast.release();
         this.cancel(); this.blocked = false;
         this.controller.lookupListener(WorldCleanerService).setProjectionMode(false);
     }
@@ -577,6 +584,7 @@ export class NativeWorldProjectionService extends ClientListener implements Proj
         if (this.loading || (!this.blocked && !this.controls.enabled && !this.target &&
             !this.loadout.blocksGameplayInput && !this.factions.blocksGameplayInput)) return;
         try {
+            this.gateCast.update(Date.now());
             this.reconcileControls();
             const target = this.target;
             if (!target || this.installed || this.error) return;
