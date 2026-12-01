@@ -37,6 +37,8 @@ export class NativeHelgenService extends ClientListener {
     private checkpoint = 0;
     private saved = 0;
     private appearanceSent = false;
+    private appearanceAttempts = 0;
+    private nextAppearance = 0;
     private named = false;
     private sentCharacter = false;
     private waitForSave = 0;
@@ -133,6 +135,7 @@ export class NativeHelgenService extends ClientListener {
             if (this.offer?.token === p.token) return;
             this.offer = p; this.sequence = 0; this.state = 'waiting';
             this.checkpoint = p.checkpoint; this.appearanceSent = false; this.sentCharacter = false;
+            this.appearanceAttempts = this.nextAppearance = 0;
             this.save = new NativeHelgenCheckpoints(this.sp,p.checkpointKey);
             if (!this.liveRun) {
                 this.peers = new NativeHelgenPeers(this.sp,p.party,p.self,p.overflow===true);
@@ -162,6 +165,11 @@ export class NativeHelgenService extends ClientListener {
         else if (p.op === 'checkpoint' && Number.isInteger(p.checkpoint) && p.checkpoint >= this.checkpoint && p.checkpoint <= 4)
             this.checkpoint = p.checkpoint;
         else if (p.op === 'adopt' && p.self === this.offer.self && this.sentCharacter) this.state = 'adopting';
+        else if (p.op === 'appearanceRejected') {
+            this.appearanceSent = false;
+            this.nextAppearance = Date.now()+2000;
+            this.log('The party could not display this appearance. '+String(p.message || ''));
+        }
         else if (p.op === 'error') this.fail(typeof p.message === 'string' ? p.message : 'The server rejected the Helgen handoff.');
     }
     private tick(): void {
@@ -209,10 +217,19 @@ export class NativeHelgenService extends ClientListener {
         if (!validSample(sample)) return;
         this.send('observe',{seq:++this.sequence,...sample});
         this.encounter?.update(player,sample);
-        if (this.named && !this.appearanceSent && !this.sp.Ui.isMenuOpen('RaceSex Menu')) {
-            const armor = getEquipment(player,0).inv.entries.filter(e => (e.worn || e.wornLeft) &&
-                !!this.sp.Armor.from(this.sp.Game.getFormEx(e.baseId))).map(e => e.baseId);
-            this.send('appearance',{appearance:getAppearance(player),armor:Array.from(new Set(armor)).slice(0,16)}); this.appearanceSent = true;
+        if (this.named && !this.appearanceSent && this.appearanceAttempts<3 && now>=this.nextAppearance &&
+            !this.sp.Ui.isMenuOpen('RaceSex Menu') && !this.sp.Ui.isMenuOpen('MessageBoxMenu')) {
+            ++this.appearanceAttempts; this.nextAppearance=now+2000;
+            try {
+                const armor = getEquipment(player,0).inv.entries.filter(e => (e.worn || e.wornLeft) &&
+                    !!this.sp.Armor.from(this.sp.Game.getFormEx(e.baseId))).map(e => e.baseId);
+                this.send('appearance',{appearance:getAppearance(player),armor:Array.from(new Set(armor)).slice(0,16)});
+                this.appearanceSent = true;
+            } catch (error) {
+                // Peers can still follow the original prisoner. The local
+                // campaign and its saves run independently of this cosmetic.
+                this.log('Could not read the appearance for party peers. '+String(error));
+            }
         }
         // A local .ess contains actual quest aliases, inventory and Havok.
         // Never serialize a moving wagon, or ephemeral peer references.

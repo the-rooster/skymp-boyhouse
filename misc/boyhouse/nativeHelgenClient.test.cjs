@@ -156,3 +156,13 @@ test('a resumed enrolled rider without an actual named local save restarts in th
   f.stage(75,300,60);f.update();assert.equal(f.sp.storage.boyhouseNativeHelgenExpected,'new');
   assert.equal(f.sent.some(p=>p.op==='appearance'),false);assert.equal(f.calls.some(c=>c[0]==='save'),false);
 });
+
+test('a rejected cosmetic appearance never interrupts the original quest, regular saving or authenticated observations',()=>{
+  const f=fixture();f.ready();f.start();f.events.emit('menuOpen',{name:'RaceSex Menu'});
+  f.events.emit('menuClose',{name:'RaceSex Menu'});f.packet('checkpoint',{checkpoint:2});f.stage(75,400,60);f.update();
+  assert.ok(f.sent.some(p=>p.op==='appearance'));f.packet('appearanceRejected',{message:'invalid head part'});
+  f.update(2600);assert.equal(f.sent.filter(p=>p.op==='appearance').length,2);
+  assert.equal(f.calls.filter(c=>c[0]==='save').length,1);
+  f.stage(220,0x5de24,0);f.packet('checkpoint',{checkpoint:3});f.update(2500);
+  assert.equal(f.sent.findLast(p=>p.op==='observe').stage,220);assert.equal(f.calls.filter(c=>c[0]==='save').length,2);
+});
