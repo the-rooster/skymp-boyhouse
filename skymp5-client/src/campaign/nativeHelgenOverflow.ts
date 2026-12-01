@@ -137,8 +137,16 @@ export class NativeHelgenOverflow {
                 continue;
             }
             const hp=pose(horse),cp=pose(cart);
-            if (distance(hp.pos,cp.pos)>700 || Math.abs(Math.sin(cp.rot[1]*Math.PI/180))>0.75 ||
-                (t.following && distance(hp.pos,pose(lead).pos)<430)) throw Error('A trailing carriage left its safe spacing or road angle.');
+            const lp=pose(lead);
+            const harness=distance(hp.pos,cp.pos), spacing=distance(hp.pos,lp.pos);
+            const roll=Math.abs(Math.sin(cp.rot[1]*Math.PI/180));
+            const problem=harness>700 ? 'horse separated from its cart' :
+                roll>0.75 ? 'cart rolled sideways' : t.following && spacing<430 ? 'horse caught preceding team' : '';
+            if (problem) {
+                const describe=(p:Pose)=>p.pos.map(Math.round).join(',')+'; rot '+p.rot.map(Math.round).join(',');
+                throw Error('Team '+(t.index+1)+' '+problem+' after '+(now-t.born)+' ms. Harness '+Math.round(harness)+
+                    ', spacing '+Math.round(spacing)+', horse '+describe(hp)+', cart '+describe(cp)+', lead '+describe(lp)+'.');
+            }
             if (!t.tethered) {
                 if (this.sp.setCarriageIgnoreCombat(t.horse.id,t.horse.handle,true)===undefined) continue;
                 cart.tetherToHorse(horse);
