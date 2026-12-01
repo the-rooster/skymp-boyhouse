@@ -1,3 +1,4 @@
+import { NativeHelgenOverflow } from './nativeHelgenOverflow';
 import type { Actor } from 'skyrimPlatform';
 import type { Sp } from '../services/services/clientListener';
 import { keepOffsetFromActor } from '../sync/movementApply';
@@ -25,7 +26,9 @@ export function validSample(p: HelgenSample): boolean {
 export class NativeHelgenPeers {
     private peers = new Map<number,Peer>();
     private visibility?: ReturnType<Sp['getTextsVisibility']>;
-    constructor(private sp: Sp, party: PartyMember[], self: number) {
+    private extra?: NativeHelgenOverflow;
+    constructor(private sp: Sp, party: PartyMember[], self: number, overflow=false) {
+        if (overflow && party.length>4) this.extra=new NativeHelgenOverflow(sp);
         party.filter(m => m.id !== self).sort((a,b) => a.id-b.id).forEach((m,slot) =>
             this.peers.set(m.id,{name:m.name,slot,seq:0,seen:0}));
     }
@@ -49,6 +52,7 @@ export class NativeHelgenPeers {
         if (peer) { peer.sample = undefined; peer.seq = 0; }
     }
     forgetWorld(): void {
+        this.extra?.forgetWorld();
         // A native load invalidates every previous reference handle.
         for (const p of Array.from(this.peers.values())) {
             this.unlabel(p); p.ref = p.handle = p.applied = undefined; p.sample = undefined; p.seq = 0;
@@ -59,6 +63,7 @@ export class NativeHelgenPeers {
         for (const p of Array.from(this.peers.values())) { p.seq = 0; p.sample = undefined; }
     }
     clear(): void {
+        this.extra?.retire();
         for (const p of Array.from(this.peers.values())) this.hide(p);
         this.restoreVisibility();
     }
@@ -92,6 +97,11 @@ export class NativeHelgenPeers {
         this.sp.setTextRefrOffset(p.label,[0,0,12]); p.anchor = ref;
     }
     update(player: Actor, local: HelgenSample): void {
+        if (this.extra) {
+            const active = Array.from(this.peers.values()).filter(p=>p.slot>=3 &&
+                p.sample?.world===0x3c && p.sample.stage<50 && Date.now()-p.seen<=3000);
+            this.extra.update(player,local.stage,new Set(active.map(p=>p.slot-3)));
+        }
         for (const p of Array.from(this.peers.values())) {
             const sample = p.sample;
             if (!sample || Date.now()-p.seen > 3000 || sample.world !== local.world ||
@@ -101,8 +111,9 @@ export class NativeHelgenPeers {
             if (local.stage < 50 || (!p.appearance && local.world === 0x3c && local.stage < 150)) {
                 // Each original prisoner has real carriage physics and alias
                 // scripts; attaching a second body would change the wagon load.
-                const ref = prisoners[p.slot];
+                const ref = prisoners[p.slot] || this.extra?.seat(p.slot-3);
                 if (ref && this.sp.Actor.from(this.sp.Game.getFormEx(ref))?.is3DLoaded()) this.label(p,ref);
+                else this.unlabel(p);
                 continue;
             }
             if (p.ref === undefined) this.unlabel(p);

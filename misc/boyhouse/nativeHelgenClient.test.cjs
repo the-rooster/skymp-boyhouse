@@ -28,7 +28,7 @@ function fixture(){
     Quest:{from:()=>({getCurrentStageID:()=>stage,isCompleted:()=>stage>=900,isStageDone:n=>n===210&&stage>=210})},
     Armor:{from:x=>x}};
   const controller={on:events.on.bind(events),once:events.once.bind(events),emitter:bus};
-  const peerModule=load('campaign/nativeHelgenPeers.ts',{'../sync/appearance':{},'../sync/movementApply':{}},()=>now);
+  const peerModule=load('campaign/nativeHelgenPeers.ts',{'./nativeHelgenOverflow':{},'../sync/appearance':{},'../sync/movementApply':{}},()=>now);
   class MockPeers {
     update(){calls.push(['peers']);} clear(){calls.push(['clear']);}
     receive(...args){calls.push(['peer',...args]);} forgetWorld(){} resetSequences(){}

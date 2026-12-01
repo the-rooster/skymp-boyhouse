@@ -4,6 +4,7 @@ export interface ProjectionProgress { ready: boolean; error?: string; waiting?: 
 export interface ProjectionEngine {
     readonly supportsSceneFacing?: boolean;
     readonly supportsSharedDialogue?: boolean;
+    readonly supportsNativeHelgenOverflow?: boolean;
     readonly supportsNativeHelgen?: boolean;
     readonly supportsHelgenCart?: boolean;
     readonly supportsHelgenProcession?: boolean;
@@ -52,6 +53,7 @@ export class WorldProjectionCoordinator {
             this.transport.block(); this.engine.cancel();
             this.transport.send({ customPacketType: 'boyhouse.projection', protocolVersion: 2,
                 action: 'hello', sessionId: session, scenePhaseVersion: 2, playerDialogueVersion: 2, linkedDialogueVersion: 1,
+                ...(this.engine.supportsNativeHelgenOverflow ? {nativeHelgenOverflowVersion: 1} : {}),
                 ...(this.engine.supportsNativeHelgen ? {nativeHelgenVersion: 1} : {}),
                 ...(this.engine.supportsHelgenCart ? {helgenCartVersion: 2, helgenConvoyVersion: 1} : {}),
                 ...(this.engine.supportsHelgenCart && this.engine.supportsHelgenProcession ? {helgenProcessionVersion: 2} : {}),

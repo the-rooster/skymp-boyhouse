@@ -9,11 +9,12 @@ import { ClientListener, CombinedController, Sp } from './clientListener';
 const channel = 'boyhouse.nativeHelgen';
 const key = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
 type Offer = {run:string; token:string; checkpointKey:string; self:number; leader:number; party:PartyMember[];
-    resume:boolean; checkpoint:number};
+    resume:boolean; checkpoint:number; overflow?:boolean};
 export function validOffer(p: Offer): boolean {
     if (!key(p.run) || !key(p.token) || !key(p.checkpointKey) || typeof p.resume !== 'boolean' ||
         !Number.isInteger(p.checkpoint) || p.checkpoint < 0 || p.checkpoint > 4 ||
-        !Array.isArray(p.party) || p.party.length < 1 || p.party.length > 4) return false;
+        !Array.isArray(p.party) || p.party.length < 1 || p.party.length > (p.overflow === true ? 32 : 4) ||
+        (p.overflow !== undefined && p.overflow !== true)) return false;
     const ids = new Set<number>();
     for (const m of p.party) {
         if (!m || !Number.isSafeInteger(m.id) || m.id < 1 || m.id > 32 || ids.has(m.id) ||
@@ -117,6 +118,7 @@ export class NativeHelgenService extends ClientListener {
     }
     private packet(p:any): void {
         if (p.op === 'offer') {
+            if (p.overflow === true && this.sp.settings['skymp5-client']['campaign-native-helgen-overflow'] !== true) return;
             if (!validOffer(p) || (this.offer && this.offer.run !== p.run) ||
                 (this.liveRun && this.liveRun !== p.run)) return;
             if (this.offer?.token === p.token) return;
@@ -124,7 +126,7 @@ export class NativeHelgenService extends ClientListener {
             this.checkpoint = p.checkpoint; this.appearanceSent = false; this.sentCharacter = false;
             this.save = new NativeHelgenCheckpoints(this.sp,p.checkpointKey);
             if (!this.liveRun) {
-                this.peers = new NativeHelgenPeers(this.sp,p.party,p.self);
+                this.peers = new NativeHelgenPeers(this.sp,p.party,p.self,p.overflow===true);
                 this.encounter = new NativeHelgenEncounter(this.sp,(kind,ref,branch) => this.send('encounter',{kind,ref,branch}));
             }
             this.active(true);
