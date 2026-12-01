@@ -53,3 +53,25 @@ TEST_CASE("A torn Helgen save is not selected over the previous checkpoint",
     REQUIRE_FALSE(complete());
   }
 }
+
+TEST_CASE("A survivor co-save matches every SKSE plugin and record boundary", "[savefile]")
+{
+  std::string image("SKSE");
+  auto append = [&](uint32_t value) {
+    image.append(reinterpret_cast<const char*>(&value), sizeof(value));
+  };
+  append(1); append(0x02030010); append(0x01070680); append(1);
+  append(0); append(2); append(27);
+  append(0x504c474e); append(0); append(3); image += "abc";
+  append(0x41414141); append(2); append(0);
+  auto valid = [](const std::string& data) {
+    std::istringstream stream(data);
+    return SaveFile_::IsCompleteSkseCoSave(stream);
+  };
+  REQUIRE(valid(image));
+  for (size_t cut = 0; cut < image.size(); ++cut)
+    REQUIRE_FALSE(valid(image.substr(0, cut)));
+  REQUIRE_FALSE(valid(image + 'x'));
+  image[24] = 1; // The plugin now claims just one record.
+  REQUIRE_FALSE(valid(image));
+}

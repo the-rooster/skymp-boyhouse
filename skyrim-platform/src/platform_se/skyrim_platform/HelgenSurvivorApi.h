@@ -13,21 +13,23 @@
 namespace HelgenSurvivorApi {
 namespace fs=std::filesystem;
 struct Job {
-  std::string key, name, ticket, previous;
+  std::string key, name, ticket, previousEss, previousSkse;
   std::atomic<bool> cancelled{false}, finished{false};
 };
 inline std::shared_ptr<Job> current;
 inline std::uint64_t nextTicket=0;
 
+inline std::string Revision(const fs::path& file)
+{
+  return fs::exists(file) ? std::to_string(fs::file_size(file))+" "+
+    std::to_string(fs::last_write_time(file).time_since_epoch().count()) : std::string{};
+}
 inline std::string Fingerprint(const fs::path& dir,const std::string& name)
 {
   const auto save=dir/(name+".ess"), extender=dir/(name+".skse");
   std::ifstream ess(save,std::ios::binary), skse(extender,std::ios::binary);
-  char header[4]{};
-  if (!ess || !SaveFile_::IsCompleteSseSave(ess) || !skse.read(header,4) ||
-      std::string_view(header,4)!="SKSE") return {};
-  return std::to_string(fs::file_size(save))+" "+std::to_string(fs::last_write_time(save).time_since_epoch().count())+" "+
-         std::to_string(fs::file_size(extender))+" "+std::to_string(fs::last_write_time(extender).time_since_epoch().count());
+  if (!ess || !SaveFile_::IsCompleteSseSave(ess) || !skse || !SaveFile_::IsCompleteSkseCoSave(skse)) return {};
+  return Revision(save)+" "+Revision(extender);
 }
 inline bool Committed(const fs::path& dir,const std::string& name)
 {
@@ -49,7 +51,8 @@ inline Napi::Value Survivor(const Napi::CallbackInfo& info)
     if (op=="discard") { job->cancelled=true; return yes(true); }
     if (!job->finished) return yes(false);
     const auto actual=Fingerprint(dir,job->name);
-    if (actual.empty() || actual==job->previous) return yes(false);
+    if (actual.empty() || Revision(dir/(job->name+".ess"))==job->previousEss ||
+        Revision(dir/(job->name+".skse"))==job->previousSkse) return yes(false);
     std::ofstream marker(dir/(job->name+".ready"),std::ios::out|std::ios::trunc);
     marker<<actual<<'\n';marker.close();
     if (!marker) throw std::runtime_error("Could not confirm the safe survivor checkpoint");
@@ -73,7 +76,8 @@ inline Napi::Value Survivor(const Napi::CallbackInfo& info)
   if (!tasks) return yes(false);
   auto job=std::make_shared<Job>();
   job->key=key;job->name=slots[latest==0?1:0];job->ticket=std::to_string(++nextTicket);
-  job->previous=Fingerprint(dir,job->name);
+  job->previousEss=Revision(dir/(job->name+".ess"));
+  job->previousSkse=Revision(dir/(job->name+".skse"));
   fs::remove(dir/(job->name+".ready"));
   current=job;
   tasks->AddTask([job]{

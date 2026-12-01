@@ -6,6 +6,42 @@
 
 namespace SaveFile_ {
 
+// SKSE format 1 stores a count of plugins followed by plugin blocks. Each
+// block contains typed, versioned records. The declared lengths have to end
+// at both the plugin boundary and EOF before the co-save can be recovered.
+inline bool IsCompleteSkseCoSave(std::istream& stream)
+{
+  stream.seekg(0, std::ios::end);
+  const auto size = static_cast<std::streamoff>(stream.tellg());
+  if (size < 20) return false;
+  stream.seekg(0);
+  char magic[4]{};
+  uint32_t header[4]{};
+  stream.read(magic, sizeof(magic));
+  stream.read(reinterpret_cast<char*>(header), sizeof(header));
+  if (!stream || std::string_view(magic, 4) != "SKSE" || header[0] != 1)
+    return false;
+
+  std::streamoff offset = 20;
+  for (uint32_t i = 0; i < header[3]; ++i) {
+    uint32_t plugin[3]{};
+    stream.read(reinterpret_cast<char*>(plugin), sizeof(plugin));
+    offset += sizeof(plugin);
+    if (!stream || plugin[2] > size - offset) return false;
+    const auto end = offset + plugin[2];
+    for (uint32_t j = 0; j < plugin[1]; ++j) {
+      uint32_t record[3]{};
+      stream.read(reinterpret_cast<char*>(record), sizeof(record));
+      offset += sizeof(record);
+      if (!stream || record[2] > end - offset) return false;
+      offset += record[2];
+      stream.seekg(offset);
+    }
+    if (!stream || offset != end) return false;
+  }
+  return offset == size;
+}
+
 // Use the complete SSE save envelope. A crash during a save can leave the new
 // slot newer than the last successful one while its payload is truncated.
 inline bool IsCompleteSseSave(std::istream& stream)
