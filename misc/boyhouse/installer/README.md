@@ -11,7 +11,7 @@ Setup includes the Boyhouse client, Skyrim Platform, the browser runtime and the
 
 **Boyhouse** opens the persistent campaign on the home LAN at `192.168.1.94:17787`. The launcher checks its manifest on HTTP port `17788`. Setup and the launcher move the previous Helgen rehearsal preset to this destination. Choose **Custom server** to enter another hostname, UDP port or manifest URL. The launcher remembers your saved custom connection. Players outside the home LAN need a route to the server.
 
-Choose **Save and play** and wait at Skyrim's main menu for the campaign lobby. Invite your friends or play solo, then select **Ready up**. For a new party, the leader chooses **Start at Helgen**. Finish character creation when prompted. New players ride the horse-drawn wagons to Helgen and dismount into the shared world. Returning parties use **Continue campaign** to resume. A party with both new and returning players uses **Enter Skyrim**.
+Choose **Save and play** and wait at Skyrim's main menu for the campaign lobby. Invite your friends or play solo, then select **Ready up**. For a new party, the leader chooses **Start at Helgen**. On a server with the original opening enabled, wait for the fade onto the prisoner wagon. Hadvar opens character creation in the square after the ride. Returning players use **Continue campaign**. A party with both new and returning players uses **Enter Skyrim**. Keep the multiplayer profile and its saves together when transferring to another PC.
 
 ## Repair and removal
 
