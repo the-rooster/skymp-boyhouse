@@ -21,6 +21,7 @@ struct Lease
   std::string token, status = "idle", error;
   uint64_t generation = 0;
   ActorFactionsNative::Snapshot original;
+  Base acceptedBase;
   std::optional<uint64_t> revision;
   Target requested;
   std::shared_ptr<Attempt> attempt;
@@ -192,15 +193,21 @@ void Process(const std::shared_ptr<Lease>& lease)
                     lease->original.observed.end());
   const auto snapshot =
     ActorFactionsNative::Read(lease->original.identity, candidates);
-  // Application owns only the reference-local override layer. A changed
-  // immutable base invalidates its prior plan, but must not prevent cleanup
-  // from restoring original raw overrides against the CURRENT base/flags.
+  // Keep the original raw reference overrides for restoration. The native
+  // player may independently gain authored quest factions after the first
+  // snapshot, including after initial settlement.
+  const bool baseChanged = !restoring && snapshot.base != lease->acceptedBase;
   if (!restoring &&
-      (snapshot.base != lease->original.base ||
-       snapshot.unique != lease->original.unique ||
-       snapshot.player != lease->original.player))
+      (snapshot.unique != lease->original.unique ||
+       snapshot.player != lease->original.player ||
+       (baseChanged &&
+        !(snapshot.player && snapshot.unique && snapshot.identity.actorId == 0x14 &&
+          snapshot.identity.baseId == 7 &&
+          IsRequestedPlayerBaseGrowth(lease->acceptedBase, snapshot.base, requested)))))
     throw std::runtime_error(
       "Actor faction immutable base changed during lease");
+  if (baseChanged)
+    lease->acceptedBase = snapshot.base;
 
   if (validateOnly) {
     if (!Matches(snapshot.base, snapshot.rows, snapshot.player, requested))
@@ -210,7 +217,10 @@ void Process(const std::shared_ptr<Lease>& lease)
     if (!loading && Current(lease) && lease->status == "settled" &&
         lease->revision == revision) {
       lease->validateRequested = false;
-      lease->verifiedUpdate = snapshot.update;
+      if (baseChanged)
+        lease->status = "queued"; // Reobserve the new layer on two fresh updates.
+      else
+        lease->verifiedUpdate = snapshot.update;
     }
     return;
   }
@@ -226,6 +236,8 @@ void Process(const std::shared_ptr<Lease>& lease)
     std::lock_guard lock(mutex);
     if (loading || !Current(lease) || lease->attempt != attempt)
       return;
+    if (baseChanged)
+      attempt->observations.Reset(snapshot.update);
     if (attempt->observations.Match(snapshot.update)) {
       lease->uncertain = false;
       lease->attempt.reset();
@@ -342,6 +354,7 @@ Napi::Value Begin(const Napi::CallbackInfo& info)
   }
   SkyrimPlatform::GetSingleton()->RunOnGameThreadAndWait([&] {
     lease->original = ActorFactionsNative::Read(ActorFactionsNative::Bind(id));
+    lease->acceptedBase = lease->original.base;
   });
   {
     std::lock_guard lock(mutex);

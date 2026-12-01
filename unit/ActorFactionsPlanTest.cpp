@@ -95,3 +95,39 @@ TEST_CASE("Faction settlement requires two distinct updates after dispatch",
   REQUIRE_FALSE(evidence.Match(201));
   REQUIRE(evidence.Match(202));
 }
+
+TEST_CASE("Player startup faction grants can arrive during or after settlement",
+          "[ActorFactionsPlan]")
+{
+  const Base vanilla{ { 1, 0, false } };
+  const Base first{ { 2, 0, false }, { 1, 0, false } };
+  const Base last{ { 1, 0, false }, { 2, 0, false }, { 3, 0, false } };
+  const Target target{ { 1, 0, true }, { 2, 0, true }, { 3, 0, true } };
+  const Rows raw = Plan(vanilla, {}, true, target);
+  Observations observations;
+  observations.Reset(10);
+  REQUIRE_FALSE(observations.Match(11));
+  REQUIRE(IsRequestedPlayerBaseGrowth(vanilla, first, target));
+  REQUIRE(Matches(first, raw, true, target));
+  observations.Reset(12);
+  REQUIRE_FALSE(observations.Match(12));
+  REQUIRE_FALSE(observations.Match(13));
+  REQUIRE(observations.Match(14));
+
+  REQUIRE(IsRequestedPlayerBaseGrowth(first, last, target));
+  REQUIRE(Matches(last, raw, true, target));
+  REQUIRE(Plan(last, raw, true, target) == raw);
+  REQUIRE_FALSE(IsRequestedPlayerBaseGrowth(last, first, target));
+  REQUIRE_FALSE(IsRequestedPlayerBaseGrowth(vanilla, first, { { 1, 0, true } }));
+  REQUIRE_FALSE(IsRequestedPlayerBaseGrowth(vanilla, first, { { 2, -1, false } }));
+  REQUIRE_FALSE(IsRequestedPlayerBaseGrowth(vanilla, first, { { 2, 1, true } }));
+  auto changed = last;
+  changed[0].rank = 1;
+  REQUIRE_FALSE(IsRequestedPlayerBaseGrowth(first, changed, target));
+  changed = last;
+  changed[2].playerExpelled = true;
+  REQUIRE_FALSE(IsRequestedPlayerBaseGrowth(first, changed, target));
+  // Restoration releases only the original per-reference layer. Original
+  // factions granted by the quests remain visible after it is released.
+  REQUIRE(Matches(last, {}, true, target));
+}

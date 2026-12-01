@@ -142,6 +142,32 @@ inline bool Matches(const Base& base, const Rows& rows, bool player,
 {
   return !FirstMismatch(base, rows, player, target);
 }
+
+// Started Skyrim quests can add factions to the player's unique NPC base
+// after spawn. Accept only additions that independently confer precisely the
+// requested membership. Every previously observed base entry must survive.
+inline bool IsRequestedPlayerBaseGrowth(const Base& previous, const Base& next,
+                                        const Target& target)
+{
+  if (next.size() <= previous.size())
+    return false;
+  std::map<uint32_t, BaseRow> remaining;
+  for (const auto& row : next)
+    remaining.emplace(row.factionId, row);
+  for (const auto& row : previous) {
+    auto found = remaining.find(row.factionId);
+    if (found == remaining.end() || found->second != row)
+      return false;
+    remaining.erase(found);
+  }
+  for (const auto& row : target)
+    if (auto found = remaining.find(row.factionId); found != remaining.end() &&
+        row.isMember && row.rank >= 0 && row.rank == found->second.rank &&
+        !found->second.playerExpelled)
+      remaining.erase(found);
+  return remaining.empty();
+}
+
 inline Rows Plan(const Base& base, const Rows& current, bool player,
                  const Target& target)
 {
