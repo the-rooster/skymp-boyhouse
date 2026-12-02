@@ -108,3 +108,68 @@ TEST_CASE(
   partOne.worldState.defaultSetting.overriden = true;
   REQUIRE_NOTHROW(partOne.worldState.GetFormAt<MpActor>(cowId));
 }
+
+TEST_CASE("Shared population loads every winning placed actor in the game masters",
+          "[NpcExists][SharedPopulation][espm]")
+{
+  auto& world = GetPartOne().worldState;
+  world.npcEnabled = true;
+  // Exercise the normal loader without also loading nine neighboring chunks per
+  // lookup. The visibility test below uses real subscriptions.
+  WorldState::RestorationScope restore(world);
+  const auto& browser = world.GetEspm().GetBrowser();
+  size_t count = 0;
+  for (const auto& placement : browser.GetDistinctRecordsByType("REFR")) {
+    if (placement.rec->GetType() != "ACHR" || placement.rec->IsDeleted())
+      continue;
+    const auto id = placement.ToGlobalId(placement.rec->GetId());
+    if (browser.LookupById(id).rec != placement.rec)
+      continue;
+    const auto actor = espm::Convert<espm::ACHR>(placement.rec);
+    const auto data = actor->GetData(world.GetEspmCache());
+    if (!data.loc)
+      continue;
+    CAPTURE(id);
+    auto& loaded = world.GetFormAt<MpActor>(id);
+    REQUIRE(loaded.GetBaseId() == placement.ToGlobalId(data.baseId));
+    REQUIRE(loaded.IsDead() == actor->StartsDead());
+    ++count;
+  }
+  REQUIRE(count > 10000);
+}
+
+TEST_CASE("Named residents, authored corpses and quest-gated actors retain their starting states",
+          "[NpcExists][SharedPopulation][espm]")
+{
+  auto& part = GetPartOne();
+  auto& world = part.worldState;
+  world.npcEnabled = true;
+  auto& resident = world.GetFormAt<MpActor>(0x1a6a4); // Nazeem
+  REQUIRE_FALSE(resident.IsDisabled());
+  auto& corpse = world.GetFormAt<MpActor>(0x2fb40);
+  REQUIRE(corpse.IsDead());
+  REQUIRE(corpse.GetActorValues().healthPercentage == 0.f);
+  corpse.RespawnWithDelay();
+  REQUIRE_FALSE(corpse.IsRespawning());
+  REQUIRE(world.GetFormAt<MpActor>(0xd2b17).IsDisabled()); // Tova's quest corpse
+  REQUIRE_FALSE(world.GetFormAt<MpActor>(0x3e4c0).IsDisabled()); // enabled parent
+
+  const uint32_t player = 0xff000000;
+  DoConnect(part, 0);
+  part.CreateActor(player, resident.GetPos(), 0,
+                   resident.GetCellOrWorld().ToFormId(world.espmFiles));
+  part.SetUserActor(0, player);
+  auto& me = world.GetFormAt<MpActor>(player);
+  const uint64_t wireId = 0x100000000ull + resident.GetFormId();
+  REQUIRE(std::any_of(part.Messages().begin(), part.Messages().end(), [&](auto& msg) {
+    return msg.j.value("refrId", uint64_t{0}) == wireId;
+  }));
+  auto& essential = world.GetFormAt<MpActor>(0x1a69a); // Ysolda
+  essential.Kill(&me);
+  REQUIRE_FALSE(essential.IsDead());
+  auto& protectedNpc = world.GetFormAt<MpActor>(0x19e19); // Atub
+  protectedNpc.Kill(&resident);
+  REQUIRE_FALSE(protectedNpc.IsDead());
+  protectedNpc.Kill(&me);
+  REQUIRE(protectedNpc.IsDead());
+}

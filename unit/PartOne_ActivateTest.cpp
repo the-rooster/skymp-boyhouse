@@ -34,7 +34,6 @@ PartOne& GetPartOne()
     std::make_shared<DirectoryScriptStorage>(TEST_PEX_DIR));
   instance->AttachEspm(&GetEspmLoader());
 
-  instance->worldState.bannedEspmCharacterRaceIds.clear();
 
   static std::vector<std::shared_ptr<PartOne>> g_partOneInstances;
   g_partOneInstances.push_back(instance);

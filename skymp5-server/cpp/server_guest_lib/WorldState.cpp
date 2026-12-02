@@ -3,9 +3,7 @@
 #include "CampaignMovement.h"
 #include "CampaignReferenceBinding.h"
 #include "CampaignReferenceFactory.h"
-#include "EvaluateTemplate.h"
 #include "FormCallbacks.h"
-#include "LeveledListUtils.h"
 #include "LocationalDataUtils.h"
 #include "MpActor.h"
 #include "MpChangeForms.h"
@@ -1321,6 +1319,44 @@ const std::shared_ptr<MpForm>& WorldState::LookupFormByIdNoLoad(
   return it->second;
 }
 
+// Read the winning placements without instantiating their enable parents:
+// loading a parent here could recursively attach this same actor.
+static bool InitiallyDisabledActor(const espm::CombineBrowser& browser,
+                                   uint32_t id,
+                                   espm::CompressedFieldsCache& cache)
+{
+  std::unordered_set<uint32_t> visited;
+  bool inverted = false;
+  for (;;) {
+    const auto placement = browser.LookupById(id);
+    if (!placement.rec || placement.rec->IsDeleted())
+      return true;
+    uint32_t parent = 0;
+    bool linked = false, opposite = false, valid = true;
+    espm::RecordHeaderAccess::IterateFields(placement.rec,
+      [&](const char* tag, uint32_t size, const char* bytes) {
+        if (std::memcmp(tag, "XESP", 4))
+          return;
+        if (linked || size != 8) {
+          valid = false;
+          return;
+        }
+        linked = true;
+        std::memcpy(&parent, bytes, sizeof(parent));
+        opposite = (bytes[4] & 1) != 0;
+      }, cache);
+    if (!valid)
+      return true;
+    if (!linked)
+      return inverted != bool(placement.rec->GetFlags() & espm::RecordFlags::InitiallyDisabled);
+    parent = placement.ToGlobalId(parent);
+    if (!parent || !visited.insert(parent).second)
+      return true;
+    inverted ^= opposite;
+    id = parent;
+  }
+}
+
 bool WorldState::AttachEspmRecord(const espm::CombineBrowser& br,
                                   const espm::RecordHeader* record,
                                   const espm::IdMapping& mapping,
@@ -1364,39 +1400,10 @@ bool WorldState::AttachEspmRecord(const espm::CombineBrowser& br,
     return false;
   }
 
-  bool startsDead = false;
-  if (isNpc) {
-    auto* achr = reinterpret_cast<const espm::ACHR*>(record);
-    startsDead = achr->StartsDead();
-    if (startsDead) {
-      if (optionalOutTrace) {
-        *optionalOutTrace << fmt::format(
-          "AttachEspmRecord - the server skips dead actors\n");
-      }
-      return false; // TODO: Load dead references
-    }
-  }
-
-  // TODO: Load disabled references
-  enum
-  {
-    InitiallyDisabled = 0x800,
-    DeletedRecord = 0x20
-  };
-
-  if (refr->GetFlags() & InitiallyDisabled) {
-    if (optionalOutTrace) {
-      *optionalOutTrace << fmt::format(
-        "AttachEspmRecord - the server skips initially disabled references\n");
-    }
-    return false;
-  }
-
-  if (refr->GetFlags() & DeletedRecord) {
-    if (optionalOutTrace) {
-      *optionalOutTrace << fmt::format(
-        "AttachEspmRecord - the server skips deleted references\n");
-    }
+  if (refr->IsDeleted() ||
+      (!isNpc && (refr->GetFlags() & espm::RecordFlags::InitiallyDisabled))) {
+    if (optionalOutTrace)
+      *optionalOutTrace << "Deleted or initially disabled reference" << std::endl;
     return false;
   }
 
@@ -1419,75 +1426,6 @@ bool WorldState::AttachEspmRecord(const espm::CombineBrowser& br,
           << fmt::format("Skip NPC loading, it is not allowed. refrId {:#x}",
                          formId)
           << std::endl;
-      }
-      return false;
-    }
-    auto npcData =
-      reinterpret_cast<const espm::NPC_*>(base.rec)->GetData(cache);
-
-    if (npcData.isEssential || npcData.isProtected || npcData.isUnique) {
-      if (optionalOutTrace) {
-        *optionalOutTrace << fmt::format("Skip NPC due to its flags")
-                          << std::endl;
-      }
-      return false;
-    }
-
-    enum class ListType : uint32_t
-    {
-      CrimeFactionsList = 0x26953
-    };
-
-    auto factionBaseId = static_cast<std::underlying_type_t<ListType>>(
-      ListType::CrimeFactionsList);
-    espm::LookupResult res = br.LookupById(factionBaseId);
-    auto* formList = reinterpret_cast<const espm::FLST*>(res.rec);
-    std::vector<uint32_t> factionFormIds = formList->GetData(cache).formIds;
-    for (auto& formId : factionFormIds) {
-      formId = res.ToGlobalId(formId);
-    }
-
-    for (auto fact : npcData.factions) {
-      auto it = std::find(factionFormIds.begin(), factionFormIds.end(),
-                          base.ToGlobalId(fact.formId));
-      if (it != factionFormIds.end()) {
-        logger->info("Skipping actor {:#x} because it's in faction {:#x}",
-                     record->GetId(), *it);
-        if (optionalOutTrace) {
-          *optionalOutTrace << fmt::format("Skip NPC due to faction")
-                            << std::endl;
-        }
-        return false;
-      }
-    }
-
-    const int kPcLevel = 0; // Shouldn't mean much to races
-
-    // May be not exact the same template chain as it would be in MpActor
-    // but it's ok for this check
-    std::vector<uint32_t> evaluateChainResult =
-      LeveledListUtils::EvaluateTemplateChain(br, base, kPcLevel);
-    std::vector<FormDesc> templateChain(evaluateChainResult.size());
-    std::transform(evaluateChainResult.begin(), evaluateChainResult.end(),
-                   templateChain.begin(), [&](uint32_t formId) {
-                     return FormDesc::FromFormId(formId, this->espmFiles);
-                   });
-
-    uint32_t race = EvaluateTemplate<espm::NPC_::UseTraits>(
-      this, baseId, templateChain,
-      [&](const auto& npcLookupResult, const auto& npcData) {
-        return npcLookupResult.ToGlobalId(npcData.race);
-      });
-
-    bool isBanned = std::find(bannedEspmCharacterRaceIds.begin(),
-                              bannedEspmCharacterRaceIds.end(),
-                              race) != bannedEspmCharacterRaceIds.end();
-    if (isBanned) {
-      logger->info("Skipping actor {:#x} because it has banned race {:#x}",
-                   record->GetId(), race);
-      if (optionalOutTrace) {
-        *optionalOutTrace << fmt::format("Skip NPC due to banned race")
-                          << std::endl;
       }
       return false;
     }
@@ -1600,8 +1538,16 @@ bool WorldState::AttachEspmRecord(const espm::CombineBrowser& br,
                                      formCallbacksFactory(), baseId,
                                      typeStr.data(), primitiveBoundsDiv2));
   } else {
-    form.reset(
-      new MpActor(formLocationalData, formCallbacksFactory(), baseId));
+    auto actor = std::make_unique<MpActor>(formLocationalData, formCallbacksFactory(), baseId);
+    const bool disabled = InitiallyDisabledActor(br, formId, cache);
+    const bool dead = reinterpret_cast<const espm::ACHR*>(record)->StartsDead();
+    actor->EditChangeForm([&](MpChangeForm& state) {
+      state.isDisabled = disabled;
+      state.isDead = dead;
+      if (dead)
+        state.actorValues.healthPercentage = 0.f;
+    }, ChangeFormGuard::Mode::NoRequestSave);
+    form = std::move(actor);
   }
   AddForm(std::move(form), formId, true, changeForm);
 
@@ -1618,6 +1564,11 @@ bool WorldState::LoadForm(uint32_t formId, std::stringstream* optionalOutTrace)
 {
   ANTIGO_CONTEXT_INIT(ctx);
   ctx.AddUnsigned(formId);
+
+  // A direct lookup and cell scans can reach the same winning placement.
+  // Keep the existing actor, its network index and its current state.
+  if (forms.contains(formId))
+    return true;
 
   auto& br = GetEspm().GetBrowser();
 

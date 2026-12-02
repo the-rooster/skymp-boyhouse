@@ -8,7 +8,9 @@ The home LAN campaign uses UDP `192.168.1.94:17787` and an HTTP manifest on port
 
 ### Shared-world NPCs
 
-Set `npcEnabled` to `true` in the persistent server's `server-settings.json` to load placed NPCs from the game masters. Boyhouse enables it for interiors and exteriors. SkyMP's loader still filters essential, protected and unique NPCs, along with certain factions and races. The native opening described below runs its own AI.
+Set `npcEnabled` to `true` in the persistent server's `server-settings.json` to load placed NPCs from the game masters. Boyhouse enables it for interiors and exteriors. The loader includes named, unique, essential and protected residents, city faction members, creatures and enemies. It uses each winning placement and its enable-parent chain to determine initial visibility. Placed corpses start dead. Campaign copies keep their instance identity, and deleted placements stay absent. Essential NPCs survive lethal combat damage, and protected NPCs can be killed by players. The native opening described below runs its own AI.
+
+With the five installed masters, the server loaded all 12,850 nondeleted actor placements. An independent read of the winning records matched each actor's initial visibility and death state, including 3,170 initially hidden placements. The native `[SharedPopulation]` tests cover the full placement list and lethal damage rules. The network test in `misc/boyhouse/shared-npc-population-smoke.cjs` verifies that two shared-world clients and a late joiner receive one Nazeem each, while a client in another phase receives none.
 
 For a loaded shared NPC, each subscribed player in the same phase receives the server's health update after a hit. Entering or reloading that area also includes the NPC's current health. The regression test in `misc/boyhouse/shared-npc-health-smoke.cjs` checks two observers and a player in a separate phase, both before and after an AI host takes over. A separate test with two Windows UDP clients received an attack animation event and the NPC's look-at coordinates. Those coordinates do not identify which player the NPC selected as its combat target.
 

@@ -63,6 +63,7 @@ struct MpActor::Impl
   uint32_t snippetIndex = 0;
   uint32_t respawnTimerIndex = 0;
   bool isRespawning = false;
+  bool startsDead = false;
   bool isBlockActive = false;
   std::chrono::steady_clock::time_point lastAttributesUpdateTimePoint;
   std::vector<std::pair<uint32_t, std::chrono::steady_clock::time_point>>
@@ -763,6 +764,8 @@ void MpActor::ApplyChangeForm(const MpChangeForm& newChangeForm)
                                      Mode::NoRequestSave);
         if (changeForm.dynamicFields.GetValueDump("private.boyhouse.nativeHelgenBaseValues") == "null")
           changeForm.actorValues = GetBaseValues();
+        if (changeForm.isDead)
+          changeForm.actorValues.healthPercentage = 0.f;
         // Imported players have separate permanent base values. Their saved
         // current values, including damage and active effects, survive reload.
       }
@@ -853,6 +856,19 @@ void MpActor::RejectAllSnippets(const char* reason)
     pending.push_back(index);
   for (auto index : pending)
     RejectSnippet(index, reason);
+}
+
+static bool SurvivesLethalDamage(MpActor& actor, MpActor* aggressor)
+{
+  auto world = actor.GetParent();
+  if (!world || !world->HasEspm() || !actor.IsEspmForm())
+    return false;
+  const auto base = world->GetEspm().GetBrowser().LookupById(actor.GetBaseId());
+  const auto npc = espm::Convert<espm::NPC_>(base.rec);
+  if (!npc)
+    return false;
+  const auto data = npc->GetData(world->GetEspmCache());
+  return data.isEssential || (data.isProtected && !(aggressor && aggressor->IsCreatedAsPlayer()));
 }
 
 void MpActor::SetPercentage(espm::ActorValue av, float percentage)
@@ -974,8 +990,11 @@ void MpActor::NetSetPercentages(
   const ActorValues& actorValues, MpActor* aggressor,
   const std::optional<std::vector<espm::ActorValue>>& avFilter)
 {
-  NetSendChangeValues(actorValues, avFilter);
-  SetPercentages(actorValues, aggressor);
+  auto effective = actorValues;
+  if (effective.healthPercentage <= 0.f && SurvivesLethalDamage(*this, aggressor))
+    effective.healthPercentage = 0.01f;
+  NetSendChangeValues(effective, avFilter);
+  SetPercentages(effective, aggressor);
 }
 
 std::chrono::steady_clock::time_point
@@ -1543,6 +1562,11 @@ void MpActor::Init(WorldState* worldState, uint32_t formId, bool hasChangeForm)
 
   if (worldState->HasEspm()) {
     auto& espm = worldState->GetEspm();
+    if (IsEspmForm()) {
+      const auto placed = espm.GetBrowser().LookupById(formId);
+      if (auto achr = espm::Convert<espm::ACHR>(placed.rec))
+        pImpl->startsDead = achr->StartsDead();
+    }
     EnsureTemplateChainEvaluated(espm);
     EnsureBaseContainerAdded(espm); // template chain needed here
 
@@ -1555,6 +1579,10 @@ void MpActor::Kill(MpActor* killer, bool shouldTeleport)
 {
   if (GetDynamicFields().GetValueDump(CampaignReferenceBinding::kProperty) != "null")
     throw std::runtime_error("Private actor death and reset require a campaign transaction");
+  if (SurvivesLethalDamage(*this, killer)) {
+    SetPercentage(espm::ActorValue::Health, 0.01f);
+    return;
+  }
   if (shouldTeleport)
     RequireActorPositionMutation(*this);
   spdlog::trace("MpActor::Kill {:x} - killer is {:x}", GetFormId(),
@@ -1584,7 +1612,7 @@ void MpActor::RespawnWithDelay(bool shouldTeleport)
   spdlog::trace("MpActor::RespawnWithDelay {:x} - isRespawning: {}",
                 GetFormId(), pImpl->isRespawning);
 
-  if (pImpl->isRespawning) {
+  if (pImpl->isRespawning || pImpl->startsDead) {
     return;
   }
   if (shouldTeleport)
