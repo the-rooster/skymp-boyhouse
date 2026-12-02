@@ -407,6 +407,8 @@ void MpActor::VisitProperties(CreateActorMessage& message,
   if (mode == VisitPropertiesMode::All) {
     baseActorValues.VisitBaseActorValuesAndPercentages(baseActorValues,
                                                        changeForm, message);
+  } else if (!IsCreatedAsPlayer()) {
+    message.props.healthPercentage = changeForm.actorValues.healthPercentage;
   }
 
   message.props.learnedSpells = changeForm.learnedSpells.GetLearnedSpells();
@@ -953,7 +955,17 @@ void MpActor::NetSendChangeValues(
     if (GetDynamicFields().GetValueDump(CampaignReferenceBinding::kProperty) !=
         "null")
       SendToCampaignObservers(*this, message);
-    else
+    else if (!IsCreatedAsPlayer() && message.data.health) {
+      // A placed NPC can take damage before anyone has claimed its AI.
+      // Every subscribed player needs that hit, including during host handoff.
+      ChangeValuesMessage health;
+      health.idx = message.idx;
+      health.data.health = message.data.health;
+      SendToCampaignObservers(*this, health);
+      message.data.health.reset();
+      if (message.data.magicka || message.data.stamina)
+        GetActorToSendTo().SendToUser(message, true);
+    } else
       GetActorToSendTo().SendToUser(message, true);
   }
 }

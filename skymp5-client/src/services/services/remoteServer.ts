@@ -440,7 +440,7 @@ export class RemoteServer extends ClientListener {
         isBlocking: false,
         isWeapDrawn: false,
         isDead: false,
-        healthPercentage: 1.0,
+        healthPercentage: msg.props?.healthPercentage ?? 1.0,
         speed: 0,
       };
     }
@@ -562,6 +562,11 @@ export class RemoteServer extends ClientListener {
     }
 
     form.movement = typeof form.isDead === 'boolean' ? { ...msg.data, isDead: form.isDead } : msg.data;
+    // NPC health from a server baseline continues through reliable value updates.
+    // A host may sample its local animation before the damage packet arrives.
+    if (!form.isMyClone && typeof form.healthPercentage === 'number') {
+      form.movement = { ...form.movement, healthPercentage: form.healthPercentage };
+    }
     if (!form.numMovementChanges) {
       form.numMovementChanges = 0;
     }
@@ -736,6 +741,12 @@ export class RemoteServer extends ClientListener {
   private onChangeValuesMessage(event: ConnectionMessage<ChangeValuesMessage>): void {
     const idx = event.message.idx, values = { ...event.message.data }, current = this.captureActor(idx);
     if (!current()) return;
+    const form = this.worldModel.forms[this.getIdManager().getId(idx)];
+    const npcMovement = form && !form.isMyClone && typeof form.healthPercentage === 'number' ? form.movement : undefined;
+    if (form && npcMovement && typeof values.health === 'number' && Number.isFinite(values.health)) {
+      form.healthPercentage = values.health;
+      npcMovement.healthPercentage = values.health;
+    }
     if (this.actorValueApplications.size >= 4096) {
       this.getActorValueApplicationProgress();
       if (this.actorValueApplications.size >= 4096) throw Error('Too many pending actor-value applications');
@@ -753,6 +764,10 @@ export class RemoteServer extends ClientListener {
         const refr = id === this.getMyActorIndex() ? Game.getPlayer() : getObjectReference(id);
         const ac = Actor.from(refr);
         if (!current()) return;
+        if (!ac && npcMovement && Number.isFinite(values.health) && values.magicka === undefined && values.stamina === undefined) {
+          // The view will initialize the body from its model when it streams in.
+          return;
+        }
         if (!ac) throw Error('Actor-value target is unavailable');
         for (const name of ['health', 'stamina', 'magicka'] as const) {
           if (!current()) return;

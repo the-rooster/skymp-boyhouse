@@ -38,6 +38,26 @@ for (const inProps of [false, true]) test(`initial corpse state from ${inProps ?
   assert.equal(model.movement.isDead, false); assert.equal(model.isDead, false);
 });
 
+test('a wounded shared NPC retains its health across stream-in, hits and stale movement', () => {
+  const f = fixture(), message = create(7, 0x10002e2fa, false);
+  message.props.healthPercentage = 0.75;
+  f.create(message);
+  const form = f.server.getWorldModel().forms[0];
+  assert.equal(form.movement.healthPercentage, 0.75);
+  f.actorAvailable(false);
+  f.event('changeValuesMessage', { idx: 7, data: { health: 0.4 } });
+  f.update();
+  const stale = { ...form.movement, healthPercentage: 1 };
+  f.event('updateMovementMessage', { idx: 7, data: stale });
+  assert.equal(form.movement.healthPercentage, 0.4);
+  assert.equal(stale.healthPercentage, 1);
+  f.actorAvailable(true);
+  f.event('changeValuesMessage', { idx: 7, data: { health: 0 } });
+  f.update();
+  assert.equal(form.movement.healthPercentage, 0);
+  assert.ok(f.calls.some(call => call[0] === 'value' && call[2] === 'health' && call[3] === 0));
+});
+
 function fixture(storage = {}, corpse = false) {
   const events = new EventEmitter(), emitter = new EventEmitter(), calls = [], ragdolls = [], guards = [];
   let connected = true, platformLoad = false, handle = 20, frame = 0, menu = false, now = 10000;
