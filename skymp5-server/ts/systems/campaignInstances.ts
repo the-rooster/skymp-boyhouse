@@ -3,6 +3,7 @@ import { Settings } from "../settings";
 import { System, SystemContext, Content } from "./system";
 import { CampaignLobby, launchLobbyParty } from "../campaign/campaignLobby";
 import { PartyInstances } from "../campaign/partyInstances";
+import { partyMenuState } from "../campaign/partyMenuState";
 import { loadSceneTimingIndex } from "../campaign/sceneTimingIndex";
 import { playTimedScene } from "../campaign/sceneDialogueClock";
 import { CampaignSceneDialogue } from "../campaign/sceneDialogue";
@@ -459,11 +460,24 @@ export class CampaignInstances implements System {
     this.playerDialogue?.poll();
   }
 
-  private sendState(actor: number, ctx: SystemContext): void {
+  private sendState(actor: number, ctx: SystemContext, departed?: number): void {
     const user = ctx.svr.getUserByActor(actor);
     if (ctx.svr.isConnected(user)) ctx.svr.sendCustomPacket(user, JSON.stringify({
-      customPacketType: "boyhouse.instance", state: this.authority?.snapshot(actor),
+      customPacketType: "boyhouse.instance", state: this.authority?.snapshot(actor), party: this.partyMenu(actor, ctx, departed),
     }));
+  }
+
+  // Names for the in-game party menu. Console clients ignore this field.
+  // A disconnecting character is still listed online while its user detaches.
+  private partyMenu(actor: number, ctx: SystemContext, departed?: number): unknown {
+    if (!this.authority) return undefined;
+    try {
+      const online = ((ctx.svr as any).get(0, "onlinePlayers") as number[]).filter(id => id !== departed);
+      return partyMenuState(this.authority, actor, online, (id: number) => ctx.svr.getActorName(id));
+    } catch (error) {
+      console.error("Unable to describe the party menu", actor, error);
+      return undefined;
+    }
   }
 
   customPacket(userId: number, type: string, content: Content, ctx: SystemContext): void {
@@ -511,12 +525,13 @@ export class CampaignInstances implements System {
         default: throw new Error("Unknown instance action");
       }
       succeeded = true;
-      reply({ ok: true, state: this.authority.snapshot(actor) });
+      reply({ ok: true, state: this.authority.snapshot(actor), party: this.partyMenu(actor, ctx) });
     } catch (error) {
       // After quarantine, the original socket can no longer receive a framed action reply.
       if (content.action === "enter" && ctx.svr.getUserActor(userId) !== actor)
         console.error("Campaign phase entry detached the character", { userId, actor }, error);
-      reply({ ok: false, error: error instanceof Error ? error.message : "Instance action failed" });
+      reply({ ok: false, error: error instanceof Error ? error.message : "Instance action failed",
+        ...(ctx.svr.getUserActor(userId) === actor ? { party: this.partyMenu(actor, ctx) } : {}) });
     }
     // Failure after native admission can revoke this character's visitors too.
     // Notify both previous and current party members after either outcome.
@@ -539,7 +554,7 @@ export class CampaignInstances implements System {
       catch (error) { console.error("Wagon arrival disconnect recovery pending",actor,error); }
       const members = this.authority.snapshot(actor).members;
       this.authority.leave(actor);
-      for (const member of members) if (member !== actor) this.sendState(member, ctx);
+      for (const member of members) if (member !== actor) this.sendState(member, ctx, actor);
     }
   }
 }

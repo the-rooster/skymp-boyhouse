@@ -6,6 +6,10 @@ Experimental work on personal campaigns in a shared Skyrim world. Upstream basel
 
 The home LAN campaign uses UDP `192.168.1.94:17787` and an HTTP manifest on port `17788`. After authentication, invite friends in the campaign lobby and choose **Ready up**. The leader chooses **Start at Helgen** for new characters, **Continue campaign** for returning characters, or **Enter Skyrim** for a mixed party. Existing characters keep their saved progress.
 
+### In-game party menu
+
+Once you are in the world, press **F3** to open the party menu, and press F3 or Esc to close it. The menu lists every online player by name. If you are not in a party, or you lead one, you can invite players who are not in another party. An invitation appears in the menu with **Accept** and **Decline** and lasts 60 seconds. If the menu is closed, you also get a notification. A leader can remove members. **Leave party** returns a guest to their own campaign. A leader's **Disband party** returns every guest to their own campaign. To switch parties, leave your current party and accept the other leader's invitation. The menu shows whose campaign each party member is in. Party members follow each other through doors as before. Use the console commands below for registered outdoor areas. The menu sends the existing `boyhouse.instance` commands; the server checks every action. The checks are headless tests in `misc/boyhouse/campaignParty*.test.cjs` and `partyMenuState.test.cjs`; the menu has not been tested in a rendered Skyrim client.
+
 ### Shared-world NPCs
 
 Set `npcEnabled` to `true` in the persistent server's `server-settings.json` to load placed NPCs from the game masters. Boyhouse enables it for interiors and exteriors. The loader includes named, unique, essential and protected residents, city faction members, creatures and enemies. It uses each winning placement and its enable-parent chain to determine initial visibility. Placed corpses start dead. Campaign copies keep their instance identity, and deleted placements stay absent. Essential NPCs survive lethal combat damage, and protected NPCs can be killed by players. The native opening described below runs its own AI.
@@ -255,7 +259,7 @@ still starts with links to the build directory until its first verified snapshot
 Pure checks (Node 24 for native TypeScript stripping):
 
 ```sh
-node --test misc/boyhouse/partyInstances.test.cjs misc/boyhouse/instanceCommand.test.cjs
+node --test misc/boyhouse/partyInstances.test.cjs misc/boyhouse/instanceCommand.test.cjs misc/boyhouse/partyMenuState.test.cjs misc/boyhouse/campaignParty*.test.cjs
 python -m unittest discover -s misc/boyhouse -p 'test_*.py'
 python misc/boyhouse/quest_catalog.py --help
 ```

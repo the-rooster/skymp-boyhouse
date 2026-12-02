@@ -49,6 +49,7 @@ import { WorldCleanerService } from "./services/services/worldCleanerService";
 import { SweetTaffySkillMenuService } from "./services/services/sweetTaffySkillMenuService";
 import { LoadOrderVerificationService } from "./services/services/loadOrderVerificationService";
 import { CampaignLobbyService } from "./services/services/campaignLobbyService";
+import { CampaignPartyService } from "./services/services/campaignPartyService";
 import { BrowserService } from "./services/services/browserService";
 import { AuthService } from "./services/services/authService";
 import { NetInfoService } from "./services/services/netInfoService";
@@ -101,6 +102,7 @@ const main = () => {
       new LoadOrderVerificationService(sp, controller),
       new BrowserService(sp, controller),
       new CampaignLobbyService(sp, controller),
+      new CampaignPartyService(sp, controller),
       new AuthService(sp, controller),
       new NetInfoService(sp, controller),
       new AnimDebugService(sp, controller),

@@ -27,7 +27,9 @@ export class ConsoleCommandsService extends ClientListener {
             try {
                 const content = JSON.parse(event.message.contentJsonDump);
                 if (content?.customPacketType === "boyhouse.instance") {
-                    this.sp.printConsole(`[Boyhouse] ${JSON.stringify(content)}`);
+                    // The party menu's roster is too long for a console line.
+                    const { party: _party, ...printed } = content;
+                    this.sp.printConsole(`[Boyhouse] ${JSON.stringify(printed)}`);
                 }
             } catch { /* Other services handle their own packet formats. */ }
         });

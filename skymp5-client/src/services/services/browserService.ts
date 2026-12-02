@@ -11,6 +11,7 @@ const focusEventString = `window.dispatchEvent(new CustomEvent('skymp5-client:br
 
 export class BrowserService extends ClientListener {
   private lobbyOpen = false;
+  private partyMenuOpen = false;
 
   constructor(private sp: Sp, private controller: CombinedController) {
     super();
@@ -23,6 +24,12 @@ export class BrowserService extends ClientListener {
       this.sp.browser.setVisible(open || this.badMenusOpen.size === 0);
       this.sp.browser.setFocused(open);
     });
+    this.controller.emitter.on("partyMenuChanged", open => {
+      this.partyMenuOpen = open;
+      this.sp.browser.setVisible(open || this.lobbyOpen || this.badMenusOpen.size === 0);
+      this.sp.browser.setFocused(open || this.lobbyOpen);
+      this.sp.browser.executeJavaScript(open ? focusEventString : unfocusEventString);
+    });
     this.controller.once("update", () => this.onceUpdate());
     this.controller.on("browserMessage", (e) => this.onBrowserMessage(e));
     this.controller.on("menuOpen", (e) => this.onMenuOpen(e));
@@ -31,7 +38,8 @@ export class BrowserService extends ClientListener {
 
   // TODO: keycodes should be configurable
   private onQueryKeyCodeBindings(e: QueryKeyCodeBindings) {
-    if (this.lobbyOpen || this.sp.storage?.boyhouseNativeHelgenActive === true) return;
+    // The party menu handles its own hotkey and Escape while it owns focus.
+    if (this.lobbyOpen || this.partyMenuOpen || this.sp.storage?.boyhouseNativeHelgenActive === true) return;
     if (e.isDown([DxScanCode.F1])) {
       FormView.isDisplayingNicknames = !FormView.isDisplayingNicknames;
     }
@@ -59,6 +67,11 @@ export class BrowserService extends ClientListener {
     }
   }
 
+  // Modal overlays need the HUD without the lobby, a game menu or the native opening.
+  public canOpenOverlay(): boolean {
+    return !this.lobbyOpen && this.badMenusOpen.size === 0 && this.sp.storage?.boyhouseNativeHelgenActive !== true;
+  }
+
   private onceUpdate() {
     this.sp.browser.setVisible(true);
   }
@@ -74,7 +87,7 @@ export class BrowserService extends ClientListener {
   private onMenuOpen(e: MenuOpenEvent) {
     if (this.isBadMenu(e.name)) {
       this.badMenusOpen.add(e.name);
-      if (!this.lobbyOpen) this.sp.browser.setVisible(false);
+      if (!this.lobbyOpen && !this.partyMenuOpen) this.sp.browser.setVisible(false);
     } else if (e.name === Menu.HUD) {
       this.sp.browser.setVisible(true);
     }
@@ -94,6 +107,10 @@ export class BrowserService extends ClientListener {
 
   private isBadMenu(menu: string) {
     return this.badMenus.includes(menu as Menu);
+  }
+
+  public isGameMenu(menu: string): boolean {
+    return this.isBadMenu(menu);
   }
 
   private badMenusOpen = new Set<string>();
