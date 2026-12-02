@@ -26,6 +26,39 @@ function Get-ManifestAddress([string]$Name, [int]$Port, [string]$Custom) {
     return ('http://{0}:{1}' -f $endpoint, ($Port + 1))
 }
 
+function Import-ProfileDisplay([string]$PrefsPath, [string]$SteamPrefsPath) {
+    if (![IO.File]::Exists($SteamPrefsPath)) { return }
+    $sectionPattern = '(?ims)^[ \t]*\[Display\][ \t]*(?=\r?$).*?(?=^[ \t]*\[|\z)'
+    try {
+        $source = [regex]::Match([IO.File]::ReadAllText($SteamPrefsPath), $sectionPattern).Value
+    } catch [IO.IOException] { return } catch [UnauthorizedAccessException] { return }
+
+    # Inherit the mode and size as one set. Incomplete Steam settings leave
+    # the known-good game template in place.
+    $values = @{}
+    foreach ($name in 'bFull Screen','bBorderless','iSize W','iSize H') {
+        $number = if ($name.StartsWith('b')) { '[01]' } else { '[1-9][0-9]{0,4}' }
+        $match = [regex]::Match($source, "(?im)^[ \t]*$name[ \t]*=[ \t]*($number)[ \t]*(?=\r?$)")
+        if (!$match.Success) { return }
+        $values[$name] = $match.Groups[1].Value
+    }
+
+    $reader = [IO.StreamReader]::new($PrefsPath, [Text.Encoding]::GetEncoding(28591), $true)
+    try {
+        $text = $reader.ReadToEnd()
+        $encoding = $reader.CurrentEncoding
+    } finally { $reader.Dispose() }
+    $section = [regex]::Match($text, $sectionPattern)
+    if (!$section.Success) { return }
+    $changed = $section.Value
+    foreach ($name in $values.Keys) {
+        $changed = [regex]::Replace($changed, "(?im)^([ \t]*$name[ \t]*=[ \t]*)[0-9]+", '${1}' + $values[$name])
+    }
+    if ($changed -cne $section.Value) {
+        Write-AtomicText $PrefsPath ($text.Remove($section.Index,$section.Length).Insert($section.Index,$changed)) $encoding
+    }
+}
+
 function Initialize-ProfileCreationNotice([string]$PrefsPath) {
     # On a fresh game the Anniversary offer can start downloading Creations
     # while the lobby is loading Skyrim. Mark that notice seen in this profile.
