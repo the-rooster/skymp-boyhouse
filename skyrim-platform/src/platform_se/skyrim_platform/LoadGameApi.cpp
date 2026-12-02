@@ -1,5 +1,6 @@
 #include "LoadGameApi.h"
 #include "LoadGame.h"
+#include <RE/C/CombatController.h>
 #include "NullPointerException.h"
 #include "savefile/SFChangeFormNPC.h"
 
@@ -172,6 +173,47 @@ public:
   }
   static RE::IMenu* Create() { return new NamingWaitMenu(); }
 };
+}
+
+// StartCombat enrolls the target in vanilla combat, but its target selector
+// can keep a different opponent. Mirror the party host on a live controller.
+Napi::Value LoadGameApi::SetNativeHelgenCombatTarget(const Napi::CallbackInfo& info)
+{
+  const auto failure = Napi::Boolean::New(info.Env(), false);
+  if (!REL::Module::IsAE() || REL::Module::get().version() != REL::Version(1, 7, 104, 0))
+    return failure;
+  auto checkedActor = [&](size_t index) -> RE::Actor* {
+    const auto id = NapiHelper::ExtractUInt32(info[index], "formId");
+    const auto handle = NapiHelper::ExtractUInt32(info[index + 1], "handle");
+    auto actor = RE::TESForm::LookupByID<RE::Actor>(id);
+    if (!actor || !handle || actor->GetHandle().native_handle() != handle ||
+        actor->IsDeleted() || actor->IsDead() || !actor->Is3DLoaded() ||
+        !actor->GetParentCell() || actor->GetParentCell()->GetFormID() != 0x5de24)
+      return nullptr;
+    return actor;
+  };
+  auto enemy = checkedActor(0);
+  auto target = checkedActor(2);
+  if (!enemy || !target || enemy == target || enemy->IsPlayerRef() || !enemy->IsInCombat() ||
+      enemy->GetFormID() == 0x2bf9e || enemy->GetFormID() == 0x2bfa2 ||
+      enemy->GetPosition().GetDistance(target->GetPosition()) > 2200.0f)
+    return failure;
+  if (!target->IsPlayerRef() && target->GetFormID() != 0x2bf9e && target->GetFormID() != 0x2bfa2 &&
+      !(target->GetFormID() >= 0xff000000 && target->GetActorBase() &&
+        target->GetActorBase()->GetFormID() >= 0xff000000))
+    return failure;
+  auto& data = enemy->GetActorRuntimeData();
+  auto controller = data.combatController;
+  if (!controller || controller->stoppedCombat || controller->inactive ||
+      controller->attackerHandle != enemy->GetHandle())
+    return failure;
+  const auto desired = target->GetHandle();
+  if (controller->targetHandle != desired) {
+    controller->previousTargetHandle = controller->targetHandle;
+    controller->targetHandle = desired;
+  }
+  data.currentCombatTarget = desired;
+  return Napi::Boolean::New(info.Env(), true);
 }
 
 Napi::Value LoadGameApi::ResolveNativeHelgenEnemy(const Napi::CallbackInfo& info)

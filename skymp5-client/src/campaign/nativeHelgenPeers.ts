@@ -10,7 +10,7 @@ export interface HelgenSample {
 export interface PartyMember { id: number; name: string; }
 interface Peer {
     name: string; slot: number; seq: number; seen: number; sample?: HelgenSample; appearance?: Appearance; armor?: number[];
-    reportedBody?:number; label?: number; anchor?: number; ref?: number; handle?: number; applied?: number; base?: number; collisionOff?:boolean; refreshAppearance?:boolean;
+    targetableUntil?:number; reportedBody?:number; label?: number; anchor?: number; ref?: number; handle?: number; applied?: number; base?: number; collisionOff?:boolean; refreshAppearance?:boolean;
 }
 const prisoners = [0x654f0, 0x654ef, 0x654ee];
 const vector = (v: unknown, max: number) => Array.isArray(v) && v.length === 3 &&
@@ -60,7 +60,7 @@ export class NativeHelgenPeers {
         this.retiring.clear(); this.extra?.forgetWorld();
         // A native load invalidates every previous reference handle.
         for (const p of Array.from(this.peers.values())) {
-            this.unlabel(p); p.ref = p.handle = p.applied = p.base = undefined; p.collisionOff = false; p.sample = undefined; p.seq = 0;
+            this.unlabel(p); p.ref = p.handle = p.applied = p.base = p.targetableUntil = undefined; p.collisionOff = false; p.sample = undefined; p.seq = 0;
         }
         this.restoreVisibility();
     }
@@ -93,14 +93,46 @@ export class NativeHelgenPeers {
         if (!p.ref || p.ref < 0xff000000 || !p.handle || this.sp.getReferenceHandle(p.ref) !== p.handle) return null;
         return this.sp.Actor.from(this.sp.Game.getFormEx(p.ref));
     }
+    combatMember(ref:number):number {
+        for (const [member,p] of Array.from(this.peers))
+            if (p.ref===ref && p.sample && Date.now()-p.seen<1500 && this.actor(p)) return member;
+        return 0;
+    }
+    combatBody(member:number):Actor|null {
+        const p=this.peers.get(member);
+        if (!p?.sample || p.sample.cell!==0x5de24 || p.sample.world!==0 || Date.now()-p.seen>=1500) return null;
+        const actor=this.actor(p);
+        if (!actor || !actor.is3DLoaded() || actor.isDead()) return null;
+        if (!p.targetableUntil) {
+            actor.setGhost(false);
+            actor.setPlayerTeammate(true,false);
+            this.sp.setCollision(actor.getFormID(),true);
+        }
+        p.targetableUntil=Date.now()+1500;
+        return actor;
+    }
+    private releaseTarget(p:Peer,actor:Actor):void {
+        if (!p.targetableUntil) return;
+        actor.setPlayerTeammate(false,false);
+        actor.setGhost(true);
+        this.sp.setCollision(actor.getFormID(),false);
+        p.targetableUntil=undefined;
+    }
+    releaseCombat():void {
+        for (const peer of Array.from(this.peers.values())) {
+            const actor=peer.targetableUntil && this.actor(peer);
+            if (actor) this.releaseTarget(peer,actor);
+        }
+    }
     private hide(p: Peer): void {
         this.unlabel(p);
         const actor = this.actor(p);
         if (actor) {
+            this.releaseTarget(p,actor);
             this.retiring.set(p.ref!,p.handle!);
             actor.clearKeepOffsetFromActor(); actor.disableNoWait(false); void actor.delete();
         }
-        p.ref = p.handle = p.applied = undefined; p.collisionOff = false;
+        p.ref = p.handle = p.applied = p.targetableUntil = undefined; p.collisionOff = false;
     }
     private label(p: Peer, ref: number): void {
         if (p.anchor === ref) return;
@@ -167,7 +199,9 @@ export class NativeHelgenPeers {
                 p.ref = actor.getFormID(); p.handle = this.sp.getReferenceHandle(p.ref);
                 if (p.ref < 0xff000000 || !p.handle) { actor.disableNoWait(false); void actor.delete(); continue; }
                 this.sp.writeLogs?.('BoyhouseProjection',String(Date.now()),'Created the named Helgen peer '+p.ref.toString(16)+' at original quest stage '+local.stage+'.');
-                // Passive visual replica. It cannot join fights or alter the authentic aliases.
+                // Keep peer bodies passive outside a witnessed combat target lease.
+                base.setEssential(true);
+                actor.setActorValue('AttackDamageMult',0);
                 actor.setGhost(true); actor.setRestrained(true); actor.blockActivation(true);
                 actor.setActorValue('Aggression',0); actor.setActorValue('Assistance',0);
                 actor.setPosition(sample.pos[0],sample.pos[1],sample.pos[2]);
@@ -178,9 +212,12 @@ export class NativeHelgenPeers {
                 }
                 p.applied = undefined;
             }
+            if (p.targetableUntil && (Date.now()>p.targetableUntil || local.cell!==0x5de24)) {
+                this.releaseTarget(p,actor);
+            }
             if (!actor.is3DLoaded()) { p.collisionOff = false; continue; }
             if (!p.collisionOff) {
-                (this.sp as Sp & {setCollision(id:number,on:boolean):void}).setCollision(actor.getFormID(),false);
+                this.sp.setCollision(actor.getFormID(),false);
                 p.collisionOff = true;
             }
             this.label(p,actor.getFormID());

@@ -22,6 +22,7 @@ export declare function getPlayerDialogueResponse(speaker: number, speakerHandle
 export declare function getSharedPlayerDialogueResponse(speaker: number, speakerHandle: number, topic: number, info: number, responseInfo: number, responseCount: number): string[]
 // Current-world engine identity; zero for absent/deleted references. Call on update.
 export declare function updateNativeHelgenVisuals(guestMask?:number):{status:string; seats:{index:number;x:number;y:number;visible:boolean}[]; horses:number[][]; carts:number[][]};
+export declare function setNativeHelgenCombatTarget(enemy:number, enemyHandle:number, target:number, targetHandle:number):boolean;
 export declare function resolveNativeHelgenEnemy(alias:number):number|undefined;
 export declare function setNativeHelgenNamingPause(pause:boolean):boolean;
 export declare function nativeHelgenMainMenu(start:boolean):boolean

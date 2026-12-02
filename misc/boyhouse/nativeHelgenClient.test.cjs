@@ -34,7 +34,7 @@ function fixture(){
   class MockPeers {
     frame(){}
     update(){calls.push(['peers']);} clear(){calls.push(['clear']);return true;}
-    receive(...args){calls.push(['peer',...args]);} forgetWorld(){} resetSequences(){}
+    receive(...args){calls.push(['peer',...args]);} forgetWorld(){} resetSequences(){} releaseCombat(){}
   }
   class Save {
     revision(){return String(calls.filter(c=>c[0]==='save').length);}
@@ -46,6 +46,7 @@ function fixture(){
     '../../campaign/nativeHelgenNaming':load('campaign/nativeHelgenNaming.ts',{},()=>now),
     '../../campaign/lobbyState':load('campaign/lobbyState.ts',{},()=>now),
     '../../campaign/nativeHelgenKeepSaves':load('campaign/nativeHelgenKeepSaves.ts',{},()=>now),
+    '../../campaign/nativeHelgenCombat':{NativeHelgenCombat:class { sample(){return [];} reset(){} update(){} }},
     '../../campaign/nativeHelgenAliasEncounter':{NativeHelgenAliasEncounter:class { update(){} forgetWorld(){} }},
     '../../campaign/nativeHelgenEncounter':{NativeHelgenEncounter:class { update(){} forgetWorld(){} }},
     '../../campaign/nativeHelgenCheckpoints':{NativeHelgenCheckpoints:Save,captureHelgenCharacter:()=>({actual:true})},
@@ -120,7 +121,7 @@ test('wrong peer sample, foreign world and branch never bind an authored role',(
 test('named peer keeps its own actor base across stream-out and clears dynamic identity on a native load',()=>{
   const forms=new Map(),collisions=[],removed=[],worn=[],labels=[];
   let next=0xff000100, bases=0;
-  const newBase=()=>{const id=next++;const b={type:'base',getFormID:()=>id};forms.set(id,b);++bases;return b;};
+  const newBase=()=>{const id=next++;const b={type:'base',getFormID:()=>id,setEssential(){}};forms.set(id,b);++bases;return b;};
   const clone=(base,count,persist,disabled)=>{
     assert.deepEqual([count,persist,disabled],[1,false,true]);
     const id=next++,a={type:'actor',handle:id,getFormID:()=>id,getBaseObject:()=>base,is3DLoaded:()=>true,

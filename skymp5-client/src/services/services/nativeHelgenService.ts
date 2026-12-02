@@ -1,6 +1,7 @@
 import { NativeHelgenKeepSaves } from '../../campaign/nativeHelgenKeepSaves';
 import { NativeHelgenNaming } from '../../campaign/nativeHelgenNaming';
 import { isLobbyState } from '../../campaign/lobbyState';
+import { NativeHelgenCombat } from '../../campaign/nativeHelgenCombat';
 import { NativeHelgenAliasEncounter } from '../../campaign/nativeHelgenAliasEncounter';
 import { NativeHelgenEncounter } from '../../campaign/nativeHelgenEncounter';
 import { NativeHelgenCheckpoints, captureHelgenCharacter } from '../../campaign/nativeHelgenCheckpoints';
@@ -13,7 +14,7 @@ import { ClientListener, CombinedController, Sp } from './clientListener';
 const channel = 'boyhouse.nativeHelgen';
 const key = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
 type Offer = {run:string; token:string; checkpointKey:string; self:number; leader:number; party:PartyMember[];
-    resume:boolean; checkpoint:number; overflow?:boolean; visualOverflow?:boolean; adoptionAck?:boolean; aliasEncounters?:boolean; namingHeartbeat?:boolean; namingRendezvous?:boolean; namingReleased?:boolean; named?:boolean};
+    combatVersion?:number; resume:boolean; checkpoint:number; overflow?:boolean; visualOverflow?:boolean; adoptionAck?:boolean; aliasEncounters?:boolean; namingHeartbeat?:boolean; namingRendezvous?:boolean; namingReleased?:boolean; named?:boolean};
 export function validOffer(p: Offer): boolean {
     if (!key(p.run) || !key(p.token) || !key(p.checkpointKey) || typeof p.resume !== 'boolean' ||
         (p.namingRendezvous !== undefined && (p.namingRendezvous !== true || !Array.isArray(p.party) || p.party.length<2 ||
@@ -40,6 +41,7 @@ export class NativeHelgenService extends ClientListener {
     private peers?: NativeHelgenPeers;
     private encounter?: NativeHelgenEncounter;
     private aliasEncounter?: NativeHelgenAliasEncounter;
+    private combat?: NativeHelgenCombat;
     private connected = false;
     private state: 'waiting'|'ready'|'loading'|'playing'|'adopting'|'awaitingEntry'|'error' = 'waiting';
     private liveRun?: string;
@@ -68,13 +70,17 @@ export class NativeHelgenService extends ClientListener {
 
     constructor(private sp:Sp, private controller:CombinedController) {
         super();
+        sp.hooks?.sendAnimationEvent?.add({
+            enter: ctx => { if (this.combat && !this.combat.animationAllowed(ctx.selfId,ctx.animEventName)) ctx.animEventName=''; },
+            leave: ctx => { if (ctx.animationSucceeded) this.combat?.animationSent(ctx.selfId,ctx.animEventName); }
+        });
         this.keepSaves = new NativeHelgenKeepSaves(sp);
         this.naming = new NativeHelgenNaming(sp,()=>this.send('named'));
         controller.emitter.on('connectionAccepted', () => {
             this.connected = true; this.offer = undefined; this.sequence = 0; this.peers?.resetSequences();
         });
         for (const e of ['connectionFailed','connectionDisconnect','connectionDenied'] as const)
-            controller.emitter.on(e, () => { this.connected = false; this.offer = undefined; this.naming.stop(); });
+            controller.emitter.on(e, () => { this.connected = false; this.offer = undefined; this.peers?.releaseCombat(); this.combat?.reset(); this.naming.stop(); });
         controller.emitter.on('customPacketMessage', ({message}) => {
             if (!this.connected) return;
             let p;
@@ -95,7 +101,7 @@ export class NativeHelgenService extends ClientListener {
         controller.on('tick', () => {
             try { this.tick(); } catch (error) { this.fail(error); }
         });
-        controller.on('preLoadGame', () => { this.peers?.forgetWorld(); this.encounter?.forgetWorld(); this.aliasEncounter?.forgetWorld();
+        controller.on('preLoadGame', () => { this.peers?.forgetWorld(); this.combat?.reset(); this.encounter?.forgetWorld(); this.aliasEncounter?.forgetWorld();
             if (this.naming.gamePaused) this.naming.stop(); });
         controller.on('deathStart', e => {
             if (this.liveRun && this.state === 'playing' && e.actorDying?.getFormID() === 0x14) this.respawn = true;
@@ -125,7 +131,7 @@ export class NativeHelgenService extends ClientListener {
             }
         });
         controller.on('update', () => {
-            try { this.update(); } catch (error) { this.fail(error); }
+            try { this.combat?.update(); this.update(); } catch (error) { this.fail(error); }
         });
     }
 
@@ -153,7 +159,7 @@ export class NativeHelgenService extends ClientListener {
     private reset(): void {
         this.naming.stop(); this.keepSaves.reset(false);
         this.offer = this.liveRun = undefined; this.save = undefined;
-        this.encounter = this.aliasEncounter = undefined;
+        this.combat = this.encounter = this.aliasEncounter = undefined;
         this.state = 'waiting'; this.checkpoint = this.saved = this.waitForSave = 0;
         this.creatorOpen = this.namedHere = this.squareSaveConfirmed = false; this.confirmNamedSave = this.namePauseBy = 0;
         this.sentCharacter = this.named = this.appearanceSent = false;
@@ -181,6 +187,9 @@ export class NativeHelgenService extends ClientListener {
                 this.peers = new NativeHelgenPeers(this.sp,p.party,p.self,p.overflow===true);
                 this.encounter = new NativeHelgenEncounter(this.sp,(kind,ref,branch) => this.send('encounter',{kind,ref,branch}));
             }
+            this.combat = p.combatVersion===1 && p.party.length>1 && this.peers && p.aliasEncounters &&
+                typeof this.sp.setNativeHelgenCombatTarget==='function' ?
+                new NativeHelgenCombat(this.sp,p.self,this.peers) : undefined;
             this.active(true);
             return;
         }
@@ -202,6 +211,7 @@ export class NativeHelgenService extends ClientListener {
         else if (p.op === 'namedRelease' && this.offer.namingRendezvous) this.naming.release();
         else if (p.op === 'peer') this.peers?.receive(p.peer,p.seq,p);
         else if (p.op === 'peerAppearance') this.peers?.appearance(p.peer,p.appearance,p.armor);
+        else if (p.op === 'combatState') this.combat?.receive(p,this.sequence);
         else if (p.op === 'encounterState') {
             if (p.alias !== undefined) this.aliasEncounter?.receive(p);
             else this.encounter?.receive(p);
@@ -288,7 +298,8 @@ export class NativeHelgenService extends ClientListener {
             pos:[player.getPositionX(),player.getPositionY(),player.getPositionZ()],
             rot:[player.getAngleX(),player.getAngleY(),player.getAngleZ()],sit:player.getSitState()};
         if (!validSample(sample)) return;
-        this.send('observe',{seq:++this.sequence,...sample});
+        const combat=this.combat?.sample(player,quest,sample);
+        this.send('observe',{seq:++this.sequence,...sample,...(combat?.length ? {combat} : {})});
         if (this.naming.shouldWait && this.named && sample.stage >= 75 && !this.sp.Ui.isMenuOpen('RaceSex Menu') &&
             !this.sp.Ui.isMenuOpen('MessageBoxMenu')) {
             const square=sample.stage===75 && sample.sit===0 && sample.world===0x3c;

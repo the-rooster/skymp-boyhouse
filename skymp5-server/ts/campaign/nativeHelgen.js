@@ -7,6 +7,7 @@ const {isDeepStrictEqual}=require("node:util");
 
 const {validateAppearance,validateCharacter}=require("./nativeHelgenCharacter");
 const {NativeHelgenEncounters}=require("./nativeHelgenEncounter");
+const {observeCombat}=require("./nativeHelgenCombat");
 const limits=require("./nativeHelgenLoot.json");
 
 const channel = "boyhouse.nativeHelgen";
@@ -128,7 +129,7 @@ class NativeHelgen {
     const session=this.store.data.runs[s.run], row=this.record(s);
     const rendezvous=session.namingRendezvous && this.api.supportsNamingRendezvous(s.user);
     this.send(s,"offer",{...(rendezvous && session.namingHeartbeat && this.api.supportsNamingHeartbeat?.(s.user)?{namingHeartbeat:true}:{}),...(rendezvous?{namingRendezvous:true,named:!!row.named,namingReleased:!!session.namingReleased}:{}),self:row.id,leader:session.members[0].id,party:session.members.map(({id,name})=>({id,name})),
-      adoptionAck:true,...(this.api.supportsAliasEncounters?.(s.user)?{aliasEncounters:true}:{}),...(session.overflow ? {overflow:true,visualOverflow:true} : {}),checkpointKey:row.key,resume:session.started,checkpoint:row.witness});
+      combatVersion:1,adoptionAck:true,...(this.api.supportsAliasEncounters?.(s.user)?{aliasEncounters:true}:{}),...(session.overflow ? {overflow:true,visualOverflow:true} : {}),checkpointKey:row.key,resume:session.started,checkpoint:row.witness});
     return true;
   }
   hello(user) {
@@ -297,6 +298,7 @@ class NativeHelgen {
       this.send(s,"checkpoint",{checkpoint:witness,stage:sample.stage});
     }
     this.encounters.observe(s);
+    observeCombat(this,s,p.combat);
     if (session.namingReleased && row.named && !s.namedLooks) s.namedLooks=new Set();
     for (const peer of this.live(s.run)) {
       if (peer===s || !peer.ready || !peer.sample) continue;
