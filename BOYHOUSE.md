@@ -6,6 +6,12 @@ Experimental work on personal campaigns in a shared Skyrim world. Upstream basel
 
 The home LAN campaign uses UDP `192.168.1.94:17787` and an HTTP manifest on port `17788`. After authentication, invite friends in the campaign lobby and choose **Ready up**. The leader chooses **Start at Helgen** for new characters, **Continue campaign** for returning characters, or **Enter Skyrim** for a mixed party. Existing characters keep their saved progress.
 
+### Shared-world NPCs
+
+Set `npcEnabled` to `true` in the persistent server's `server-settings.json` to load placed NPCs from the game masters. Boyhouse enables it for interiors and exteriors. SkyMP's loader still filters essential, protected and unique NPCs, along with certain factions and races. The native opening described below runs its own AI.
+
+For a loaded shared NPC, each subscribed player in the same phase receives the server's health update after a hit. Entering or reloading that area also includes the NPC's current health. The regression test in `misc/boyhouse/shared-npc-health-smoke.cjs` checks two observers and a player in a separate phase, both before and after an AI host takes over. A separate test with two Windows UDP clients received an attack animation event and the NPC's look-at coordinates. Those coordinates do not identify which player the NPC selected as its combat target.
+
 ### Original Skyrim opening
 
 The **Boyhouse** launcher preset runs the original opening on the ordinary home LAN server at UDP `192.168.1.94:17787` (HTTP `17788`). Existing survivors continue their campaigns. A player who wants to experience the opening again with a new character can use the separate preview at UDP `192.168.1.94:17801` (HTTP `17802`). Choose **Custom server** for the preview and leave the manifest field empty.
