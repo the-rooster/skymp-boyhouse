@@ -28,6 +28,7 @@ const events = {
   openPatreon: 'openPatreon',
   clearAuthData: 'clearAuthData',
   updateRequired: 'updateRequired',
+  dismissJoinError: 'dismissJoinError',
   backToLogin: 'backToLogin',
   joinDiscord: 'joinDiscord'
 };
@@ -306,6 +307,12 @@ export class AuthService extends ClientListener {
       case events.updateRequired:
         this.sp.win32.loadUrl("https://skymp.net/UpdInstall");
         break;
+      case events.dismissJoinError:
+        this.sp.browser.executeJavaScript('window.skyrimPlatform.widgets.set([])');
+        this.sp.browser.setFocused(false);
+        this.sp.browser.setVisible(false);
+        this.setListenBrowserMessage(false, 'join error dismissed');
+        break;
       case events.backToLogin:
         this.sp.browser.executeJavaScript(new FunctionInfo(this.browsersideWidgetSetter).getText({ events, browserState, authData: authData, strings }));
         break;
@@ -480,6 +487,16 @@ export class AuthService extends ClientListener {
     window.skyrimPlatform.widgets = null;
   }
 
+  private passwordWidgetSetter = () => {
+    window.skyrimPlatform.widgets.set([{
+      type: "form", id: 2, caption: "Could not join the server",
+      elements: [
+        { type: "text", text: "Close Skyrim and check the server password in Play Boyhouse. If it is correct, check that your client version matches the server." },
+        { type: "button", text: "Back to main menu", click: () => window.skyrimPlatform.sendMessage(events.dismissJoinError) },
+      ],
+    }]);
+  };
+
   private loginFailedWidgetSetter = () => {
     const splitParts = browserState.loginFailedReason.split('\n');
 
@@ -594,10 +611,12 @@ export class AuthService extends ClientListener {
       this.controller.once("tick", () => {
         this.controller.lookupListener(NetworkingService).close();
       });
-      this.sp.browser.executeJavaScript(new FunctionInfo(this.deniedWidgetSetter).getText({ events, strings }));
+      const boyhouse = this.sp.settings["skymp5-client"]["campaign-projection"] === true;
+      const widget = boyhouse ? this.passwordWidgetSetter : this.deniedWidgetSetter;
+      this.sp.browser.executeJavaScript(new FunctionInfo(widget).getText({ events, strings }));
       this.sp.browser.setVisible(true);
       this.sp.browser.setFocused(true);
-      this.controller.once("update", () => {
+      if (!boyhouse) this.controller.once("update", () => {
         this.sp.Game.disablePlayerControls(true, true, true, true, true, true, true, true, 0);
       });
       this.setListenBrowserMessage(true, 'connectionDenied event received');
