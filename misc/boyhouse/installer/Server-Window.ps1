@@ -42,6 +42,11 @@ function New-ServerWindow($State, [switch]$Configure) {
     <TextBox x:Name="ManifestUrl"/>
     </StackPanel>
     <TextBlock x:Name="Hint" Foreground="#CBCDC1" TextWrapping="Wrap" Margin="0,7,0,0"/>
+    <Label Content="Server _password (leave blank for open servers)" Target="{Binding ElementName=ServerPassword}" Margin="0,16,0,0"/>
+    <DockPanel>
+      <Button x:Name="CopyPassword" DockPanel.Dock="Right" Content="Copy" ToolTip="Copy this server's password"/>
+      <PasswordBox x:Name="ServerPassword" Padding="9,6"/>
+    </DockPanel>
     <TextBlock x:Name="ErrorText" Foreground="#FFBCAC" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,10,0,0"/>
     <TextBlock x:Name="JoinHint" Foreground="#EEEADD" TextWrapping="Wrap" Margin="0,16,0,0" Text="Wait at Skyrim's main menu for the Boyhouse party lobby. Invite friends or ready up solo."/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,23,0,0">
@@ -77,12 +82,27 @@ function New-ServerWindow($State, [switch]$Configure) {
         $custom.serverPort = [string]$State.serverPort
         $custom.serverHttpUrl = [string]$State.serverHttpUrl
     }
-    $mode = @{current=''}
+    $password = $window.FindName('ServerPassword')
+    $copy = $window.FindName('CopyPassword')
+    $copy.Add_Click({
+        if ($password.Password) {
+            try { [Windows.Clipboard]::SetText($password.Password) }
+            catch { $errorText.Text = 'Clipboard busy. Try copying again.'; $errorText.Visibility = 'Visible' }
+        }
+    }.GetNewClosure())
+    $mode = @{current=''; passwordKey=''}
     # Event closures run in their own PowerShell module after this function returns.
     $manifestAddress = (Get-Command Get-ManifestAddress -CommandType Function).ScriptBlock
     $setServer = (Get-Command Set-ProfileServer -CommandType Function).ScriptBlock
+    $passwordKey = (Get-Command Get-ServerPasswordKey -CommandType Function).ScriptBlock
+    $loadPassword = (Get-Command Get-SavedServerPassword -CommandType Function).ScriptBlock
     $refresh = {
         $errorText.Visibility = 'Collapsed'
+        $key = & $passwordKey $hostname.Text $port.Text
+        if ($key -ne $mode.passwordKey) {
+            $mode.passwordKey = $key
+            $password.Password = & $loadPassword $State $key
+        }
         if ($mode.current -ne 'custom') {
             $hint.Text = "$($server.serverHost)   UDP $($server.serverPort)"
             return
@@ -130,6 +150,10 @@ function New-ServerWindow($State, [switch]$Configure) {
             if (![int]::TryParse($port.Text, [ref]$parsed)) { throw 'Enter a whole number from 1 to 65535 for the UDP port.' }
             $choice = [pscustomobject]@{serverHost=''; serverPort=0; serverHttpUrl=''; serverDestination=$mode.current; play=($sender -eq $play); customServer=$null}
             & $setServer $choice $hostname.Text $parsed $manifest.Text.Trim()
+            if ($password.Password -match '[\x00\r\n]' -or [Text.Encoding]::UTF8.GetByteCount($password.Password) -gt 253) {
+                throw 'Use a single-line password of at most 253 UTF-8 bytes.'
+            }
+            $choice | Add-Member NoteProperty password $password.SecurePassword
             # Keep the saved custom endpoint when the player visits Boyhouse.
             $remember = [pscustomobject]@{serverHost='';serverPort=0;serverHttpUrl=''}
             if ($mode.current -eq 'custom') {

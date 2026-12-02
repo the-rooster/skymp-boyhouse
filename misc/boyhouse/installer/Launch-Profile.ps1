@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Profile-Settings.ps1')
 . (Join-Path $PSScriptRoot 'Server-Window.ps1')
 $lock = $null
+$nativePassword = $null
 try {
     try {
         $lock = [IO.File]::Open((Join-Path $PSScriptRoot '.boyhouse-install.lock'),'Open','ReadWrite','None')
@@ -19,6 +20,13 @@ try {
     $runtime = Join-Path $PSScriptRoot $state.runtime
     $game = Join-Path $runtime 'Game'
     $settings = Join-Path $game 'Data\Platform\Plugins\skymp5-client-settings.txt'
+    $legacyPath = Join-Path $game 'Data\Platform\Distribution\password'
+    if (!$state.PSObject.Properties['serverPasswords'] -and $state.serverHost -and [IO.File]::Exists($legacyPath)) {
+        $legacy = [IO.File]::ReadAllText($legacyPath).TrimEnd([char[]]"`r`n")
+        if ($legacy) {
+            Set-SavedServerPassword $state (Get-ServerPasswordKey $state.serverHost $state.serverPort) (ConvertTo-SecureString $legacy -AsPlainText -Force)
+        }
+    }
     $window = New-ServerWindow $state -Configure:$Configure
     [void]$window.ShowDialog()
     $choice = $window.Tag
@@ -26,7 +34,8 @@ try {
     Set-ProfileServer $state $choice.serverHost $choice.serverPort $choice.serverHttpUrl
     $state | Add-Member -Force NoteProperty serverDestination $choice.serverDestination
     if ($choice.customServer) { $state | Add-Member -Force NoteProperty customServer $choice.customServer }
-    Write-AtomicText $statePath ($state | ConvertTo-Json)
+    Set-SavedServerPassword $state (Get-ServerPasswordKey $choice.serverHost $choice.serverPort) $choice.password
+    Write-AtomicText $statePath ($state | ConvertTo-Json -Depth 5)
     Write-ClientSettings $settings $state
     if (!$choice.play) { return }
     Confirm-ProfileManifest $state
@@ -44,6 +53,7 @@ try {
     # game's own working directory and maps the selected profile's INIs and saves.
     $env:SteamAppId = '489830'
     $env:SteamGameId = '489830'
+    $nativePassword = Write-NativeServerPassword $game $choice.password
     # MO2 starts the loader with CREATE_BREAKAWAY_FROM_JOB. PowerShell's -Wait
     # creates a process-tree job that denies that request with Win32 error 5.
     $process = Start-Process -FilePath $mo -WorkingDirectory (Split-Path -Parent $mo) -WindowStyle Hidden -PassThru -ArgumentList ('-p Boyhouse run --cwd "{0}" --arguments "-waitforclose" "{1}"' -f $game, $loader)
@@ -55,5 +65,6 @@ try {
     [void][Windows.Forms.MessageBox]::Show($_.Exception.Message,'Boyhouse multiplayer')
     exit 1
 } finally {
-    if ($lock) { $lock.Dispose() }
+    try { if ($nativePassword) { [IO.File]::Delete($nativePassword) } }
+    finally { if ($lock) { $lock.Dispose() } }
 }

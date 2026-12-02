@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as crypto from "crypto";
+import * as path from 'path';
 import { Octokit } from '@octokit/rest';
 import { RequestError as OctokitRequestError } from '@octokit/request-error';
 import { ArgumentParser } from 'argparse';
@@ -311,5 +312,28 @@ async function fetchServerSettings(): Promise<any> {
 
   fs.writeFileSync('server-settings-merged.json', JSON.stringify(serverSettings, null, 2));
 
+  // Only the local operator can name a secret file. Keep its contents out of
+  // the settings cache, diagnostic dump and public mod manifest.
+  if (Object.hasOwn(serverSettingsFile, 'passwordFile')) {
+    const filename = serverSettingsFile.passwordFile;
+    if (typeof filename !== 'string' || !filename || Object.hasOwn(serverSettings, 'password')) {
+      throw new Error('Specify a local passwordFile or a password, but not both.');
+    }
+    const publicDir = path.resolve('data');
+    const isPublic = (root: string, file: string) => {
+      const relative = path.relative(root, file);
+      return !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
+    };
+    if (isPublic(publicDir, path.resolve(filename)) ||
+        (fs.existsSync(publicDir) && isPublic(fs.realpathSync(publicDir), fs.realpathSync(filename)))) {
+      throw new Error('Keep passwordFile outside the public data directory.');
+    }
+    const password = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(filename)).replace(/\r?\n$/, '');
+    // SLikeNet stores the byte count in a uint8, including the "7_" prefix.
+    if (!password || /[\0\r\n]/.test(password) || Buffer.byteLength(password) > 253) {
+      throw new Error('The server password file must contain one password of 1 to 253 UTF-8 bytes.');
+    }
+    serverSettings.password = password;
+  }
   return serverSettings;
 }

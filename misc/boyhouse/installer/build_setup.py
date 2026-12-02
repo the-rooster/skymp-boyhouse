@@ -23,6 +23,8 @@ def build(payload, output, compiler, address_archive):
     manifest = json.loads((payload.parent / "runtime-files.json").read_text(encoding="utf-8-sig"))
     expected = {entry["path"]: entry for entry in manifest["files"]}
     actual = {p.relative_to(payload).as_posix() for p in payload.rglob("*") if p.is_file()}
+    if any(name.casefold() == "data/platform/distribution/password" for name in actual):
+        raise ValueError("A server password must never be bundled in the installer")
     if len(expected) != len(manifest["files"]) or actual != set(expected):
         raise ValueError("The staged runtime differs from the packaging manifest")
     for required in ("Data/SKSE/Plugins/SkyrimPlatform.dll", "Data/SKSE/Plugins/MpClientPlugin.dll",

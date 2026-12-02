@@ -17,6 +17,40 @@ function Write-AtomicText([string]$Path, [string]$Value, [Text.Encoding]$Encodin
     }
 }
 
+function Get-ServerPasswordKey([string]$Name, [string]$Port) {
+    $number = 0
+    if (!$Name.Trim() -or ![int]::TryParse($Port, [ref]$number) -or $number -lt 1 -or $number -gt 65535) { return '' }
+    return ('{0}|{1}' -f $Name.Trim().Trim('[',']').ToLowerInvariant(), $number)
+}
+
+function Get-SavedServerPassword($State, [string]$Key) {
+    if (!$Key -or !$State.PSObject.Properties['serverPasswords'] -or !$State.serverPasswords) { return '' }
+    $entry = $State.serverPasswords.PSObject.Properties[$Key]
+    if (!$entry) { return '' }
+    try {
+        $secure = ConvertTo-SecureString $entry.Value -ErrorAction Stop
+        return [Net.NetworkCredential]::new('', $secure).Password
+    } catch { return '' } # A transferred profile needs this Windows user's credentials.
+}
+
+function Set-SavedServerPassword($State, [string]$Key, [Security.SecureString]$Password) {
+    if (!$Key) { throw 'Select a server before saving its password.' }
+    if (!$State.PSObject.Properties['serverPasswords'] -or !$State.serverPasswords) {
+        $State | Add-Member -Force NoteProperty serverPasswords ([pscustomobject]@{})
+    }
+    if ($Password.Length) {
+        $ciphertext = ConvertFrom-SecureString $Password -ErrorAction Stop
+        $State.serverPasswords | Add-Member -Force NoteProperty $Key $ciphertext
+    } else { $State.serverPasswords.PSObject.Properties.Remove($Key) }
+}
+
+function Write-NativeServerPassword([string]$Game, [Security.SecureString]$Password) {
+    $path = Join-Path $Game 'Data\Platform\Distribution\password'
+    $plain = [Net.NetworkCredential]::new('', $Password).Password
+    Write-AtomicText $path $plain
+    return $path
+}
+
 function Get-ManifestAddress([string]$Name, [int]$Port, [string]$Custom) {
     if ($Custom) { return $Custom }
     $endpoint = $Name.Trim('[',']')

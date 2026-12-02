@@ -163,12 +163,16 @@ try {
     Check ($migratedSettings.'server-port' -eq 17787 -and $migratedSettings.'server-http-url' -eq 'http://192.168.1.94:17788') 'Runtime still targets the old rehearsal endpoint'
     $before = $migrated
     Set-ProfileServer $before 'friend.example.invalid' 17777 ''
+    $passwordKey = Get-ServerPasswordKey $before.serverHost $before.serverPort
+    Set-SavedServerPassword $before $passwordKey (ConvertTo-SecureString $testId -AsPlainText -Force)
     $before | Add-Member NoteProperty customServer ([pscustomobject]@{serverHost='friend.example.invalid';serverPort=17777;serverHttpUrl=''})
     Write-AtomicText (Join-Path $profile 'boyhouse-profile.json') ($before | ConvertTo-Json)
     Write-ClientSettings (Join-Path $oldRuntime 'Game/Data/Platform/Plugins/skymp5-client-settings.txt') $before
     Invoke-Setup 'repair-install' $profile @() $true
     Check ([IO.File]::ReadAllText($prefsFile) -ceq $explicitPrefs) 'Repair replaced an existing Creation notice preference'
     $after = Read-State
+    Check ((Get-SavedServerPassword $after $passwordKey) -ceq $testId) 'Repair discarded the saved server password'
+    Check (![IO.File]::Exists((Join-Path $profile ($after.runtime + '/Game/Data/Platform/Distribution/password')))) 'Setup installed a native password before launch'
     Test-WagonPayload $after
     Test-Launcher $profile $after
     Check ($after.customServer.serverHost -eq 'friend.example.invalid' -and $after.customServer.serverPort -eq 17777) 'Repair discarded the custom endpoint'

@@ -13,6 +13,12 @@ Setup includes the Boyhouse client, Skyrim Platform, the browser runtime and the
 
 Choose **Save and play** and wait at Skyrim's main menu for the campaign lobby. Invite your friends or play solo, then select **Ready up**. For a new party, the leader chooses **Start at Helgen**. On a server with the original opening enabled, wait for the fade onto the prisoner wagon. Hadvar opens character creation in the square after the ride. Returning players use **Continue campaign**. A party with both new and returning players uses **Enter Skyrim**. Keep the multiplayer profile and its saves together when transferring to another PC.
 
+## Server passwords
+
+Enter the shared password from your host in **Play Boyhouse** and choose **Save and play**. For an open server, leave the field blank. The launcher remembers passwords separately for each hostname and UDP port, encrypted for the current Windows account. **Copy** copies the selected server's password so you can share it privately.
+
+To require a password on your own server, set `"passwordFile": "./join-password.txt"` in `server-settings.json`. Put a single password of 1 to 253 UTF-8 bytes in that file, outside the served `data` directory, readable only by the server account. Restart the server after setting or rotating the password. A missing or empty configured file prevents startup. SkyMP checks the password during the UDP connection handshake, before lobby or campaign admission. Use a trusted network or VPN for private play because the handshake sends the shared password without encryption.
+
 ## Repair and removal
 
 To repair, run setup again with the same multiplayer folder. The launch and settings commands live in that folder. To remove the standalone profile, close the game and Mod Organizer, back up any multiplayer profile data you want to keep, then remove the dedicated Boyhouse folder and its shortcut.
