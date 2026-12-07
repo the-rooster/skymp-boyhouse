@@ -87,6 +87,12 @@ test('local capture filters inventory by equipped hand and replays each remote a
   queue.splice(0).forEach(cb=>cb());
   assert.deepEqual(messages.map(msg=>[msg.reliability,JSON.parse(msg.message.contentJsonDump).name]),
     [['reliable','attackStart'],['reliable','attackRelease']]);
+  const received=[];
+  sender.peers={action:(...args)=>received.push(args)};
+  const incoming={op:'peerAction',run:'test',token:'test',peer:2,id:16,name:'MRh_SpellAimedStart'};
+  sender.packet(incoming);sender.packet({...incoming,token:'stale'});assert.equal(received.length,0);
+  queue.splice(0).forEach(cb=>cb());
+  assert.deepEqual(received,[[2,16,'MRh_SpellAimedStart']]);
   graph(0x14,'attackStart');sender.offer=undefined;queue.splice(0).forEach(cb=>cb());
   assert.equal(messages.length,2);
   const events=[], actor={is3DLoaded:()=>true,isDisabled:()=>false,isDead:()=>false};
