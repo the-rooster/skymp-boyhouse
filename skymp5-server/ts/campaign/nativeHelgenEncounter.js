@@ -13,12 +13,15 @@ function near(a,b,distance) {
 
 class NativeHelgenEncounters {
   constructor(session) { this.session=session; }
-  inFirstFight(socket,branch) {
+  inFirstRoom(socket,branch) {
     const s=socket.sample;
-    return this.session.api?.supportsAliasEncounters?.(socket.user) && socket.barracksBranch===branch &&
+    return this.session.api?.supportsAliasEncounters?.(socket.user) &&
       s?.branch===branch && s.world===0 && s.cell===KEEP && s.stage>=250 && s.stage<300 &&
       Number.isFinite(socket.sampleAt) && this.session.now()-socket.sampleAt<=1500 &&
       Math.hypot(s.pos[0]-16,s.pos[1]-4736)<=2200 && Math.abs(s.pos[2]-395)<=280;
+  }
+  inFirstFight(socket,branch) {
+    return socket.barracksBranch===branch && this.inFirstRoom(socket,branch);
   }
   observeAliases(socket,member) {
     const {session}=this, s=socket.sample;

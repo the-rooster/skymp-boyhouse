@@ -8,6 +8,7 @@ const {isDeepStrictEqual}=require("node:util");
 const {validateAppearance,validateCharacter}=require("./nativeHelgenCharacter");
 const {NativeHelgenEncounters}=require("./nativeHelgenEncounter");
 const {observeCombat}=require("./nativeHelgenCombat");
+const {validPeerGear,isPeerAction}=require("./nativeHelgenPeerVisuals");
 const limits=require("./nativeHelgenLoot.json");
 
 const channel = "boyhouse.nativeHelgen";
@@ -33,7 +34,8 @@ function observations(packet) {
   if (world===tamriel && distance(pos,[20200,-80200,8500])>29000) return;
   const branch=packet.branch??0;
   if (![0,1,2].includes(branch)) return;
-  return {stage,cell,world,pos,rot,sit,completed,branch};
+  return {stage,cell,world,pos,rot,sit,completed,branch,
+    ...(typeof packet.drawn === "boolean" ? {drawn:packet.drawn} : {})};
 }
 
 // Identity and coarse quest witnesses survive a process restart. Each atomic
@@ -155,7 +157,9 @@ class NativeHelgen {
   sendLook(source,viewer) {
     if (!source.appearance || !together(source.sample,viewer.sample) || this.now()-viewer.sampleAt>1500) return;
     const id=this.record(source).id;
-    this.send(viewer,"peerAppearance",{peer:id,appearance:source.appearance,armor:source.armor});
+    this.send(viewer,"peerAppearance",{peer:id,appearance:source.appearance,armor:source.armor,
+      ...(source.gear ? {gear:source.gear} : {})});
+    if (source.gear) (viewer.gearSeen??=new Map()).set(id,source.gear);
     viewer.namedLooks?.add(id);
   }
   startWhenReady(run,allowAbsent=false) {
@@ -228,6 +232,30 @@ class NativeHelgen {
     }
     if (!s.ready || !session.started) return;
     const member=this.record(s);
+    if (p.op==="gear") {
+      const now=this.now();
+      if (now<(s.nextGear??0)) return;
+      s.nextGear=now+150;
+      if (!validPeerGear(p.gear,this.api.recordType)) return;
+      const {worn,left,leftSpell,rightSpell}=p.gear, gear={worn,left,leftSpell,rightSpell};
+      if (!isDeepStrictEqual(s.gear,gear)) s.gear=gear;
+      return;
+    }
+    if (p.op==="action") {
+      const now=this.now();
+      if (!isPeerAction(p.name) || !Number.isSafeInteger(p.id) || p.id<=(s.lastAction??0) ||
+          !s.sample || s.sample.stage<50 || now-s.sampleAt>1500) return;
+      // Preserve a quick press/release or dual swing, while bounding fanout.
+      s.actionTimes=(s.actionTimes||[]).filter(t=>now-t<1000);
+      if (s.actionTimes.length>=16) return;
+      s.actionTimes.push(now); s.lastAction=p.id;
+      for (const peer of this.live(s.run)) {
+        if (peer===s || !peer.ready || !peer.visible?.has(member.id) ||
+            now-peer.sampleAt>1500 || !together(s.sample,peer.sample)) continue;
+        this.send(peer,"peerAction",{peer:member.id,id:p.id,name:p.name});
+      }
+      return;
+    }
     if (p.op==="named") { this.named(s); return; }
     if (p.op==="encounter") { this.encounters.packet(s,p); return; }
     if (p.op==="appearance" || p.op==="escape" || p.op==="adopted") {
@@ -235,10 +263,10 @@ class NativeHelgen {
         if (p.op==="appearance") {
           if (s.appearance) return;
           const appearance=validateAppearance(p.appearance,this.api.recordType,limits);
-          const armor=p.armor??[];
-          if (!Array.isArray(armor)||armor.length>16||armor.some(id=>!Object.hasOwn(limits.items,id)||this.api.recordType(id)!=="ARMO"))
-            throw Error("Unsupported native Helgen armor");
-          s.armor=armor;
+          // Older clients consume only the starter armor subset. Unsupported
+          // cosmetics must never prevent the named face reaching the party.
+          s.armor=Array.isArray(p.armor) ? p.armor.slice(0,16).filter(id=>
+            Number.isSafeInteger(id) && Object.hasOwn(limits.items,id) && this.api.recordType(id)==="ARMO") : [];
           s.appearance=appearance;
           for (const peer of this.live(s.run)) if (peer.visible?.has(member.id))
             this.sendLook(s,peer);
@@ -306,6 +334,10 @@ class NativeHelgen {
       if (nearby) {
         this.send(peer,"peer",{peer:row.id,seq:s.seq,...sample});
         if (!peer.visible?.has(row.id) || (peer.namedLooks && !peer.namedLooks.has(row.id))) this.sendLook(s,peer);
+        if (s.gear && peer.gearSeen?.get(row.id)!==s.gear && this.now()-peer.sampleAt<=1500) {
+          this.send(peer,"peerGear",{peer:row.id,gear:s.gear});
+          (peer.gearSeen??=new Map()).set(row.id,s.gear);
+        }
         // A named player can resume a genuinely paused local game with an
         // existing visibility entry whose first appearance arrived mid-menu.
         const peerId=this.record(peer).id;

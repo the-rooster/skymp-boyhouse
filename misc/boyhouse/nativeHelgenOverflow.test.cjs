@@ -34,7 +34,8 @@ test('fifth peer label follows its actual projected display head without any gam
    Actor:{from:()=>null},Game:{getFormEx:()=>null},getTextsVisibility:()=> 'inheritBrowser',setTextsVisibility(){},
    createText:(x,y,name)=>{labels.push([x,y,name]);return 0;},setTextPos:(id,x,y)=>positions.push([id,x,y]),destroyText:id=>removed.push(id)
  });
- const {NativeHelgenPeers}=load('nativeHelgenPeers.ts',{'./nativeHelgenOverflow':overflow,'../sync/appearance':{},'../sync/movementApply':{}});
+ const {NativeHelgenPeers}=load('nativeHelgenPeers.ts',{'./nativeHelgenOverflow':overflow,'../sync/appearance':{},'../sync/movementApply':{},
+   '../../../skymp5-server/ts/campaign/nativeHelgenPeerVisuals':require('../../skymp5-server/ts/campaign/nativeHelgenPeerVisuals')});
  const party=Array.from({length:5},(_,i)=>({id:i+1,name:'Friend '+(i+1)}));
  const peers=new NativeHelgenPeers(f.sp,party,1,true);
  const s={stage:15,sit:3,world:60,cell:12,branch:0,completed:false,pos:[0,0,0],rot:[0,0,0]};

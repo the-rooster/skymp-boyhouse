@@ -20,7 +20,7 @@ function fixture(){
     TESModPlatform:{getSkinColor:()=>null,createNpc:()=>target,setNpcSex(){},setNpcSkinColor(){},
       setNpcHairColor(){},resizeHeadpartsArray(){}}};
   const mod={exports:{}};vm.runInNewContext(code,{exports:mod.exports,module:mod,require:()=>sp});
-  return {a,npc,morphs,writes,...mod.exports};
+  return {a,npc,sp,morphs,writes,...mod.exports};
 }
 test('real vanilla FLT_MAX in NAM9 reserved slot becomes wire zero and is never written over the stock field',()=>{
   const f=fixture(),data=f.getAppearance(f.a);
@@ -34,5 +34,24 @@ test('legitimate reserved values and invalid true slider values are retained for
   const data=f.getAppearance(f.a);
   assert.equal(data.options[4],maxFloat);assert.equal(data.options[18],0.25);
   f.applyAppearance(data);assert.equal(f.writes.at(-1)[1],0.25);
+});
+
+test('conflicting war paints preserve the remote skin tint, rebuild only a generated base and leave the player alone',()=>{
+  const f=fixture(),visible=0xff907860,pushed=[],ids=[],cleared=[];
+  f.npc.getFormID=()=>7;
+  Object.assign(f.sp.TESModPlatform,{
+    clearTintMasks:actor=>cleared.push(actor),pushTintMask:(_actor,type,color,path)=>pushed.push([type,color,path]),
+    setFormIdUnsafe:(base,id)=>ids.push([base,id])
+  });
+  const base={getFormID:()=>0xff000001};
+  const actor={getFormID:()=>0xff000002,getBaseObject:()=>base};
+  const tint=(texturePath,argb,type)=>({texturePath,argb,type});
+  const data={tints:[tint('MaleHeadNordWarPaint.dds',visible,1),tint('MaleHeadWarPaint.dds',visible,1),
+    tint('MaleHeadSkin.dds',visible,6),tint('Invisible.dds',0,4)]};
+  f.applyTints(actor,data);
+  assert.deepEqual(pushed,[[1,visible,'MaleHeadNordWarPaint.dds'],[6,visible,'MaleHeadSkin.dds']]);
+  assert.deepEqual(ids,[[base,7]]);assert.deepEqual(cleared,[actor]);
+  f.applyTints(f.a,data);assert.deepEqual(cleared,[actor]);
+  f.applyTints({...actor,getBaseObject:()=>f.npc},data);assert.equal(ids.length,1);
 });
 

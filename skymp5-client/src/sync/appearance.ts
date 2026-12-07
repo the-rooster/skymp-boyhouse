@@ -6,7 +6,6 @@ import {
   Race,
   HeadPart,
   TextureSet,
-  printConsole,
   VoiceType,
   once,
   Utility,
@@ -100,32 +99,27 @@ export const applyTints = (actor: Actor | null, appearance: Appearance): void =>
     throw new Error("null appearance has been passed to applyTints");
   }
 
-  const tints = appearance.tints.filter((t) => isVisible(t.argb));
-
-  const raceWarPaintRegex = /.*Head.+WarPaint.*/;
-  const uniWarPaintRegex = /.*HeadWarPaint.*/;
-  const raceSpecificWarPaint = tints.filter(
-    (t) => isVisible(t.argb) && t.texturePath.match(raceWarPaintRegex)
-  ).length; // MaleHeadNordWarPaint
-  const uniWarPaint = tints.filter(
-    (t) => isVisible(t.argb) && t.texturePath.match(uniWarPaintRegex)
-  ).length; // MaleHeadWarPaint
-
-  if (raceSpecificWarPaint + uniWarPaint > 1) {
-    // If visible war paints of these two types present, then Skyrim crashes
-    printConsole("bad warpaint!", raceSpecificWarPaint, uniWarPaint);
-    return;
-  }
+  // Native tint masks on remote refs belong to generated actors. Stock quest
+  // actors and their often-shared bases must keep their authored FaceGen data.
+  if (actor && actor.getFormID() < 0xff000000) return;
 
   TESModPlatform.clearTintMasks(actor);
-  tints.forEach((tint) => {
+  let hasWarPaint = false;
+  for (const tint of appearance.tints) {
+    if (!isVisible(tint.argb)) continue;
+    if (/head[^\\/]*warpaint/i.test(tint.texturePath)) {
+      // Skyrim can crash when it combines multiple visible war paints.
+      if (hasWarPaint) continue;
+      hasWarPaint = true;
+    }
     TESModPlatform.pushTintMask(actor, tint.type, tint.argb, tint.texturePath);
-  });
+  }
 
-  const playerBaseId = ((Game.getPlayer() as Actor).getBaseObject() as ActorBase).getFormID();
-
-  if (actor)
-    TESModPlatform.setFormIdUnsafe(actor.getBaseObject(), playerBaseId);
+  const base = actor?.getBaseObject();
+  if (base && base.getFormID() >= 0xff000000) {
+    const playerBase = Game.getPlayer()?.getBaseObject();
+    if (playerBase) TESModPlatform.setFormIdUnsafe(base, playerBase.getFormID());
+  }
 };
 
 export const silentVoiceTypeId = 0x0002f7c3;

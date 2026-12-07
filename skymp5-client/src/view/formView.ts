@@ -586,7 +586,7 @@ export class FormView {
         // 2. Open your inventory and reequip different items fast
         // 3. After 1-2 minutes close your inventory and see that HUD disappeared
         if (
-          ac &&
+          ac && ac.is3DLoaded() &&
           !isBadMenuShown() &&
           Date.now() - this.eqState.lastEqMoment > 500 &&
           Date.now() - this.spawnMoment > -1 &&
@@ -694,7 +694,7 @@ export class FormView {
   }
 
   private getDefaultEquipState() {
-    return { lastNumChanges: 0, lastEqMoment: 0 };
+    return { lastNumChanges: -1, lastEqMoment: 0 };
   };
 
   private getDefaultAppearanceState() {

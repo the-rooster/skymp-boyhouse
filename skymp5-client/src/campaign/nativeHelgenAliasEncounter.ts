@@ -24,9 +24,11 @@ export class NativeHelgenAliasEncounter {
     forgetWorld():void { this.fights.clear(); }
 
     update(player:Actor,quest:Quest,s:HelgenSample):void {
-        if (s.world!==0 || s.cell!==keep || s.stage<260 || s.stage>=300 || !inRoom(s.pos) ||
+        if (s.world!==0 || s.cell!==keep || s.stage<250 || s.stage>=300 || !inRoom(s.pos) ||
             (s.branch!==1 && s.branch!==2) || quest.getFormID()!==mq101 ||
-            (!quest.isStageDone(270) && !quest.isStageDone(272)) || quest.isStageDone(300)) return;
+            quest.isStageDone(300)) return;
+        const armed=quest.isStageDone(270) || quest.isStageDone(272);
+        if (!armed && s.stage!==250) return;
         const guideId=guides[s.branch], guide=this.sp.Actor.from(this.sp.Game.getFormEx(guideId));
         if (!guide || guide.getFormID()!==guideId || guide.getParentCell()?.getFormID()!==keep) return;
         const now=Date.now();
@@ -51,8 +53,11 @@ export class NativeHelgenAliasEncounter {
                 if (target===0x14 || target===guideId || guide.getCombatTarget()?.getFormID()===id ||
                     actor.isHostileToActor(guide) || actor.isHostileToActor(player)) fight.engaged=true;
             }
-            if (!fight.engaged || now<fight.next) continue;
+            if (now<fight.next) continue;
             if (this.accepted.has(row.alias)) {
+                // Keep early combat observable, but don't fire the native
+                // death script before this player's fight has been armed.
+                if (!fight.engaged || !armed) continue;
                 if (!dead) {
                     if (!fight.requested) this.sp.writeLogs('BoyhouseProjection',String(now),'Applying shared Helgen defeat on original alias '+row.alias+' ('+id.toString(16)+').');
                     fight.requested=true; fight.next=now+1000; actor.kill(null);
@@ -60,7 +65,7 @@ export class NativeHelgenAliasEncounter {
                     fight.confirmed=true;
                     this.sp.writeLogs('BoyhouseProjection',String(now),'Observed the native death after party replay on alias '+row.alias+'.');
                 }
-            } else if (dead) {
+            } else if (dead && fight.engaged) {
                 if (!fight.reported) this.sp.writeLogs('BoyhouseProjection',String(now),'Observed the original Helgen fight death on alias '+row.alias+'.');
                 fight.reported=true; fight.next=now+1000; this.send(row.alias,s.branch);
             }

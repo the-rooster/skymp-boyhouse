@@ -5,7 +5,9 @@ import { NativeHelgenCombat } from '../../campaign/nativeHelgenCombat';
 import { NativeHelgenAliasEncounter } from '../../campaign/nativeHelgenAliasEncounter';
 import { NativeHelgenEncounter } from '../../campaign/nativeHelgenEncounter';
 import { NativeHelgenCheckpoints, captureHelgenCharacter } from '../../campaign/nativeHelgenCheckpoints';
-import { HelgenSample, NativeHelgenPeers, PartyMember, validSample } from '../../campaign/nativeHelgenPeers';
+import { HelgenSample, NativeHelgenPeers, PartyMember, PeerGear, validSample } from '../../campaign/nativeHelgenPeers';
+import type { Actor } from 'skyrimPlatform';
+const {isPeerAction,isPeerFormId} = require('../../../../skymp5-server/ts/campaign/nativeHelgenPeerVisuals');
 import { getEquipment } from '../../sync/equipment';
 import { getAppearance } from '../../sync/appearance';
 import { MsgType } from '../../messages';
@@ -52,6 +54,10 @@ export class NativeHelgenService extends ClientListener {
     private appearanceSent = false;
     private appearanceAttempts = 0;
     private nextAppearance = 0;
+    private nextGear = 0;
+    private lastGear?: PeerGear;
+    private refreshGearAt = 0;
+    private actionSerial = Date.now()*16;
     private named = false;
     private sentCharacter = false;
     private adoptAttempts = 0;
@@ -72,7 +78,19 @@ export class NativeHelgenService extends ClientListener {
         super();
         sp.hooks?.sendAnimationEvent?.add({
             enter: ctx => { if (this.combat && !this.combat.animationAllowed(ctx.selfId,ctx.animEventName)) ctx.animEventName=''; },
-            leave: ctx => { if (ctx.animationSucceeded) this.combat?.animationSent(ctx.selfId,ctx.animEventName); }
+            leave: ctx => {
+                if (!ctx.animationSucceeded) return;
+                this.combat?.animationSent(ctx.selfId,ctx.animEventName);
+                if (ctx.selfId !== 0x14 || this.state !== 'playing' || !this.connected || !this.offer ||
+                    this.offer.party.length < 2 || !isPeerAction(ctx.animEventName)) return;
+                const offer=this.offer, name=ctx.animEventName, at=Date.now();
+                // A hook can run on the animation thread. Send on the game update,
+                // discarding events that belonged to a previous load or session.
+                this.controller.once('update',()=>{
+                    if (this.connected && this.state==='playing' && this.offer===offer && Date.now()-at<500)
+                        this.send('action',{id:++this.actionSerial,name});
+                });
+            }
         });
         this.keepSaves = new NativeHelgenKeepSaves(sp);
         this.naming = new NativeHelgenNaming(sp,()=>this.send('named'));
@@ -178,6 +196,7 @@ export class NativeHelgenService extends ClientListener {
             this.offer = p; this.sequence = 0; this.state = 'waiting';
             this.checkpoint = p.checkpoint; this.appearanceSent = false; this.sentCharacter = false;
             this.appearanceAttempts = this.nextAppearance = 0;
+            this.lastGear=undefined; this.nextGear=this.refreshGearAt=0;
             this.adoptAttempts = this.nextAdopt = 0;
             if (p.aliasEncounters===true && typeof this.sp.resolveNativeHelgenEnemy==='function') {
                 this.aliasEncounter ??= new NativeHelgenAliasEncounter(this.sp,(alias,branch)=>this.send('encounter',{kind:'death',alias,branch}));
@@ -210,7 +229,15 @@ export class NativeHelgenService extends ClientListener {
         } else if (p.op === 'namedPending' && this.offer.namingHeartbeat===true) this.naming.pending();
         else if (p.op === 'namedRelease' && this.offer.namingRendezvous) this.naming.release();
         else if (p.op === 'peer') this.peers?.receive(p.peer,p.seq,p);
-        else if (p.op === 'peerAppearance') this.peers?.appearance(p.peer,p.appearance,p.armor);
+        else if (p.op === 'peerAppearance') this.peers?.appearance(p.peer,p.appearance,p.armor,p.gear);
+        else if (p.op === 'peerGear') this.peers?.equipment(p.peer,p.gear);
+        else if (p.op === 'peerAction' && this.state==='playing' && isPeerAction(p.name)) {
+            const offer=this.offer, at=Date.now();
+            this.controller.once('update',()=>{
+                if (this.connected && this.offer===offer && this.state==='playing' && Date.now()-at<500)
+                    this.peers?.action(p.peer,p.id,p.name);
+            });
+        }
         else if (p.op === 'combatState') this.combat?.receive(p,this.sequence);
         else if (p.op === 'encounterState') {
             if (p.alias !== undefined) this.aliasEncounter?.receive(p);
@@ -239,6 +266,30 @@ export class NativeHelgenService extends ClientListener {
             this.log('The party could not display this appearance. '+String(p.message || ''));
         }
         else if (p.op === 'error') this.fail(typeof p.message === 'string' ? p.message : 'The server rejected the Helgen handoff.');
+    }
+    private publishGear(player:Actor, now:number):void {
+        if (now<this.nextGear) return;
+        this.nextGear=now+500;
+        try {
+            const equipment=getEquipment(player,0);
+            const worn=new Set<number>(),left=new Set<number>();
+            for (const entry of equipment.inv.entries) {
+                if ((!entry.worn && !entry.wornLeft) || entry.count<=0 || !isPeerFormId(entry.baseId)) continue;
+                const form=this.sp.Game.getFormEx(entry.baseId);
+                if (!this.sp.Armor.from(form) && !this.sp.Weapon.from(form) && !this.sp.Ammo.from(form) && !this.sp.Light.from(form)) continue;
+                if (entry.worn) worn.add(entry.baseId);
+                if (entry.wornLeft) left.add(entry.baseId);
+            }
+            const gear={worn:Array.from(worn).sort((a,b)=>a-b),left:Array.from(left).sort((a,b)=>a-b),
+                leftSpell:isPeerFormId(equipment.leftSpell) ? equipment.leftSpell! : 0,
+                rightSpell:isPeerFormId(equipment.rightSpell) ? equipment.rightSpell! : 0};
+            if (now>=this.refreshGearAt || JSON.stringify(gear)!==JSON.stringify(this.lastGear)) {
+                this.send('gear',{gear}); this.lastGear=gear; this.refreshGearAt=now+5000;
+            }
+        } catch {
+            // Outfit/stack changes can temporarily give inconsistent counts.
+            // Keep the previous visual snapshot and re-read after the transition.
+        }
     }
     private tick(): void {
         this.naming.tick();
@@ -299,7 +350,7 @@ export class NativeHelgenService extends ClientListener {
             rot:[player.getAngleX(),player.getAngleY(),player.getAngleZ()],sit:player.getSitState()};
         if (!validSample(sample)) return;
         const combat=this.combat?.sample(player,quest,sample);
-        this.send('observe',{seq:++this.sequence,...sample,...(combat?.length ? {combat} : {})});
+        this.send('observe',{seq:++this.sequence,...sample,drawn:player.isWeaponDrawn(),...(combat?.length ? {combat} : {})});
         if (this.naming.shouldWait && this.named && sample.stage >= 75 && !this.sp.Ui.isMenuOpen('RaceSex Menu') &&
             !this.sp.Ui.isMenuOpen('MessageBoxMenu')) {
             const square=sample.stage===75 && sample.sit===0 && sample.world===0x3c;
@@ -316,13 +367,13 @@ export class NativeHelgenService extends ClientListener {
         }
         this.encounter?.update(player,sample);
         this.aliasEncounter?.update(player,quest,sample);
+        if (this.named && this.offer.party.length>1) this.publishGear(player,now);
         if (this.named && !this.appearanceSent && this.appearanceAttempts<3 && now>=this.nextAppearance &&
             !this.sp.Ui.isMenuOpen('RaceSex Menu') && !this.sp.Ui.isMenuOpen('MessageBoxMenu')) {
             ++this.appearanceAttempts; this.nextAppearance=now+2000;
             try {
-                const armor = getEquipment(player,0).inv.entries.filter(e => (e.worn || e.wornLeft) &&
-                    !!this.sp.Armor.from(this.sp.Game.getFormEx(e.baseId))).map(e => e.baseId);
-                this.send('appearance',{appearance:getAppearance(player),armor:Array.from(new Set(armor)).slice(0,16)});
+                const armor=this.lastGear?.worn.filter(id=>this.sp.Armor.from(this.sp.Game.getFormEx(id))).slice(0,16) ?? [];
+                this.send('appearance',{appearance:getAppearance(player),armor});
                 this.appearanceSent = true;
             } catch (error) {
                 // Peers can still follow the original prisoner. The local

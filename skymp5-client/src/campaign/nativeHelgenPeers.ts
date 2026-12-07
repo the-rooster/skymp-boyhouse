@@ -1,16 +1,22 @@
 import { NativeHelgenOverflow } from './nativeHelgenOverflow';
 import type { Actor } from 'skyrimPlatform';
 import type { Sp } from '../services/services/clientListener';
-import { keepOffsetFromActor } from '../sync/movementApply';
-import { Appearance, applyAppearance } from '../sync/appearance';
+import { applyWeapDrawn, keepOffsetFromActor } from '../sync/movementApply';
+import { applyEquipment, isBadMenuShown } from '../sync/equipment';
+const {validPeerGear,isPeerAction} = require('../../../skymp5-server/ts/campaign/nativeHelgenPeerVisuals');
+import { Appearance, applyAppearance, applyTints } from '../sync/appearance';
 
 export interface HelgenSample {
+    drawn?: boolean;
     stage: number; branch: number; cell: number; world: number; pos: number[]; rot: number[]; sit: number; completed: boolean;
 }
 export interface PartyMember { id: number; name: string; }
+export interface PeerGear { worn:number[]; left:number[]; leftSpell:number; rightSpell:number; }
 interface Peer {
-    name: string; slot: number; seq: number; seen: number; sample?: HelgenSample; appearance?: Appearance; armor?: number[];
-    targetableUntil?:number; reportedBody?:number; label?: number; anchor?: number; ref?: number; handle?: number; applied?: number; base?: number; collisionOff?:boolean; refreshAppearance?:boolean;
+    gear?: PeerGear; appliedGear?: PeerGear; appliedGearHandle?: number; lastAction?:number;
+    name: string; slot: number; seq: number; seen: number; sample?: HelgenSample; appearance?: Appearance;
+    targetableUntil?:number; reportedBody?:number; label?: number; anchor?: number; ref?: number; handle?: number; applied?: number; base?: number; refreshedHandle?:number; refreshAppearance?:boolean;
+    speed?: number; direction?: number;
 }
 const prisoners = [0x654f0, 0x654ef, 0x654ee];
 const vector = (v: unknown, max: number) => Array.isArray(v) && v.length === 3 &&
@@ -36,31 +42,55 @@ export class NativeHelgenPeers {
     receive(id: number, seq: number, sample: HelgenSample): void {
         const peer = this.peers.get(id);
         if (!peer || !Number.isSafeInteger(seq) || seq <= peer.seq || !validSample(sample)) return;
-        peer.seq = seq; peer.seen = Date.now(); peer.sample = sample;
+        const now = Date.now(), last = peer.sample;
+        const elapsed = now - peer.seen;
+        peer.speed = 0; peer.direction = 0;
+        if (last && last.world === sample.world && (sample.world || last.cell === sample.cell) && elapsed > 0 && elapsed < 1500) {
+            const dx = sample.pos[0] - last.pos[0], dy = sample.pos[1] - last.pos[1];
+            const distance = Math.hypot(dx,dy);
+            if (distance < 1024) {
+                peer.speed = distance * 1000 / elapsed;
+                peer.direction = Math.atan2(dx,dy) * 180 / Math.PI - sample.rot[2];
+            }
+        }
+        peer.seq = seq; peer.seen = now; peer.sample = sample;
     }
-    appearance(id: number, appearance: Appearance, armor?: number[]): void {
+    equipment(id:number,gear:PeerGear):void {
+        const p=this.peers.get(id);
+        if (p && validPeerGear(gear) && JSON.stringify(p.gear)!==JSON.stringify(gear)) p.gear=gear;
+    }
+    action(id:number,serial:number,name:string):void {
+        const p=this.peers.get(id);
+        if (!p?.sample || p.sample.stage<50 || Date.now()-p.seen>1500 || !isPeerAction(name) ||
+            !Number.isSafeInteger(serial) || serial<=(p.lastAction??0)) return;
+        p.lastAction=serial;
+        const actor=this.actor(p);
+        if (!actor?.is3DLoaded() || actor.isDisabled() || actor.isDead()) return;
+        this.sp.Debug.sendAnimationEvent(actor,name);
+    }
+    appearance(id: number, appearance: Appearance, armor?: number[], gear?:PeerGear): void {
         const peer = this.peers.get(id);
         if (peer && appearance && Array.isArray(appearance.headpartIds) &&
             Array.isArray(appearance.options) && Array.isArray(appearance.presets) &&
             Number.isInteger(appearance.raceId) && typeof appearance.name === 'string') {
             const worn = Array.isArray(armor) && armor.length <= 16 ?
                 armor.filter(id => Number.isInteger(id) && id > 0 && id <= 0xffffff) : [];
-            if (peer.appearance && (JSON.stringify(peer.appearance)!==JSON.stringify(appearance) ||
-                JSON.stringify(peer.armor)!==JSON.stringify(worn))) peer.refreshAppearance=true;
+            if (peer.appearance && JSON.stringify(peer.appearance)!==JSON.stringify(appearance)) peer.refreshAppearance=true;
             if (!peer.appearance || peer.refreshAppearance)
                 this.sp.writeLogs?.('BoyhouseProjection',String(Date.now()),'Received original Helgen party appearance for member '+id+'.');
-            peer.appearance=appearance; peer.armor=worn;
+            peer.appearance=appearance;
+            this.equipment(id,gear ?? {worn,left:[],leftSpell:0,rightSpell:0});
         }
     }
     left(id: number): void {
         const peer = this.peers.get(id);
-        if (peer) { peer.sample = undefined; peer.seq = 0; }
+        if (peer) { peer.sample = undefined; peer.seq = 0; peer.lastAction=undefined; }
     }
     forgetWorld(): void {
         this.retiring.clear(); this.extra?.forgetWorld();
         // A native load invalidates every previous reference handle.
         for (const p of Array.from(this.peers.values())) {
-            this.unlabel(p); p.ref = p.handle = p.applied = p.base = p.targetableUntil = undefined; p.collisionOff = false; p.sample = undefined; p.seq = 0;
+            this.unlabel(p); p.ref = p.handle = p.applied = p.base = p.targetableUntil = p.refreshedHandle = undefined; p.sample = undefined; p.seq = 0;
         }
         this.restoreVisibility();
     }
@@ -106,7 +136,6 @@ export class NativeHelgenPeers {
         if (!p.targetableUntil) {
             actor.setGhost(false);
             actor.setPlayerTeammate(true,false);
-            this.sp.setCollision(actor.getFormID(),true);
         }
         p.targetableUntil=Date.now()+1500;
         return actor;
@@ -115,7 +144,6 @@ export class NativeHelgenPeers {
         if (!p.targetableUntil) return;
         actor.setPlayerTeammate(false,false);
         actor.setGhost(true);
-        this.sp.setCollision(actor.getFormID(),false);
         p.targetableUntil=undefined;
     }
     releaseCombat():void {
@@ -132,7 +160,7 @@ export class NativeHelgenPeers {
             this.retiring.set(p.ref!,p.handle!);
             actor.clearKeepOffsetFromActor(); actor.disableNoWait(false); void actor.delete();
         }
-        p.ref = p.handle = p.applied = p.targetableUntil = undefined; p.collisionOff = false;
+        p.ref = p.handle = p.applied = p.targetableUntil = p.refreshedHandle = undefined;
     }
     private label(p: Peer, ref: number): void {
         if (p.anchor === ref) return;
@@ -191,36 +219,48 @@ export class NativeHelgenPeers {
             if (!actor) {
                 // A separate actor reference can stream out and rejoin many
                 // times while its immutable, generated NPC base stays valid.
-                const base = (p.base ? this.sp.ActorBase.from(this.sp.Game.getFormEx(p.base)) : null) ||
-                    applyAppearance(p.appearance);
-                p.base = base.getFormID();
+                let base = p.base ? this.sp.ActorBase.from(this.sp.Game.getFormEx(p.base)) : null;
+                if (!base) {
+                    base = applyAppearance(p.appearance);
+                    // Keep its lookup key. FaceGen uses the player's form ID
+                    // on this private base after applying the first tint set.
+                    p.base = base.getFormID();
+                    base.setEssential(true);
+                }
                 actor = this.sp.Actor.from(player.placeAtMe(base,1,false,true));
                 if (!actor) continue;
                 p.ref = actor.getFormID(); p.handle = this.sp.getReferenceHandle(p.ref);
                 if (p.ref < 0xff000000 || !p.handle) { actor.disableNoWait(false); void actor.delete(); continue; }
                 this.sp.writeLogs?.('BoyhouseProjection',String(Date.now()),'Created the named Helgen peer '+p.ref.toString(16)+' at original quest stage '+local.stage+'.');
                 // Keep peer bodies passive outside a witnessed combat target lease.
-                base.setEssential(true);
+                applyTints(actor,p.appearance);
                 actor.setActorValue('AttackDamageMult',0);
                 actor.setGhost(true); actor.setRestrained(true); actor.blockActivation(true);
                 actor.setActorValue('Aggression',0); actor.setActorValue('Assistance',0);
                 actor.setPosition(sample.pos[0],sample.pos[1],sample.pos[2]);
-                actor.setAngle(sample.rot[0],sample.rot[1],sample.rot[2]); actor.enableNoWait(false);
-                for (const id of p.armor || []) {
-                    const armor = this.sp.Armor.from(this.sp.Game.getFormEx(id));
-                    if (armor) { actor.addItem(armor,1,true); actor.equipItem(armor,true,true); }
-                }
+                actor.setAngle(0,0,sample.rot[2]); actor.enableNoWait(false);
+                p.appliedGearHandle=undefined;
                 p.applied = undefined;
             }
             if (p.targetableUntil && (Date.now()>p.targetableUntil || local.cell!==0x5de24)) {
                 this.releaseTarget(p,actor);
             }
-            if (!actor.is3DLoaded()) { p.collisionOff = false; continue; }
-            if (!p.collisionOff) {
-                this.sp.setCollision(actor.getFormID(),false);
-                p.collisionOff = true;
+            if (!actor.is3DLoaded()) continue;
+            if (p.refreshedHandle !== p.handle) {
+                this.sp.setCollision(actor.getFormID(),true);
+                actor.queueNiNodeUpdate();
+                p.refreshedHandle = p.handle;
             }
             this.label(p,actor.getFormID());
+            if (p.gear && (p.appliedGear!==p.gear || p.appliedGearHandle!==p.handle) && !isBadMenuShown()) {
+                const gear=p.gear;
+                const entries=[...gear.worn.map(baseId=>({baseId,count:1,worn:true})),
+                    ...gear.left.map(baseId=>({baseId,count:1,wornLeft:true}))];
+                if (applyEquipment(actor,{inv:{entries},leftSpell:gear.leftSpell,rightSpell:gear.rightSpell,numChanges:0})) {
+                    p.appliedGear=gear; p.appliedGearHandle=p.handle;
+                }
+            }
+            if (typeof sample.drawn==='boolean') applyWeapDrawn(actor,sample.drawn);
             if (p.reportedBody!==actor.getFormID()) {
                 p.reportedBody=actor.getFormID();
                 this.sp.writeLogs?.('BoyhouseProjection',String(Date.now()),'Displayed loaded named Helgen peer '+p.reportedBody.toString(16)+' at original quest stage '+local.stage+'.');
@@ -228,15 +268,19 @@ export class NativeHelgenPeers {
             if (p.applied === p.seq) continue;
             const [x,y,z] = sample.pos;
             const d = Math.hypot(x-actor.getPositionX(),y-actor.getPositionY(),z-actor.getPositionZ());
-            const dx = x - actor.getPositionX(), dy = y - actor.getPositionY();
-            const speed = Math.hypot(dx,dy)*4;
+            const speed = p.speed ?? 0;
             keepOffsetFromActor(actor,{
                 runMode: speed < 15 || d > 1024 ? 'Standing' : speed < 175 ? 'Walking' : 'Running',
-                direction: Math.atan2(dx,dy)*180/Math.PI - sample.rot[2],
-                rot:[sample.rot[0],sample.rot[1],sample.rot[2]],
+                direction: p.direction ?? 0,
+                rot:[0,0,sample.rot[2]],
             },false);
-            if (d > 1024) actor.setPosition(x,y,z);
-            actor.translateTo(x,y,z,sample.rot[0],sample.rot[1],sample.rot[2],Math.min(1800,Math.max(40,d*4)),360);
+            if (d > 1024) {
+                actor.stopTranslation();
+                actor.setPosition(x,y,z);
+                actor.setAngle(0,0,sample.rot[2]);
+            } else if (d > 4 || Math.abs((sample.rot[2]-actor.getAngleZ()+540)%360-180) > 3) {
+                actor.translateTo(x,y,z,0,0,sample.rot[2],Math.min(1800,Math.max(40,d*4)),360);
+            }
             p.applied = p.seq;
         }
     }

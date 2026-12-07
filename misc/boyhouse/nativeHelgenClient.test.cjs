@@ -9,6 +9,7 @@ function load(file, deps, clock) {
   const source=ts.transpileModule(fs.readFileSync(path.join(root,'src',file),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
   vm.runInNewContext(source,{module,exports:module.exports,Date:{now:clock},require:name=>{
+    if (name.endsWith('/campaign/nativeHelgenPeerVisuals')) return require('../../skymp5-server/ts/campaign/nativeHelgenPeerVisuals');
     assert.ok(Object.hasOwn(deps,name),'unexpected dependency '+name); return deps[name];
   }});
   return module.exports;
@@ -21,7 +22,7 @@ function fixture(){
   const form=id=>({getFormID:()=>id});
   const player={is3DLoaded:()=>true,getParentCell:()=>form(cell),getWorldSpace:()=>world?form(world):null,
     getPositionX:()=>12772,getPositionY:()=>-72186,getPositionZ:()=>6067,
-    isDead:()=>false,isBleedingOut:()=>false,isOnMount:()=>false,isSwimming:()=>false,isInKillMove:()=>false,
+    isDead:()=>false,isBleedingOut:()=>false,isOnMount:()=>false,isSwimming:()=>false,isInKillMove:()=>false,isWeaponDrawn:()=>false,
     isInCombat:()=>false,getCombatState:()=>0,getActorValuePercentage:()=>1,
     getAngleX:()=>0,getAngleY:()=>0,getAngleZ:()=>75,getSitState:()=>sit??(stage<50?3:0)};
   const sp={storage:{},browser:{setVisible(){},setFocused(){}},printConsole(){},writeLogs(){},
@@ -30,7 +31,7 @@ function fixture(){
     Quest:{from:()=>({getCurrentStageID:()=>stage,isCompleted:()=>stage>=900,isStageDone:n=>n===210&&stage>=210})},
     Actor:{from:()=>null},Armor:{from:x=>x}};
   const controller={on:events.on.bind(events),once:events.once.bind(events),emitter:bus};
-  const peerModule=load('campaign/nativeHelgenPeers.ts',{'./nativeHelgenOverflow':{},'../sync/appearance':{},'../sync/movementApply':{}},()=>now);
+  const peerModule=load('campaign/nativeHelgenPeers.ts',{'./nativeHelgenOverflow':{},'../sync/appearance':{},'../sync/movementApply':{},'../sync/equipment':{}},()=>now);
   class MockPeers {
     frame(){}
     update(){calls.push(['peers']);} clear(){calls.push(['clear']);return true;}
@@ -118,21 +119,39 @@ test('wrong peer sample, foreign world and branch never bind an authored role',(
   renderer.left(2);renderer.update(null,sample);assert.deepEqual(removed,[0]);
 });
 
+test('shared locomotion steers horizontally in every gait and corrects pure elevation drift',()=>{
+  const offsets=[],translations=[],ref={getAngleZ:()=>0,getPositionX:()=>2,getPositionY:()=>3,
+    is3DLoaded:()=>true,translateTo:(...args)=>translations.push(args),
+    keepOffsetFromActor:(_actor,x,y,z)=>offsets.push([x,y,z])};
+  const {keepOffsetFromActor,applyMovement}=load('sync/movementApply.ts',{
+    skyrimPlatform:{Actor:{from:()=>null}},'../lib/errors':{},'../services/spApiInteractor':{},
+    '../extensions/objectReferenceEx':{ObjectReferenceEx:{getWorldOrCell:()=>1,getPos:()=>[2,3,-80],
+      getDistance:(a,b)=>Math.hypot(...a.map((v,i)=>v-b[i]))}}
+  },()=>1000);
+  for(const runMode of ['Standing','Walking','Running','Sprinting'])
+    keepOffsetFromActor(ref,{runMode,direction:0,rot:[0,0,0]},false);
+  assert.deepEqual(offsets,[[0,0,0],[0,3,0],[0,3,0],[0,3,0]]);
+  applyMovement(ref,{runMode:'Standing',direction:0,worldOrCell:1,pos:[2,3,20],rot:[0,0,0]});
+  assert.deepEqual(translations.map(t=>t.slice(0,3)),[[2,3,20]]);
+});
+
 test('named peer keeps its own actor base across stream-out and clears dynamic identity on a native load',()=>{
-  const forms=new Map(),collisions=[],removed=[],worn=[],labels=[];
-  let next=0xff000100, bases=0;
-  const newBase=()=>{const id=next++;const b={type:'base',getFormID:()=>id,setEssential(){}};forms.set(id,b);++bases;return b;};
+  const forms=new Map(),collisions=[],removed=[],worn=[],labels=[],tints=[],refreshed=[],translations=[],gaits=[];
+  let next=0xff000100, bases=0, clock=1000;
+  const newBase=()=>{const id=next++;const b={type:'base',renderId:id,getFormID(){return this.renderId;},setEssential(){}};forms.set(id,b);++bases;return b;};
   const clone=(base,count,persist,disabled)=>{
     assert.deepEqual([count,persist,disabled],[1,false,true]);
     const id=next++,a={type:'actor',handle:id,getFormID:()=>id,getBaseObject:()=>base,is3DLoaded:()=>true,
-      getPositionX:()=>10,getPositionY:()=>5,getPositionZ:()=>3,
+      getPositionX:()=>10,getPositionY:()=>5,getPositionZ:()=>3,getAngleZ:()=>0,queueNiNodeUpdate:()=>refreshed.push(id),
       setGhost(){},setRestrained(){},blockActivation(){},setActorValue(){},setAngle(){},setPosition(){},
-      enableNoWait(){},addItem(){},equipItem(item){worn.push(item.id);},translateTo(){},
+      enableNoWait(){},translateTo(...args){translations.push(args);},
       clearKeepOffsetFromActor(){},disableNoWait(){},delete(){removed.push(id);forms.delete(id);}};
     forms.set(id,a);return a;
   };
-  const peers=load('campaign/nativeHelgenPeers.ts',{'./nativeHelgenOverflow':{},'../sync/appearance':{applyAppearance:newBase},
-    '../sync/movementApply':{keepOffsetFromActor(){}}},()=>1000);
+  const peers=load('campaign/nativeHelgenPeers.ts',{'./nativeHelgenOverflow':{},'../sync/appearance':{applyAppearance:newBase,
+    applyTints(actor){tints.push(actor.getFormID());actor.getBaseObject().renderId=7;}},
+    '../sync/equipment':{isBadMenuShown:()=>false,applyEquipment(_actor,gear){worn.push(...gear.inv.entries.map(e=>e.baseId));return true;}},
+    '../sync/movementApply':{keepOffsetFromActor(_actor,movement){gaits.push(movement.runMode);}}},()=>clock);
   const sp={Game:{getFormEx:id=>forms.get(id)||{id}},Actor:{from:r=>r?.type==='actor'?r:null},
     ActorBase:{from:r=>r?.type==='base'?r:null},Armor:{from:r=>r},getReferenceHandle:id=>forms.get(id)?.handle,
     getTextsVisibility:()=> 'inheritBrowser',setTextsVisibility(){},createText:(_x,_y,name)=>{labels.push(name);return 3;},
@@ -142,8 +161,15 @@ test('named peer keeps its own actor base across stream-out and clears dynamic i
   r.appearance(2,{name:'Named player',raceId:15,options:[],presets:[],headpartIds:[]},[18]);
   r.receive(2,1,p);r.update(player,p);r.update(player,p);
   assert.equal(bases,1);assert.equal(collisions.length,1);assert.deepEqual(worn,[18]);assert.deepEqual(labels,['Named player']);
+  assert.deepEqual(tints,refreshed);assert.equal(tints.length,1);assert.equal(collisions[0][1],true);
+  assert.deepEqual(translations,[]);
+  clock+=250;r.receive(2,2,{...p,pos:[10,25,15],rot:[30,0,0]});r.update(player,p);
+  assert.equal(gaits.at(-1),'Walking');assert.deepEqual(translations.at(-1).slice(0,6),[10,25,15,0,0,0]);
+  clock+=250;r.receive(2,3,{...p,pos:[10,25,15],rot:[30,0,0]});r.update(player,p);
+  assert.equal(gaits.at(-1),'Standing');
   r.update(player,{...p,branch:1});assert.equal(removed.length,1);
   r.update(player,p);assert.equal(bases,1);assert.equal(collisions.length,2);
+  assert.deepEqual(tints,refreshed);assert.equal(tints.length,2);
   r.clear();r.forgetWorld();r.receive(2,1,p);r.update(player,p);assert.equal(bases,2);
 });
 

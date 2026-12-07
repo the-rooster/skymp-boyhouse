@@ -7,7 +7,7 @@ import {
   Debug
 } from "skyrimPlatform";
 import { RespawnNeededError } from "../lib/errors";
-import { Movement, RunMode, AnimationVariables, Transform, NiPoint3 } from "./movement";
+import { Movement, AnimationVariables, Transform, NiPoint3 } from "./movement";
 import { ObjectReferenceEx } from "../extensions/objectReferenceEx";
 import { SpApiInteractor } from "../services/spApiInteractor";
 
@@ -98,7 +98,7 @@ export const keepOffsetFromActor = (ac: Actor, m: Pick<Movement, 'rot' | 'runMod
   const offset = [
     3 * Math.sin(direction),
     3 * Math.cos(direction),
-    getOffsetZ(m.runMode),
+    0, // Locomotion steers along the floor. Network transforms supply height.
   ];
 
   ac.keepOffsetFromActor(
@@ -112,16 +112,6 @@ export const keepOffsetFromActor = (ac: Actor, m: Pick<Movement, 'rot' | 'runMod
     m.runMode === "Walking" ? 2048 : 1,
     1,
   );
-};
-
-const getOffsetZ = (runMode: RunMode) => {
-  switch (runMode) {
-    case "Walking":
-      return -512;
-    case "Running":
-      return -1024;
-  }
-  return 0;
 };
 
 const applySprinting = (ac: Actor, isSprinting: boolean) => {
@@ -199,7 +189,7 @@ const translateTo = (refr: ObjectReference, m: Movement) => {
   if (
     m.runMode !== "Standing" ||
     m.isInJumpState ||
-    ObjectReferenceEx.getDistanceNoZ(refrRealPos, gTempTargetPos) > 8 ||
+    distance > 8 ||
     angleDiff > 80 ||
     Actor.from(refr)?.getSitState() === 3
   ) {
