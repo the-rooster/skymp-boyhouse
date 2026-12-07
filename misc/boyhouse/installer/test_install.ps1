@@ -34,6 +34,8 @@ function Invoke-Setup([string]$Name, [string]$Target, [string[]]$Extra, [bool]$S
 function Read-State { Get-Content -LiteralPath (Join-Path $profile 'boyhouse-profile.json') -Raw | ConvertFrom-Json }
 function Check([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Test-WagonPayload($State) {
+    $organizer = Join-Path $profile ($State.runtime + '/Organizer/ModOrganizer.exe')
+    Check ((Get-FileHash -LiteralPath $organizer).Hash -eq '442b354a8f34754da0048654c44d27f51628feba54ce46c3187cf58d6c43e622') 'Portable Mod Organizer executable differs from the official 2.5.2 archive'
     $game = Join-Path (Join-Path $profile $State.runtime) 'Game'
     $plugins = Join-Path $game 'Data/Platform/Plugins'
     Check ([IO.Directory]::Exists((Join-Path $game 'Data/Platform/Logs')) -and [IO.Directory]::Exists((Join-Path $profile 'Player/overwrite/Platform/Logs'))) 'Missing projection diagnostic directory'

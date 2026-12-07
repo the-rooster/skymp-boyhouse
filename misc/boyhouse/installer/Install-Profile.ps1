@@ -126,8 +126,6 @@ foreach ($asset in $assets) {
 foreach ($required in @('skse64_loader.exe','skse64_1_7_104.dll','Data/SKSE/Plugins/versionlib-1-7-104-0.bin','Data/SKSE/Plugins/SkyrimPlatform.dll','Data/SKSE/Plugins/MpClientPlugin.dll','Data/Platform/Distribution/RuntimeDependencies/SkyrimPlatformImpl.dll','Data/Platform/Plugins/skymp5-client.js')) {
     if (!(Test-Path -LiteralPath (Join-Path $payload $required) -PathType Leaf)) { throw "The installer payload is missing $required." }
 }
-$tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-if (![IO.File]::Exists($tar)) { throw 'This installer requires the tar tool supplied with Windows 10 and 11.' }
 $dataBytes = ($assets | Measure-Object -Property bytes -Sum).Sum
 $marker = Join-Path $root '.boyhouse-profile-owner'
 $stateFile = Join-Path $root 'boyhouse-profile.json'
@@ -187,6 +185,11 @@ try {
     [void][IO.Directory]::CreateDirectory($newGame)
     Write-AtomicText (Join-Path $pending '.boyhouse-runtime') $ownerId
     $owned = $true
+    Write-Host 'Extracting the portable profile manager...'
+    & (Join-Path $PSScriptRoot 'Expand-SetupArchive.ps1') -Archive $archive -Destination $mo -Component 'Mod Organizer 2'
+    if (![IO.File]::Exists((Join-Path $mo 'ModOrganizer.exe'))) {
+        throw "Extraction finished, but ModOrganizer.exe is missing from '$mo'. Check Windows Security protection history for a blocked file."
+    }
     Write-Host 'Preparing the separate English Skyrim installation...'
     foreach ($asset in $assets) {
         $src = RelativeTarget $game $asset.path
@@ -210,9 +213,6 @@ try {
     Write-AtomicText (Join-Path $newGame 'Data/SKSE/Plugins/SkyrimPlatform.ini') "[Main]`r`nPluginFolders=Data/Platform/Plugins`r`n[Browser]`r`nBackendName=tilted`r`n[Debug]`r`nLogLevel=2`r`nCmd=false`r`n"
     Write-ClientSettings (Join-Path $newGame 'Data/Platform/Plugins/skymp5-client-settings.txt') $state
     Write-Host 'Preparing the per-player configuration, plugin list and save directory...'
-    [void][IO.Directory]::CreateDirectory($mo)
-    & $tar -xf $archive -C $mo
-    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath (Join-Path $mo 'ModOrganizer.exe') -PathType Leaf)) { throw 'The portable profile manager could not be extracted.' }
     $userData = Join-Path $root 'Player'
     $profile = Join-Path $userData 'profiles/Boyhouse'
     RequirePlainPath $userData

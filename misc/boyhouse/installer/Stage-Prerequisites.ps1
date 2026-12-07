@@ -122,13 +122,7 @@ try {
         $verified = Join-Path $temp 'skse.7z'
         [IO.File]::Copy($archive,$verified)
         if ((Get-Digest $verified) -ne $skseArchiveHash) { throw 'The SKSE archive changed during setup.' }
-        $tar = Join-Path ([Environment]::SystemDirectory) 'tar.exe'
-        if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
-            $tar = Join-Path $env:SystemRoot 'Sysnative\tar.exe'
-        }
-        if (-not [IO.File]::Exists($tar)) { throw 'Setup needs the tar.exe supplied with Windows 10 or Windows 11 to read the SKSE archive.' }
-        & $tar -xf $verified -C $temp
-        if ($LASTEXITCODE -ne 0) { throw 'Windows could not extract the verified SKSE archive.' }
+        & (Join-Path $PSScriptRoot 'Expand-SetupArchive.ps1') -Archive $verified -Destination $temp -Component 'SKSE64'
         $runtime = Get-SkseRuntime (Join-Path $temp 'skse64_2_03_01')
         if (-not $runtime) { throw 'The extracted SKSE files did not match their published hashes.' }
     }

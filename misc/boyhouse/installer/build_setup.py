@@ -7,19 +7,28 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from urllib.request import urlopen
 import zipfile
 
 
 HERE = Path(__file__).resolve().parent
 SETUP_NAME = "Boyhouse-Skyrim-Setup.exe"
 TOOLS = ("Install-Profile.ps1", "Launch-Profile.ps1", "Profile-Settings.ps1", "Stage-Prerequisites.ps1",
-         "Install-DirectX.ps1", "Server-Window.ps1", "vanilla-files.json")
+         "Install-DirectX.ps1", "Server-Window.ps1", "Expand-SetupArchive.ps1", "vanilla-files.json")
+EXTRACTOR_URL = "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe"
+EXTRACTOR_SHA256 = "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc"
 
 
 def build(payload, output, compiler, address_archive):
     address_bytes = address_archive.read_bytes()
     if hashlib.sha256(address_bytes).hexdigest() != "be0c7c07fb63fd1c1403690d4797c7a8fdf8799118acceb605f285d7b0ee055f":
         raise ValueError("Expected the original Address Library v13 archive for Skyrim 1.7.104")
+    # Bundle the LZMA SDK's standalone 7z decoder so setup does not depend on
+    # the archive codecs available in a particular Windows build.
+    with urlopen(EXTRACTOR_URL, timeout=60) as response:
+        extractor = response.read()
+    if hashlib.sha256(extractor).hexdigest() != EXTRACTOR_SHA256:
+        raise ValueError("Unexpected 7zr.exe digest for the pinned LZMA SDK release")
     manifest = json.loads((payload.parent / "runtime-files.json").read_text(encoding="utf-8-sig"))
     expected = {entry["path"]: entry for entry in manifest["files"]}
     actual = {p.relative_to(payload).as_posix() for p in payload.rglob("*") if p.is_file()}
@@ -47,6 +56,7 @@ def build(payload, output, compiler, address_archive):
                     archive.write(path, "payload/" + name)
             for name in TOOLS:
                 archive.write(HERE / name, "tools/" + name)
+            archive.writestr("tools/7zr.exe", extractor)
             archive.writestr("tools/address-library-v13.zip", address_bytes, compress_type=zipfile.ZIP_STORED)
             archive.write(HERE / "Address-Library-NOTICE.txt", "payload/Data/Platform/Licenses/Address-Library-NOTICE.txt")
         subprocess.run([str(compiler), "/Qp", f"/DBundleDir={intermediate}", f"/DOutputPath={intermediate}",

@@ -8,7 +8,7 @@
 [Setup]
 AppId=BoyhouseSkyrimMultiplayer
 AppName=Boyhouse Skyrim Multiplayer
-AppVersion=2026.11.30
+AppVersion=2026.12.06
 DefaultDirName={localappdata}\Boyhouse Skyrim Multiplayer
 CreateAppDir=no
 DisableDirPage=yes
